@@ -3,11 +3,16 @@ name: build-and-deploy
 on:
   push:
     branches: [main]
+    paths-ignore:            # 빌드가 필요 없는 변경은 Actions 를 돌리지 않는다 (k8s/ 만 바꾸면 Argo CD 가 바로 반영한다)
+      - "**.md"
+      - "docs/**"
+      - "hackathon/**"
+      - "k8s/**"
   workflow_dispatch:
 
 concurrency:
   group: deploy
-  cancel-in-progress: false
+  cancel-in-progress: true   # 새 push 가 오면 이전 실행을 멈추고 마지막 커밋만 배포한다
 
 env:
   AWS_REGION: ap-northeast-2
@@ -35,12 +40,21 @@ jobs:
         id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: 이미지 빌드 · push
-        run: |
-          IMAGE="${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${APP_NAME}-${GITHUB_SHA::7}"
-          docker build --platform linux/amd64 -t "$IMAGE" .
-          docker push "$IMAGE"
-          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+      - name: 이미지 이름
+        run: echo "IMAGE=${{ steps.ecr.outputs.registry }}/${ECR_REPOSITORY}:${APP_NAME}-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 이미지 빌드 · push (빌드 캐시 사용)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: 배포 매니페스트 갱신 (클러스터 안 Argo CD 가 1~2분 안에 반영)
         run: |
