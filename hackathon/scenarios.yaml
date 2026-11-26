@@ -1,0 +1,40 @@
+# 서비스 주요 기능 호출 목록 — 제출한 서비스(http://hack2026-team14.pre-skala.com)의 기능을 기능마다 하나씩 적는다.
+# 위에서부터 순서대로 호출된다. 서비스 기능이 늘어나면 함께 늘린다. 아래는 스타터 앱 기준 예시다.
+scenarios:
+  - name: 첫 화면
+    method: GET
+    path: /
+    expect_status: 200
+    expect_json_keys: [team, message]
+
+  - name: 헬스 체크
+    method: GET
+    path: /healthz
+    expect_status: 200
+    expect_contains: ok
+
+  - name: DB 연결과 pgvector
+    method: GET
+    path: /db
+    expect_status: 200
+    expect_contains: [PostgreSQL, pgvector]
+
+  - name: API 문서
+    method: GET
+    path: /openapi.json
+    expect_status: 200
+    expect_json_keys: [openapi, paths]
+
+  - name: 없는 경로는 404
+    method: GET
+    path: /no-such-page
+    expect_status: 404
+
+#  POST 예시
+#  - name: 항목 등록
+#    method: POST
+#    path: /api/items
+#    headers: { Content-Type: application/json }
+#    body: { name: "테스트" }
+#    expect_status: 201
+#    expect_json_keys: [id]

@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  namespace: psh-14
+  labels: { app: app }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: app }
+  template:
+    metadata:
+      labels: { app: app }
+    spec:
+      serviceAccountName: s3-access          # 팀 S3 버킷 권한 (IRSA)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: app
+          # GitHub Actions 가 push 마다 ECR 이미지 주소로 바꿔 커밋한다 (이 줄 형식을 유지)
+          image: IMAGE_URI
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - secretRef: { name: rds-credentials }   # DATABASE_URL, DB_HOST ...
+            - configMapRef: { name: s3-config }      # S3_BUCKET, AWS_REGION
+            - secretRef: { name: openai-credentials, optional: true }   # OPENAI_API_KEY (운영진 발급)
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }

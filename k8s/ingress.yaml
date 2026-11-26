@@ -1,0 +1,17 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: app
+  namespace: psh-14
+spec:
+  ingressClassName: nginx-hack
+  rules:
+    - host: hack2026-team14.pre-skala.com                          # 이 팀에 허용된 유일한 호스트
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app
+                port: { number: 80 }
