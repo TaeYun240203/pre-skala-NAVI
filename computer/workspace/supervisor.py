@@ -24,6 +24,7 @@ PORT = 8100
 USER_ID = re.compile(r"u_[1-9][0-9]{0,18}")
 RUN_DIR = Path("/run/seats")
 HOME_DIR = Path("/home/seats")
+SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm")
 EXECUTOR = "/opt/skala/executor/executor.py"
 XDISPLAY = "xdisplay"
 DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -129,6 +130,7 @@ class Seat:
         self.executor = None
         self.watcher = None
         self.closing = None
+        self.lock = asyncio.Lock()
 
 
 class Supervisor:
@@ -203,30 +205,45 @@ class Supervisor:
         if not _valid_token(data.get("access_token")):
             return 400, {"detail": "bad_access_token"}
         token = data["access_token"]
-        async with self.lock:
-            if self.stopping:
-                return 503, {"detail": "shutting_down"}
-            seat = self.find(user_id)
-            if seat is not None:
+        while True:
+            async with self.lock:
+                if self.stopping:
+                    return 503, {"detail": "shutting_down"}
+                seat = self.find(user_id)
+                fresh = seat is None
+                if fresh:
+                    free = [number for number in range(1, self.max_seats + 1) if number not in self.seats]
+                    if not free:
+                        log(f"seat full user={user_id} max={self.max_seats}")
+                        return 503, {"detail": "workspace_full"}
+                    seat = Seat(free[0], user_id)
+                    self.seats[seat.number] = seat
+            if seat.closing is not None:
+                await asyncio.shield(seat.closing)
+                continue
+            async with seat.lock:
+                if not fresh:
+                    await self.cancel_watcher(seat)
+                if seat.closing is not None:
+                    continue
                 try:
-                    await self.replace(seat, token)
-                except (SeatError, OSError) as exc:
-                    log(f"seat start_failed seat={seat.number} user={user_id} reason={exc}")
-                    return 500, {"detail": "seat_start_failed"}
-                log(f"seat replaced seat={seat.number} user={user_id}")
-                return 200, {"seat": seat.number, "status": "replaced"}
-            free = [number for number in range(1, self.max_seats + 1) if number not in self.seats]
-            if not free:
-                log(f"seat full user={user_id} max={self.max_seats}")
-                return 503, {"detail": "workspace_full"}
-            seat = Seat(free[0], user_id)
-            try:
-                await self.start(seat, token)
-            except (SeatError, OSError) as exc:
-                log(f"seat start_failed seat={seat.number} user={user_id} reason={exc}")
+                    await (self.start(seat, token) if fresh else self.replace(seat, token))
+                except BaseException as exc:
+                    closing = self.close(seat)
+                    if not isinstance(exc, Exception):
+                        raise
+                    error = exc
+                else:
+                    error = None
+            if error is not None:
+                log(f"seat start_failed seat={seat.number} user={user_id} reason={type(error).__name__}: {error}")
+                await asyncio.shield(closing)
                 return 500, {"detail": "seat_start_failed"}
-            log(f"seat created seat={seat.number} user={user_id}")
-            return 201, {"seat": seat.number, "status": "created"}
+            if fresh:
+                log(f"seat created seat={seat.number} user={user_id}")
+                return 201, {"seat": seat.number, "status": "created"}
+            log(f"seat replaced seat={seat.number} user={user_id}")
+            return 200, {"seat": seat.number, "status": "replaced"}
 
     async def delete(self, user_id):
         if not USER_ID.fullmatch(user_id):
@@ -235,26 +252,22 @@ class Supervisor:
             seat = self.find(user_id)
             if seat is None:
                 return 404, {"detail": "seat_not_found"}
-            await self.teardown(seat)
+            closing = self.close(seat)
+        await asyncio.shield(closing)
         log(f"seat deleted seat={seat.number} user={user_id}")
         return 200, {"seat": seat.number, "status": "deleted"}
 
     async def start(self, seat, token):
         number = seat.number
-        self.seats[number] = seat
-        try:
-            await self.host.prepare(number, seat.user_id)
-            env = display_env(number, self.environ)
-            xvfb = await self.host.spawn(xvfb_argv(number), env, XDISPLAY)
-            seat.display.append(xvfb)
-            await self.wait_ready("display", xvfb, lambda: self.host.display_ready(number))
-            for argv in (openbox_argv(number), x11vnc_argv(number)):
-                seat.display.append(await self.host.spawn(argv, env, XDISPLAY))
-            await self.wait_ready("vnc", seat.display[-1], lambda: self.host.vnc_ready(number))
-            await self.start_executor(seat, token)
-        except (SeatError, OSError):
-            await self.teardown(seat)
-            raise
+        await self.host.prepare(number, seat.user_id)
+        env = display_env(number, self.environ)
+        xvfb = await self.host.spawn(xvfb_argv(number), env, XDISPLAY)
+        seat.display.append(xvfb)
+        await self.wait_ready("display", xvfb, lambda: self.host.display_ready(number))
+        for argv in (openbox_argv(number), x11vnc_argv(number)):
+            seat.display.append(await self.host.spawn(argv, env, XDISPLAY))
+        await self.wait_ready("vnc", seat.display[-1], lambda: self.host.vnc_ready(number))
+        await self.start_executor(seat, token)
 
     async def wait_ready(self, name, process, ready):
         loop = asyncio.get_running_loop()
@@ -274,13 +287,12 @@ class Supervisor:
         seat.watcher = asyncio.create_task(self.watch(seat, seat.executor))
 
     async def replace(self, seat, token):
-        await self.cancel_watcher(seat)
         await self.stop([seat.executor])
         if seat.executor.returncode is None:
             raise SeatError("old executor did not exit")
         if any(process.returncode is not None for process in seat.display):
-            await self.teardown(seat)
-            seat.display, seat.executor, seat.closing = [], None, None
+            await self.dismantle(seat)
+            seat.display, seat.executor = [], None
             await self.start(seat, token)
             return
         await self.start_executor(seat, token)
@@ -292,12 +304,11 @@ class Supervisor:
         finally:
             for wait in waits:
                 wait.cancel()
-        async with self.lock:
-            if self.seats.get(seat.number) is not seat or seat.executor is not executor:
-                return
-            which = "executor" if executor.returncode is not None else "display"
-            log(f"seat exited seat={seat.number} user={seat.user_id} process={which}")
-            await self.teardown(seat)
+        if self.seats.get(seat.number) is not seat or seat.executor is not executor or seat.closing is not None:
+            return
+        which = "executor" if executor.returncode is not None else "display"
+        log(f"seat exited seat={seat.number} user={seat.user_id} process={which}")
+        await self.teardown(seat)
 
     async def cancel_watcher(self, seat):
         watcher, seat.watcher = seat.watcher, None
@@ -316,20 +327,29 @@ class Supervisor:
                 process.kill()
         await _wait_all(alive, self.kill_grace)
 
-    async def teardown(self, seat):
+    def close(self, seat):
         if seat.closing is None:
             seat.closing = asyncio.ensure_future(self._teardown(seat))
-        await asyncio.shield(seat.closing)
+        return seat.closing
+
+    async def teardown(self, seat):
+        await asyncio.shield(self.close(seat))
 
     async def _teardown(self, seat):
+        try:
+            async with seat.lock:
+                await self.dismantle(seat)
+        finally:
+            if self.seats.get(seat.number) is seat:
+                del self.seats[seat.number]
+
+    async def dismantle(self, seat):
         await self.cancel_watcher(seat)
         await self.stop([seat.executor, *seat.display])
         try:
             await self.host.release(seat.number, seat.user_id)
         except (SeatError, OSError) as exc:
             log(f"seat release_failed seat={seat.number} reason={type(exc).__name__}")
-        if self.seats.get(seat.number) is seat:
-            del self.seats[seat.number]
 
     async def shutdown(self):
         self.stopping = True
@@ -438,6 +458,10 @@ class Host:
             _park(home)
         shutil.rmtree(RUN_DIR / str(number), ignore_errors=True)
         _clear_display(number)
+        await self.run([
+            "find", *SHARED_TMP, "-xdev", "-mindepth", "1",
+            "(", "-user", str(2000 + number), "-o", "-user", str(3000 + number), ")", "-delete",
+        ], quiet=True)
 
     async def kill_users(self, number):
         await self.run(["pkill", "-KILL", "-u", f"{2000 + number},{3000 + number}"], quiet=True)
