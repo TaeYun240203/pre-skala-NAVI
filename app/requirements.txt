@@ -4,3 +4,4 @@ psycopg[binary]==3.2.9
 boto3==1.38.23
 onnxruntime==1.32.0
 numpy==2.5.5
+httpx==0.28.1
