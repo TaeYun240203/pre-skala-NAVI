@@ -8,6 +8,8 @@ on:
       - "docs/**"
       - "hackathon/**"
       - "k8s/**"
+      - "harness/**"
+      - ".github/workflows/deploy-harness.yaml"
   workflow_dispatch:
 
 concurrency:

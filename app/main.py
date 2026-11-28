@@ -3,7 +3,10 @@ import os
 import psycopg
 from fastapi import FastAPI
 
+from aom import router as aom_router
+
 app = FastAPI(title="psh-14")
+app.include_router(aom_router)
 
 
 @app.get("/healthz")

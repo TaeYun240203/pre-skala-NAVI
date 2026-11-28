@@ -20,9 +20,12 @@ spec:
       containers:
         - name: app
           # GitHub Actions 가 push 마다 ECR 이미지 주소로 바꿔 커밋한다 (이 줄 형식을 유지)
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14:app-2c7062c
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14:app-8f698a4
           ports:
             - containerPort: 8080
+          env:
+            - name: AOM_WS_TOKEN                     # AOM 웹소켓 start.token (앱 바이너리에도 있는 값)
+              value: "1JT4G_R1JLuo9Jbubtrvd0426XKmqd52"
           envFrom:
             - secretRef: { name: rds-credentials }   # DATABASE_URL, DB_HOST ...
             - configMapRef: { name: s3-config }      # S3_BUCKET, AWS_REGION
