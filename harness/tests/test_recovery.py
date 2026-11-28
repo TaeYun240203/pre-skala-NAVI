@@ -37,6 +37,7 @@ from harness.tools import ToolRegistry, ToolSpec
 URL = os.environ.get("HARNESS_TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5434/harness_test")
 WAIT = 15
 NOW = datetime(2026, 11, 28, 12, 41, 30, tzinfo=KST)
+NEVER_DUE = datetime(2099, 1, 1, tzinfo=KST)
 USER = "u_1"
 
 
@@ -69,7 +70,7 @@ def gate_tool(entered: asyncio.Event | None = None) -> ToolSpec:
 def journaled_tool(executions: list[dict]) -> ToolSpec:
     """A journaled tool whose effect is a schedule row written through `conn`."""
     async def handler(ctx, args: dict, *, conn=None) -> ToolResult:
-        row = await store.create_schedule(conn, ctx.user_id, args["title"], "task", "once", NOW)
+        row = await store.create_schedule(conn, ctx.user_id, args["title"], "task", "once", NEVER_DUE)
         executions.append(args)
         return ToolResult(data={"schedule_id": row["schedule_id"], "title": args["title"]})
     schema = {"type": "object", "properties": {"title": {"type": "string"}}}

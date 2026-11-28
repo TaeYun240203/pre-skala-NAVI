@@ -12,7 +12,7 @@ from typing import Any, Literal, TypedDict
 import asyncpg
 from fastapi import FastAPI, HTTPException
 
-from harness import recovery
+from harness import recovery, scheduler
 from harness.adapters.mcp import McpServer, ToolResult
 from harness.api import router as trigger_router
 from harness.backend_tools import backend_server
@@ -20,6 +20,7 @@ from harness.config import Settings
 from harness.domain import TurnContext
 from harness.llm_factory import build_llm
 from harness.queue import RunTurn, UserQueues
+from harness.schedule_api import router as schedule_router
 from harness.store import migrate
 from harness.tools import ToolRegistry, ToolSpec
 from harness.turn import CHAT_SERVER, make_run_turn, now_kst
@@ -44,11 +45,19 @@ async def run_turn_silent(ctx: TurnContext) -> Literal["silent"]:
     return "silent"
 
 
+def wake_nothing() -> None:
+    """Default `app.state.wake_scheduler` until the schedule clock runs."""
+
+
 def mcp_servers(settings: Settings) -> list[McpServer]:
     servers = [McpServer(CHAT_SERVER, settings.chat_mcp_url)] if settings.chat_mcp_url else []
     if settings.backend_mcp_url:
         servers.append(backend_server(settings.backend_mcp_url, settings.internal_token))
-    return servers
+    try:
+        from harness.optional_servers import optional_servers
+    except ImportError:
+        return servers
+    return servers + optional_servers(settings)
 
 
 def load_tool_modules(
@@ -87,10 +96,13 @@ def blocking_test_tool() -> ToolSpec:
     return ToolSpec(TEST_BLOCK_TOOL, "Test only: blocks forever.", {"type": "object", "properties": {}}, handler)
 
 
-def create_app(settings: Settings | None = None, *, run_turn: RunTurn | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None, *, run_turn: RunTurn | None = None, clock: Callable[[], datetime] = now_kst,
+) -> FastAPI:
     """Build an application; load environment settings during its lifespan.
 
     `run_turn=None` composes the real turn (LLM by provider, MCP servers from settings).
+    `app.state.clock` (default `clock`) and `app.state.wake_scheduler` may be replaced before startup.
     """
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -98,8 +110,10 @@ def create_app(settings: Settings | None = None, *, run_turn: RunTurn | None = N
         application.state.llm = None if run_turn is not None else build_llm(application.state.settings)
         application.state.pool = None
         application.state.queues = None
+        application.state.schedule_clock = None
         application.state.recovery_complete = False
         application.state.startup_error = "Startup recovery incomplete"
+        app_clock = application.state.clock
         try:
             application.state.pool = await asyncpg.create_pool(
                 application.state.settings.database_url,
@@ -111,11 +125,13 @@ def create_app(settings: Settings | None = None, *, run_turn: RunTurn | None = N
             # Keep the readiness endpoint available when Postgres is down.
             application.state.startup_error = "Database connection failed"
         else:
-            registry = application.state.registry = ToolRegistry(pool=application.state.pool)
+            registry = application.state.registry = scheduler.WakingRegistry(
+                pool=application.state.pool, wake=lambda: application.state.wake_scheduler(),
+            )
             if run_turn is None:
                 try:
                     load_tool_modules(
-                        registry, pool=application.state.pool, settings=application.state.settings, clock=now_kst,
+                        registry, pool=application.state.pool, settings=application.state.settings, clock=app_clock,
                     )
                 except Exception:
                     await application.state.pool.close()
@@ -124,9 +140,12 @@ def create_app(settings: Settings | None = None, *, run_turn: RunTurn | None = N
                     registry.add(blocking_test_tool())
             turn = run_turn or make_run_turn(
                 pool=application.state.pool, registry=registry, llm=application.state.llm,
-                servers=mcp_servers(application.state.settings), settings=application.state.settings,
+                servers=mcp_servers(application.state.settings), settings=application.state.settings, clock=app_clock,
             )
-            application.state.queues = UserQueues(application.state.pool, turn)
+            application.state.queues = UserQueues(
+                application.state.pool, scheduler.with_schedule_tasks(application.state.pool, turn),
+                on_run_finished=scheduler.run_finished_hook(application.state.pool),
+            )
             if application.state.enqueue is enqueue_nothing:
                 application.state.enqueue = application.state.queues.enqueue
             try:
@@ -135,11 +154,22 @@ def create_app(settings: Settings | None = None, *, run_turn: RunTurn | None = N
                 log.exception("startup recovery failed")
                 application.state.startup_error = "Startup recovery failed"
             else:
+                application.state.schedule_clock = scheduler.ScheduleClock(
+                    application.state.pool, lambda user_id, trigger_id: application.state.enqueue(user_id, trigger_id),
+                    clock=app_clock,
+                )
+                application.state.schedule_clock.start()
+                if application.state.wake_scheduler is wake_nothing:
+                    application.state.wake_scheduler = application.state.schedule_clock.wake
                 application.state.recovery_complete = True
         try:
             yield
         finally:
             application.state.recovery_complete = False
+            if application.state.schedule_clock is not None:
+                await application.state.schedule_clock.stop()
+                if application.state.wake_scheduler == application.state.schedule_clock.wake:
+                    application.state.wake_scheduler = wake_nothing
             if application.state.queues is not None:
                 await application.state.queues.close()
                 if application.state.enqueue == application.state.queues.enqueue:
@@ -149,7 +179,10 @@ def create_app(settings: Settings | None = None, *, run_turn: RunTurn | None = N
 
     application = FastAPI(lifespan=lifespan)
     application.state.enqueue = enqueue_nothing
+    application.state.clock = clock
+    application.state.wake_scheduler = wake_nothing
     application.include_router(trigger_router)
+    application.include_router(schedule_router)
 
     @application.get("/harness/health")
     async def health() -> Health:
