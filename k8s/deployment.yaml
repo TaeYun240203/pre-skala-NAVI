@@ -23,7 +23,7 @@ spec:
       containers:
         - name: app
           # GitHub Actions 가 push 마다 ECR 이미지 주소로 바꿔 커밋한다 (이 줄 형식을 유지)
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14:app-688991c
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14:app-ee3e10f
           # GitHub Actions가 결제 문제로 멈춰 e76183f의 AOM 코드를 ConfigMap으로 덮는다. CI로 새 이미지를 올리면 이 마운트와 볼륨을 지운다
           volumeMounts:
             - { name: late-route-code, mountPath: /app/aom/geo.py, subPath: geo.py, readOnly: true }
