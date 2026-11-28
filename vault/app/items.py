@@ -12,6 +12,17 @@ _FIELDS = {
 }
 
 
+_PROFILE_LABELS = {
+    "age": "나이",
+    "name": "이름",
+    "nickname": "별명",
+    "occupation": "직업",
+    "phone": "전화번호",
+    "income": "소득",
+}
+_PROFILE_KEYS = {label: field for field, label in _PROFILE_LABELS.items()}
+
+
 def _valid_text(value: str, max_length: int) -> bool:
     return (
         1 <= len(value) <= max_length
@@ -104,6 +115,60 @@ async def put_item(
         return row
 
 
+def _profile_input(field: str, value: str) -> tuple[str, str]:
+    field = field.strip().casefold()
+    field = _PROFILE_KEYS.get(field, field)
+    if field not in _PROFILE_LABELS:
+        raise VaultError("bad_argument", 422, "지원하지 않는 프로필 항목입니다.")
+    value = value.strip()
+    if not _valid_text(value, 256) or not value.isprintable():
+        raise VaultError("bad_argument", 422, "프로필 값은 1~256자의 한 줄로 입력하세요.")
+    if field == "age":
+        number = re.fullmatch(r"(?:만\s*)?([0-9]{1,3})(?:\s*[살세])?", value)
+        if number is None or int(number[1]) > 130:
+            raise VaultError("bad_argument", 422, "나이는 0~130 사이의 정수로 입력하세요.")
+        value = str(int(number[1]))
+    return field, value
+
+
+async def write_profile(
+    pool: AsyncConnectionPool, key: bytes, user_id: str, field: str, value: str, *, update: bool
+) -> dict:
+    field, value = _profile_input(field, value)
+    values = {field: value}
+    # Profile rows use the canonical field as their unique key and AES-GCM context.
+    async with pool.connection() as conn:
+        if update:
+            cursor = await conn.execute(
+                """SELECT id, sealed FROM vault.items
+                   WHERE user_id = %s AND kind = 'profile' AND site = %s FOR UPDATE""",
+                (user_id, field),
+            )
+        else:
+            cursor = await conn.execute(
+                """INSERT INTO vault.items
+                       (user_id, kind, site, label, fields, sealed, updated_at)
+                   VALUES (%s, 'profile', %s, %s, %s, %s, now())
+                   ON CONFLICT ON CONSTRAINT items_user_site_kind
+                   DO UPDATE SET sealed = vault.items.sealed
+                   RETURNING id, sealed""",
+                (user_id, field, _PROFILE_LABELS[field], [field],
+                 secret.seal(key, user_id, "profile", field, values)),
+            )
+        row = await cursor.fetchone()
+        if row is None:
+            raise VaultError("not_found", 404, "수정할 프로필 항목이 없습니다.")
+        if secret.unseal(key, user_id, "profile", field, row["sealed"]) != values:
+            if not update:
+                raise VaultError("already_exists", 409, "이미 저장된 항목입니다. 정정하려면 수정 도구를 사용하세요.")
+            await conn.execute(
+                """UPDATE vault.items SET sealed = %s, updated_at = now()
+                   WHERE id = %s AND user_id = %s""",
+                (secret.seal(key, user_id, "profile", field, values), row["id"], user_id),
+            )
+    return {"id": db.item_ref(row["id"]), "field": field}
+
+
 async def delete_item(pool: AsyncConnectionPool, user_id: str, item_id: str) -> None:
     number = db.parse_item_ref(item_id)
     if number is not None:
@@ -120,7 +185,7 @@ async def delete_item(pool: AsyncConnectionPool, user_id: str, item_id: str) -> 
 def to_public(row: dict) -> dict:
     return {
         "id": db.item_ref(row["id"]),
-        "site": row["site"],
+        "site": "" if row["kind"] == "profile" else row["site"],
         "kind": row["kind"],
         "label": row["label"],
         "fields": row["fields"],

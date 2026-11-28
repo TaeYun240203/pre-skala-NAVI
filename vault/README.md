@@ -188,3 +188,9 @@ resolve_request "$site" -w '\n%{http_code}\n' |
 | Secret `account-env` | 키 `INTERNAL_TOKEN`을 `INTERNAL_TOKEN`으로 읽습니다. 키가 없으면 파드가 시작하지 않습니다 |
 
 공개 Ingress에는 `/vault/v1`만 잇습니다. `/vault/mcp`와 `/vault/health`는 클러스터 안에서만 부릅니다. 하네스는 `VAULT_MCP_URL=http://vault/vault/mcp`로 붙이고 `X-Internal-Token`을 보냅니다. `COMPUTER_BROWSE_URL`은 매니페스트에 `http://computer/computer/browse`로 들어 있습니다.
+
+### 대화에서 저장하는 프로필
+
+사용자가 채팅에서 자신의 정보를 직접 알려 주면 하네스는 `vault_save_profile(field, value)`로 저장합니다. 사용자가 기존 정보를 정정하면 `vault_update_profile(field, value)`로 수정합니다. 나이·이름·별명·직업·전화번호·소득을 지원합니다. 같은 값을 다시 보내면 같은 항목을 반환합니다. 저장 도구로 다른 값을 덮어쓰려 하면 `already_exists`, 수정할 항목이 없으면 `not_found`입니다.
+
+각 항목은 인증된 사용자의 볼트에 암호화됩니다. 기존 앱 목록에는 항목 이름과 종류가 표시되고 값은 가려집니다. 에이전트는 도구가 성공한 뒤에만 저장이나 수정을 알립니다.

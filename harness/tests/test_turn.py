@@ -585,3 +585,42 @@ async def test_write_wrapper_omits_undeclared_hidden_arguments(pool: asyncpg.Poo
     await asyncio.wait_for(turn(pool, llm, [], ToolRegistry({spec.name: spec}))(ctx), BOUND)
     # Then they are dropped and no undeclared harness keys are injected.
     assert seen == [{"draft_id": "d1"}]
+
+
+@pytest.mark.parametrize("name", ["vault_save_profile", "vault_update_profile"])
+async def test_profile_write_result_precedes_confirmation(pool: asyncpg.Pool, name: str) -> None:
+    ctx = await start_turn(pool, dict(CHAT, text="내 별명을 테스트별명으로 저장해 줘"))
+    writes = []
+
+    async def write(_ctx, args, **kwargs):
+        writes.append(args)
+        return ToolResult(is_error=True, text="bad_argument: test failure")
+
+    registry = ToolRegistry()
+    registry.add(ToolSpec(name, "", {"type": "object", "properties": {
+        "field": {"type": "string"}, "value": {"type": "string"},
+    }}, write))
+    llm = ScriptedLLM([
+        reply(call(name, field="nickname", value="테스트별명"), call("send_chat", "c2", text="저장했어요")),
+        reply(call("send_chat", "c3", text="저장에 실패했어요")),
+        reply(text="done"),
+    ])
+    async with chat_server() as (base, chat):
+        assert await turn(pool, llm, [chat], registry)(ctx) == "replied"
+        assert [message["text"] for message in await chat_messages(base)] == ["저장에 실패했어요"]
+    assert writes == [{"field": "nickname", "value": "테스트별명"}]
+    async with pool.acquire() as conn:
+        calls = await conn.fetchval("SELECT tool_calls FROM harness.runs WHERE run_id=$1", ctx.run_id)
+    assert "테스트별명" not in str(calls)
+
+
+async def test_profile_writes_unavailable_on_overheard_speech(pool: asyncpg.Pool) -> None:
+    ctx = await start_turn(pool, AOM)
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Overheard speech cannot change a profile")
+
+    registry = ToolRegistry()
+    registry.add(ToolSpec("vault_update_profile", "", {"type": "object", "properties": {}}, unexpected))
+    llm = ScriptedLLM([reply(call("vault_update_profile")), reply(text="done")])
+    assert await turn(pool, llm, [], registry)(ctx) == "silent"

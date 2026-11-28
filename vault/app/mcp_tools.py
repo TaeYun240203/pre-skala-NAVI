@@ -12,7 +12,7 @@ from pydantic import Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from . import access, sites, state
+from . import access, items, sites, state
 from .errors import VaultError, error_result, exception_location
 
 logger = logging.getLogger(__name__)
@@ -40,6 +40,34 @@ def _tool_user(ctx: Context) -> str:
     if not user_id.strip():
         raise VaultError("missing_user", 400, "사용자를 확인할 X-User-Id가 필요합니다.")
     return user_id
+
+
+_ProfileField = Annotated[str, Field(description="age(나이), name(이름), nickname(별명), occupation(직업), phone(전화번호), income(소득)")]
+_ProfileValue = Annotated[str, Field(description="사용자가 직접 알려준 해당 항목의 값")]
+
+
+async def _write_profile(ctx: Context, field: str, value: str, *, update: bool) -> CallToolResult:
+    try:
+        user_id = _tool_user(ctx)
+        result = await items.write_profile(
+            state.pool, state.settings.vault_key, user_id, field, value, update=update
+        )
+        return ok_result(json.dumps(result, ensure_ascii=False))
+    except VaultError as error:
+        return fail_result(error)
+    except Exception as error:
+        logger.error("볼트 프로필 쓰기 중 예외가 발생했습니다. %s", exception_location(error))
+        return error_result("internal", "프로필을 저장하지 못했습니다.")
+
+
+@mcp.tool(description="사용자가 대화에서 직접 밝힌 본인의 프로필 한 항목을 볼트에 새로 저장합니다. 기존 값이 다르면 already_exists로 응답합니다.")
+async def vault_save_profile(ctx: Context, field: _ProfileField, value: _ProfileValue) -> CallToolResult:
+    return await _write_profile(ctx, field, value, update=False)
+
+
+@mcp.tool(description="사용자가 명시적으로 정정한 본인의 기존 볼트 프로필 한 항목을 수정합니다. 등록된 항목이 없으면 not_found로 응답합니다.")
+async def vault_update_profile(ctx: Context, field: _ProfileField, value: _ProfileValue) -> CallToolResult:
+    return await _write_profile(ctx, field, value, update=True)
 
 
 @mcp.tool(

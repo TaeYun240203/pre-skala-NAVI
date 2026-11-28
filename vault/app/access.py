@@ -51,7 +51,7 @@ async def _metadata(pool: AsyncConnectionPool, user_id: str) -> list[dict]:
         cursor = await conn.execute(
             """
             SELECT id, label, kind, site, fields FROM vault.items
-            WHERE user_id = %s ORDER BY updated_at DESC, id DESC
+            WHERE user_id = %s AND kind IN ('login', 'card') ORDER BY updated_at DESC, id DESC
             """,
             (user_id,),
         )
@@ -141,7 +141,7 @@ async def resolve(
         cursor = await conn.execute(
             """
             SELECT id, kind, site, fields, sealed FROM vault.items
-            WHERE user_id = %s AND id = ANY(%s)
+            WHERE user_id = %s AND kind IN ('login', 'card') AND id = ANY(%s)
             """,
             (user_id, list({item_id for _, item_id, _ in requested})),
         )
