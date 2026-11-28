@@ -47,6 +47,21 @@ permissions = sa.Table(
     sa.Column("service", sa.String, primary_key=True),
     sa.Column("credential", sa.LargeBinary, nullable=False),
 )
+google_writes = sa.Table(
+    "google_writes",
+    tables,
+    sa.Column("owner", sa.ForeignKey(users.c.id), primary_key=True),
+    sa.Column("dedupe_key", sa.String, primary_key=True),
+    sa.Column("kind", sa.String, nullable=False),
+    sa.Column("google_id", sa.String, nullable=False),
+    sa.Column("result", sa.Text, nullable=False),
+    sa.Column(
+        "created_at", sa.DateTime(timezone=True), nullable=False,
+        server_default=sa.func.now(),
+    ),
+    sa.CheckConstraint("kind IN ('event', 'draft', 'send')"),
+    sa.Index("ix_google_writes_owner_kind_google_id", "owner", "kind", "google_id"),
+)
 slack_authorizations = sa.Table(
     "slack_authorizations",
     tables,

@@ -9,8 +9,16 @@ from google.oauth2.id_token import verify_oauth2_token
 from .storage import permissions
 
 SCOPES = {
-    service: f"https://www.googleapis.com/auth/{service}.readonly"
-    for service in ("calendar", "gmail")
+    "calendar": "https://www.googleapis.com/auth/calendar.events",
+    "gmail": "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.compose",
+}
+READ_SCOPES = {
+    "calendar": {SCOPES["calendar"], "https://www.googleapis.com/auth/calendar.readonly"},
+    "gmail": {"https://www.googleapis.com/auth/gmail.readonly"},
+}
+WRITE_SCOPES = {
+    "calendar": SCOPES["calendar"],
+    "gmail": "https://www.googleapis.com/auth/gmail.compose",
 }
 TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 
@@ -24,6 +32,11 @@ class GoogleFailure(Exception):
 class ExpiredConsent(GoogleFailure):
     def __init__(self):
         super().__init__(403, "Google 권한이 만료됐습니다. 다시 연결해 주세요.")
+
+
+class ReconnectRequired(GoogleFailure):
+    def __init__(self):
+        super().__init__(403, "앱의 연동 화면에서 해당 서비스를 껐다가 다시 켜 주세요.")
 
 
 def send(method, url, **kwargs):
@@ -58,6 +71,21 @@ def read_api(url, access, params=None):
             code if code in {403, 404} else 502, "Google 항목을 읽을 수 없습니다."
         )
     return data_of(response)
+
+
+def write_api(method, url, access, body=None):
+    response = send(
+        method, url, headers={"Authorization": "Bearer " + access}, json=body
+    )
+    code = response.status_code
+    if code == 403:
+        raise ReconnectRequired()
+    if code not in {200, 201, 204}:
+        raise GoogleFailure(
+            code if code in {404, 409, 410} else 502,
+            "Google 항목을 변경할 수 없습니다.",
+        )
+    return {} if code == 204 else data_of(response)
 
 
 class GoogleAccess:
@@ -174,7 +202,7 @@ class GoogleAccess:
             )
         if identity.get("sub") != user["google_sub"]:
             raise GoogleFailure(403, "로그인한 계정과 동의한 계정이 다릅니다.")
-        if SCOPES[service] not in exchanged.get("scope", "").split():
+        if not READ_SCOPES[service].intersection(exchanged.get("scope", "").split()):
             raise GoogleFailure(403, "요청한 서비스의 읽기 권한이 필요합니다.")
         if exchanged.get("refresh_token"):
             credential = self.cipher.encrypt(exchanged["refresh_token"].encode())
@@ -188,7 +216,7 @@ class GoogleAccess:
                 scopes = grant.get("scope")
                 if (
                     scopes is None and credentials_by_service.get(service) == stored
-                ) or SCOPES[service] in (scopes or "").split():
+                ) or READ_SCOPES[service].intersection((scopes or "").split()):
                     break
             else:
                 raise GoogleFailure(400, "Google 오프라인 권한에 다시 동의해 주세요.")
@@ -219,12 +247,18 @@ class GoogleAccess:
                 )
             self.store.forget(owner, value)
 
-    def for_service(self, owner, service):
+    def for_service(self, owner, service, *, write=False):
         stored = self.store.grant_map(owner).get(service)
         if stored is None:
+            if write:
+                raise ReconnectRequired()
             raise GoogleFailure(403, f"{service} 읽기 권한을 먼저 연결해 주세요.")
         fresh, current = self.refresh(owner, stored)
-        if "scope" in fresh and SCOPES[service] not in fresh["scope"].split():
+        if write:
+            if WRITE_SCOPES[service] not in fresh.get("scope", "").split():
+                raise ReconnectRequired()
+            return fresh["access_token"]
+        if "scope" in fresh and not READ_SCOPES[service].intersection(fresh["scope"].split()):
             with self.store.engine.begin() as conn:
                 conn.execute(
                     permissions.delete().where(

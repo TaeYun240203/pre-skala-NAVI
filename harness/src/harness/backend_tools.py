@@ -18,7 +18,11 @@ from harness.adapters.mcp import McpServer, McpSession, McpUnavailable, ToolResu
 logger = logging.getLogger(__name__)
 
 REJECTED = "backend rejected the internal token"
-BACKEND_TOOLS = ("profile_get", "calendar_list_events", "gmail_search", "gmail_read")
+WRITE_TOOLS = (
+    "calendar_create_event", "calendar_update_event", "calendar_delete_event",
+    "gmail_create_draft", "gmail_send_draft",
+)
+BACKEND_TOOLS = ("profile_get", "calendar_list_events", "gmail_search", "gmail_read", *WRITE_TOOLS)
 
 
 class BackendSession:

@@ -10,12 +10,12 @@ import asyncpg
 import httpx2
 import pytest
 
-from harness import store
+from harness import backend_tools, store
 from harness.adapters.llm import LLMReply, ToolCall
 from harness.adapters.mcp import McpServer, McpUnavailable, ToolResult
 from harness.config import Settings
 from harness.domain import KST, TRIGGER_BODY, TurnContext, source_key
-from harness.fakes import chat_mcp
+from harness.fakes import backend, chat_mcp
 from harness.fakes.runtime import serve_app
 from harness.fakes.scripted_llm import ScriptedLLM
 from harness.tools import ToolNameClash, ToolRegistry, ToolSpec
@@ -225,7 +225,6 @@ async def test_step_limit_is_error(pool: asyncpg.Pool) -> None:
         await store.finish_run(connection, "u_1", ctx.run_id, "error", error=error)
         outcome = await connection.fetchval("SELECT outcome FROM harness.triggers WHERE trigger_id=$1", ctx.anchor_trigger_id)
     row = await run_row(pool, ctx)
-    print("outcome =", outcome, "| runs.error =", row["error"], "| tool_calls =", len(json.loads(row["tool_calls"])))
     # Then the LLM was called twice, the log survived and the error names the limit.
     assert type(raised.value) is TurnLimitError and row["error"].startswith("TurnLimitError: turn reached HARNESS_MAX_STEPS=2")
     assert len(llm.requests) == 2 and outcome == "error"
@@ -521,3 +520,68 @@ async def test_chat_turn_reads_no_transcript(pool: asyncpg.Pool, aom_schema) -> 
     llm = ScriptedLLM([reply()])
     await asyncio.wait_for(turn(pool, llm, [])(await start_turn(pool, CHAT)), BOUND)
     assert "chat-time-line" not in json.dumps(llm.requests[0], ensure_ascii=False)
+
+
+async def test_write_replay_preserves_keys_from_stored_steps(pool: asyncpg.Pool) -> None:
+    # Given a completed run with writes interleaved with read and chat tools.
+    ctx = await start_turn(pool)
+    llm = ScriptedLLM([
+        reply(call("calendar_create_event", "w1", title="Once", start="2026-11-29", end="2026-11-30", all_day=True)),
+        reply(call("profile_get", "r"), call("send_chat", "s", text="draft ready")),
+        reply(call("calendar_delete_event", "w2", event_id="event-1"),
+              call("gmail_create_draft", "w3", to=["friend@example.test"], body="Hello")), reply(),
+    ])
+    async with serve_app(backend.create_app(internal_token="t1"), port=0) as base, chat_server() as (_, chat):
+        servers = [backend_tools.backend_server(base + "/mcp", "t1"), chat]
+        first = await asyncio.wait_for(turn(pool, llm, servers)(ctx), BOUND)
+        replay = ScriptedLLM([reply(call("gmail_send_draft", draft_id="never"))])
+        # When the same run replays its stored steps with a fresh TurnState.
+        second = await asyncio.wait_for(turn(pool, replay, servers)(ctx), BOUND)
+        async with httpx2.AsyncClient(base_url=base, trust_env=False, timeout=5) as client:
+            received = (await client.get("/_test/calls", params={"user_id": "u_1"})).json()["calls"]
+    # Then replay never asks the model again, and every write receives the identical arguments.
+    assert first == second == "replied" and replay.requests == []
+    assert received[:4] == received[4:]
+    writes = [call for call in received if call["name"] in backend_tools.WRITE_TOOLS]
+    assert [call["arguments"].get("dedupe_key") for call in writes] == [
+        f"{ctx.anchor_trigger_id}-w1", None, f"{ctx.anchor_trigger_id}-w3",
+    ] * 2
+
+
+@pytest.mark.parametrize("server,name", [("computer", "gmail_send_draft"), (None, "gmail_send_draft"), ("backend", "other_write")])
+async def test_write_wrapper_leaves_other_tools_unchanged(pool: asyncpg.Pool, server: str | None, name: str) -> None:
+    # Given an identically shaped tool outside the five backend write tools.
+    ctx = await start_turn(pool)
+    seen = []
+
+    async def handler(ctx, args: dict, *, conn=None) -> ToolResult:
+        seen.append(args)
+        return ToolResult(text="ok")
+
+    schema = {"type": "object", "properties": {"dedupe_key": {"type": "string"}, "approved_at": {"type": "string"}}}
+    registry = ToolRegistry({name: ToolSpec(name, "", schema, handler, server=server)})
+    args = {"dedupe_key": "caller-key", "approved_at": "caller-time"}
+    llm = ScriptedLLM([reply(call(name, **args)), reply()])
+    # When the turn runs.
+    await asyncio.wait_for(turn(pool, llm, [], registry)(ctx), BOUND)
+    # Then neither visibility nor arguments change.
+    assert seen == [args]
+    assert llm.requests[0]["tools"][0]["parameters"] == schema
+
+
+async def test_write_wrapper_omits_undeclared_hidden_arguments(pool: asyncpg.Pool) -> None:
+    # Given a write tool with no hidden properties (including the rejected-backend schema).
+    ctx = await start_turn(pool)
+    seen = []
+
+    async def handler(ctx, args: dict, *, conn=None) -> ToolResult:
+        seen.append(args)
+        return ToolResult(text="ok")
+
+    schema = {"type": "object", "properties": {"draft_id": {"type": "string"}}}
+    spec = ToolSpec("calendar_create_event", "", schema, handler, server="backend")
+    llm = ScriptedLLM([reply(call("calendar_create_event", draft_id="d1", dedupe_key="evil", approved_at="2099-01-01T00:00:00+09:00")), reply()])
+    # When forged hidden keys arrive, even though the schema does not declare them.
+    await asyncio.wait_for(turn(pool, llm, [], ToolRegistry({spec.name: spec}))(ctx), BOUND)
+    # Then they are dropped and no undeclared harness keys are injected.
+    assert seen == [{"draft_id": "d1"}]

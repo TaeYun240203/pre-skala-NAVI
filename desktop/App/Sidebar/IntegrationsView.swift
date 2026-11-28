@@ -163,7 +163,7 @@ struct IntegrationsView: View {
 
     private static let canConnectGoogle = !GoogleAuth.clientID.isEmpty && !GoogleAuth.serverClientID.isEmpty
 
-    /// 구글 창에서 그 서비스의 읽기 권한을 받고, 서버용 일회용 코드를 백엔드에 넘긴다.
+    /// 구글 창에서 그 서비스의 읽기·쓰기 권한을 받고, 서버용 일회용 코드를 백엔드에 넘긴다.
     private func connectGoogle(_ service: String) async {
         guard preview == nil, !changing else { return }
         changing = true
