@@ -143,6 +143,7 @@ async def complete(instructions: str, schema: dict, user_input: str, timeout: fl
         "instructions": instructions,
         "input": user_input,
         "reasoning": {"effort": "none"},
+        "service_tier": "priority",
         "stream": True,
         "text": {"format": {"type": "json_schema", "name": "change", "strict": True, "schema": schema}},
     }

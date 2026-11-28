@@ -227,6 +227,7 @@ def test_ask_sse(monkeypatch):
     assert (b["model"], b["reasoning"], b["stream"], b["input"]) == ("gpt-6-luna", {"effort": "none"}, True, "입력")
     assert b["text"]["format"]["type"] == "json_schema" and b["text"]["format"]["strict"] is True
     assert b["text"]["format"]["schema"] == detect.SCHEMA
+    assert b["service_tier"] == "priority"  # 빠른 등급으로 부른다
 
 
 def test_ask_error_status(monkeypatch):
