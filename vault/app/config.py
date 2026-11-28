@@ -10,6 +10,10 @@ class Settings:
     backend_url: str
     vault_key: bytes = field(repr=False)
     computer_browse_url: str | None
+    app_token: str | None = field(default=None, repr=False)
+
+
+_ACCOUNT_URL = "http://account"
 
 
 def _required(name: str) -> str:
@@ -21,7 +25,8 @@ def _required(name: str) -> str:
 
 def load_settings() -> Settings:
     database_url = _required("DATABASE_URL")
-    backend_url = _required("BACKEND_URL").rstrip("/")
+    # main의 계정 서비스(k8s Service `account`)가 기본이다. 로컬에서는 바꿔 쓴다.
+    backend_url = (os.getenv("BACKEND_URL", "").strip() or _ACCOUNT_URL).rstrip("/")
     encoded_key = _required("VAULT_KEY")
     try:
         vault_key = base64.b64decode(encoded_key, validate=True)
@@ -34,4 +39,5 @@ def load_settings() -> Settings:
         backend_url=backend_url,
         vault_key=vault_key,
         computer_browse_url=os.getenv("COMPUTER_BROWSE_URL", "").strip() or None,
+        app_token=os.getenv("APP_TOKEN", "").strip() or None,
     )

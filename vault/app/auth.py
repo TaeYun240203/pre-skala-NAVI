@@ -1,4 +1,5 @@
 from asyncio import timeout
+from hmac import compare_digest
 
 import httpx
 from fastapi import Request
@@ -50,6 +51,12 @@ async def app_user(request: Request) -> str:
     user_id = request.headers.get("X-User-Id", "")
     if not user_id.strip():
         raise VaultError("missing_user", 400, "X-User-Id 헤더를 보내 주세요.")
+    expected = state.settings.app_token
+    if expected is not None and not compare_digest(
+        request.headers.get("X-App-Token", "").encode("utf-8"),
+        expected.encode("utf-8"),
+    ):
+        raise VaultError("bad_app_token", 401, "앱 토큰을 확인해 주세요.")
     if user_id != await token_user(request):
         raise VaultError(
             "user_mismatch", 401, "로그인 사용자 정보가 일치하지 않습니다."

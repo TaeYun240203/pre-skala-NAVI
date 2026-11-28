@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -8,6 +9,8 @@ from conftest import TEST_KEY, app_headers
 from psycopg import connect
 from psycopg.rows import dict_row
 
+from app import state
+from app.config import load_settings
 from app.secret import unseal
 
 _ITEMS = "/vault/v1/items"
@@ -88,6 +91,23 @@ def test_t9_backend_authentication_precedes_body_and_ignores_app_token(client, b
     )
     assert [request.url.path for request in backend.requests] == ["/api/me"] * 3
     assert backend.requests[-1].headers["Authorization"] == "Bearer invalid"
+
+
+@pytest.mark.parametrize("app_token", [None, "", "wrong"])
+def test_t9_configured_app_token_is_required(client, backend, monkeypatch, app_token):
+    monkeypatch.setattr(state, "settings", replace(state.settings, app_token="team"))
+    headers = app_headers("u_1")
+    if app_token is not None:
+        headers["X-App-Token"] = app_token
+    _assert_error(client.get(_ITEMS, headers=headers), 401, "bad_app_token")
+    assert not backend.requests
+    headers["X-App-Token"] = "team"
+    assert client.get(_ITEMS, headers=headers).status_code == 200
+
+
+def test_backend_url_defaults_to_account_service(monkeypatch):
+    monkeypatch.delenv("BACKEND_URL")
+    assert load_settings().backend_url == "http://account"
 
 
 @pytest.mark.parametrize(
