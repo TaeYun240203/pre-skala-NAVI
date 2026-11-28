@@ -156,14 +156,74 @@ def test_state_carried(asked):
     assert "식당에서 점심 중" in asked.inputs[1]
 
 
-def test_moved(asked):
+def go(d, t, lat, step_m, steps, every=5):
+    """북쪽으로 every초마다 step_m씩 steps번 보낸다. (끝난 때, 끝난 위도, moved가 True였던 때들)"""
+    hits = []
+    for _ in range(steps):
+        t, lat = t + timedelta(seconds=every), lat + step_m / 111195
+        if d.moved(t, lat, 126.9780):
+            hits.append(t)
+    return t, lat, hits
+
+
+def test_moved_first_jump_is_not_movement():
+    """세션을 열 때 앱이 보낸 옛 자리에서 진짜 자리로 바로잡는 것은 이동이 아니다."""
     d = Detector(None)
-    assert not d.moved(T0, 37.5665, 126.9780)  # 첫 위치는 기준점
-    d.add(T0, T0 + timedelta(seconds=1), "1", "출발합니다")
-    asked.replies = [change()]
-    run(d.round())  # 이 회차의 위치가 기준
-    assert not d.moved(T0 + timedelta(seconds=30), 37.5669, 126.9780)  # 약 45m
-    assert d.moved(T0 + timedelta(seconds=60), 37.5680, 126.9780)  # 약 167m
+    assert not d.moved(T0, 37.5665, 126.9780)
+    assert not d.moved(T0 + timedelta(milliseconds=5), 37.4979, 127.0276)  # 약 9km
+    _, _, hits = go(d, T0, 37.4979, 0, 6, every=30)
+    assert hits == [] and d.mode == "stay"
+
+
+def test_moved_walk_once_then_stay_once():
+    """걸어서 200m: 머물던 자리를 떠날 때 한 번, 멈춰서 머물 때 한 번. 점마다 돌리지 않는다."""
+    d = Detector(None)
+    d.moved(T0, 37.5, 126.9780)
+    t, lat, hits = go(d, T0 + timedelta(seconds=20), 37.5, 200 / 30, 30)
+    assert hits == [T0 + timedelta(seconds=20 + 85)] and d.mode == "walk"  # 100m를 넘고 한 점 더
+    assert d.stayed_s == 105
+    assert "걷는 속도" in d.movement() and "105초" in d.movement()
+    t, _, hits = go(d, t, lat, 0, 8, every=30)
+    assert len(hits) == 1 and d.mode == "stay"
+    assert "머무는 중" in d.movement()
+
+
+def test_moved_ride_once_through_station_stop():
+    """탈것: 탔을 때 한 번. 역에 잠깐 서도 내린 것으로 보지 않는다. 오래 서면 한 번."""
+    d = Detector(None)
+    d.moved(T0, 37.5, 126.9780)
+    t, lat, hits = go(d, T0, 37.5, 46, 18)  # 9.2m/s로 90초
+    assert hits == [T0 + timedelta(seconds=25)] and d.mode == "ride"
+    t, lat, more = go(d, t + timedelta(seconds=20), lat, 46, 18)  # 20초 섰다가 다시 90초
+    t, _, late = go(d, t, lat, 0, 2, every=30)
+    assert more == late == [] and d.mode == "ride"
+    text = d.movement()
+    assert "탈것 속도" in text and "시속 33km" in text
+    _, _, hits = go(d, t, lat, 0, 4, every=30)
+    assert len(hits) == 1 and d.mode == "stay"
+
+
+def test_moved_ignores_one_bad_point():
+    d = Detector(None)
+    d.moved(T0, 37.5, 126.9780)
+    assert not d.moved(T0 + timedelta(seconds=30), 37.503, 126.9780)  # 330m 튐
+    assert not d.moved(T0 + timedelta(seconds=60), 37.5, 126.9780)
+    assert not d.moved(T0 + timedelta(seconds=90), 37.503, 126.9780, accuracy_m=500)
+    assert not d.moved(T0 + timedelta(seconds=95), 37.503, 126.9780, accuracy_m=500)
+    assert d.mode == "stay"
+
+
+def test_movement_round_without_speech(asked):
+    """음성이 없어도 이동 분류가 바뀌면 회차가 돈다. 입력에 요약이, 변화에 그때의 시각과 위치가 실린다."""
+    d = Detector(None)
+    d.add(T0 - timedelta(seconds=600), T0 - timedelta(seconds=599), "1", "한참 전에 한 말")
+    d.moved(T0, 37.5, 126.9780)
+    t, lat, hits = go(d, T0, 37.5, 46, 6)
+    assert hits == [t - timedelta(seconds=5)]
+    asked.replies = [change(kind="state", what="탈것으로 이동 중")]
+    c = run(d.round())
+    assert "이동: 탈것 속도로 이동 중" in asked.inputs[0] and "한참 전에 한 말" not in asked.inputs[0]
+    assert c["when_start"] == c["when_end"] == t and c["location"][0] == t
 
 
 def test_location_only_when(asked):

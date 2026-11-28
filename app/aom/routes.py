@@ -242,8 +242,8 @@ async def save_location(s: Session, msg: dict) -> None:
         await db.insert_location(s.user_id, s.session_id, at, lat, lng, accuracy_m, speed_mps)
     except Exception:
         log.exception("locations 저장 실패")  # 흐름은 이어 간다 (A-8 6.5)
-    if s.detector.moved(at, lat, lng):
-        s.detector.poke()
+    if s.detector.moved(at, lat, lng, accuracy_m if isinstance(accuracy_m, (int, float)) else None):
+        s.detector.poke()  # 음성이 없어도 이동 분류가 바뀌면 한 회차 돌린다
 
 
 async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
@@ -369,22 +369,24 @@ class InjectLocation(BaseModel):
     at: datetime
     lat: float
     lng: float
+    accuracy_m: float | None = None
 
 
 class InjectIn(BaseModel):
     user_id: str
     user_name: str | None = None
     location: InjectLocation | None = None
-    sentences: list[InjectSentence]
+    track: list[InjectLocation] = []  # 이동 경로. 문장과 시각 순서로 섞어 넣는다 (음성 없이 이동만 시험할 때)
+    sentences: list[InjectSentence] = []
 
 
 @router.post("/aom/v1/inject")
 async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
-    """STT를 건너뛰고 전사문을 ④에 바로 넣는다. 문장마다 한 회차씩 돌려 나온 변화를 돌려준다 (A-8 8.2, Q7).
+    """STT를 건너뛰고 전사문을 ④에 바로 넣는다. 문장마다, 그리고 track의 이동 분류가 바뀔 때마다 한 회차씩 돌려 나온 변화를 돌려준다 (A-8 8.2, Q7).
     스트림처럼 sessions·transcripts·events에 저장한다 — 6~7단계에서 주입으로 트리거·transcript_read를 시험한다."""
     if not token_ok(x_aom_token):
         return JSONResponse({"detail": "unauthorized"}, status_code=401)
-    times = [s.start for s in body.sentences] + ([body.location.at] if body.location else [])
+    times = [s.start for s in body.sentences] + [p.at for p in body.track] + ([body.location.at] if body.location else [])
     if not times:
         return JSONResponse({"detail": "sentences 또는 location이 필요하다"}, status_code=422)
     sid, started_at = uuid.uuid4(), min(times)
@@ -396,17 +398,27 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
     d = detect.Detector(body.user_name, None, *await load_context(body.user_id, started_at))
     if body.location:
         d.moved(body.location.at, body.location.lat, body.location.lng)
-    changes = []
-    for i, s in enumerate(body.sentences, 1):
-        try:
-            await db.insert_transcript(body.user_id, sid, "inject", s.start, s.end, s.speaker, s.text, "inject")
-        except Exception:
-            log.exception("transcripts 저장 실패")
-        if not detect.passes(s.text):
-            continue
-        d.add(s.start, s.end, s.speaker, s.text)
+    changes, i = [], 0
+    steps = [(p.at, 0, p) for p in body.track] + [(s.end, 1, s) for s in body.sentences]
+    for _, said, s in sorted(steps, key=lambda step: step[:2]):
+        if said:
+            i += 1
+            try:
+                await db.insert_transcript(body.user_id, sid, "inject", s.start, s.end, s.speaker, s.text, "inject")
+            except Exception:
+                log.exception("transcripts 저장 실패")
+            if not detect.passes(s.text):
+                continue
+            d.add(s.start, s.end, s.speaker, s.text)
+        else:
+            try:
+                await db.insert_location(body.user_id, sid, s.at, s.lat, s.lng, s.accuracy_m, None)
+            except Exception:
+                log.exception("locations 저장 실패")
+            if not d.moved(s.at, s.lat, s.lng, s.accuracy_m):
+                continue
         t = time.perf_counter()
-        change = d.wake() or await d.round()
+        change = (said and d.wake()) or await d.round()
         if change:
             ms = round((time.perf_counter() - t) * 1000)
             await save_event(body.user_id, sid, change, {"stt": "inject", "detect": detect.MODEL})

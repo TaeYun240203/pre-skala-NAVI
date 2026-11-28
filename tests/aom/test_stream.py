@@ -376,21 +376,19 @@ def test_user_name_in_input(client, fake_stt, fake_ask):
     assert "김민수" in fake_ask.inputs[0]
 
 
-def test_location_move_detects(client, fake_stt, fake_ask):
-    fake_stt.emit = [(FRAME, Sentence("이제 출발하자", 0, 900, "1"))]
-    fake_ask.replies = [no_change(kind="state", what="출발 준비", evidence=[1])]
-    loc = {"type": "location", "at": "2026-11-28T12:40:00.000+09:00", "lat": 37.5665, "lng": 126.978}
+def test_location_move_detects(client, fake_ask):
+    """말이 없어도 머물던 자리를 떠나면 한 회차 돌고 상태가 나간다. 위치 점마다 돌지 않는다."""
+    fake_ask.replies = [no_change(kind="state", what="걸어서 이동 중")]
     with client.websocket_connect(URL) as ws:
         open_session(ws)
-        ws.send_json(loc)  # 첫 위치는 기준점
-        ws.send_bytes(bytes(FRAME))
-        assert ws.receive_json()["type"] == "transcript"
-        assert ws.receive_json()["type"] == "state"  # 1회차가 끝났다
-        ws.send_json(loc | {"at": "2026-11-28T12:41:00.000+09:00", "lat": 37.5685})  # 약 220m
+        for i in range(31):  # 5초마다 7m씩 150초
+            ws.send_json({"type": "location", "at": f"2026-11-28T12:{40 + i * 5 // 60}:{i * 5 % 60:02}.000+09:00",
+                          "lat": round(37.5665 + i * 7 / 111195, 6), "lng": 126.978, "accuracy_m": 10.0, "speed_mps": 1.4})
+        assert ws.receive_json() == {"type": "state", "at": "2026-11-28T12:41:20.000+09:00", "summary": "걸어서 이동 중"}
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
-    assert len(fake_ask.inputs) == 2
-    assert "37.5685" in fake_ask.inputs[1]
+    assert len(fake_ask.inputs) == 1
+    assert "이동: 걷는 속도로 이동 중" in fake_ask.inputs[0]
 
 
 def test_stream_saves_event(client, fake_stt, fake_ask, query):

@@ -166,3 +166,21 @@ def test_inject_wake_triggers_without_llm(monkeypatch, query, harness, filled):
     assert c["trigger_status"] == "sent" and filled == []
     assert sent["context"]["what"] == "호명: 내일 알람 뭐 있어?" and sent["prompt"] == detect.WAKE_MEMO
     assert query("SELECT called, reason FROM aom.events WHERE event_id = %s", c["event_id"]) == [(True, "호명")]
+
+
+def test_inject_track_only(monkeypatch, query):
+    """문장 없이 이동 경로만 넣어도 이동 분류가 바뀔 때 한 회차 돈다."""
+    inputs = []
+
+    async def fake(user_input):
+        inputs.append(user_input)
+        return change(verdict="state_only" if "state_only" in detect.VERDICTS else "user_state", kind="state", what="탈것으로 이동 중")
+
+    monkeypatch.setattr(detect, "ask", fake)
+    track = [{"at": f"2026-11-28T12:40:{i * 5:02}+09:00", "lat": 37.5 + i * 46 / 111195, "lng": 127.0} for i in range(12)]
+    r = TestClient(app).post(URL, json={"user_id": "u_1", "track": track}, headers={"X-AOM-Token": "test-token"})
+    assert r.status_code == 200
+    [c] = r.json()["changes"]
+    assert (c["kind"], c["after"], c["what"], c["when_end"]) == ("state", 0, "탈것으로 이동 중", "2026-11-28T12:40:25+09:00")
+    assert len(inputs) == 1 and "이동: 탈것 속도로 이동 중" in inputs[0]
+    assert query("select count(*) from aom.locations") == [(12,)]
