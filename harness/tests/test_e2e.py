@@ -45,7 +45,9 @@ class Stack:
     chat: httpx2.AsyncClient
 
     async def trigger(self, user_id: str, body: dict) -> httpx2.Response:
-        return await self.harness.post("/harness/v1/triggers", headers={"X-User-Id": user_id}, json=body)
+        token = self.app.state.settings.internal_token
+        headers = {"X-User-Id": user_id, **({"X-Internal-Token": token} if token else {})}
+        return await self.harness.post("/harness/v1/triggers", headers=headers, json=body)
 
     async def settle(self, user_id: str) -> None:
         await asyncio.wait_for(self.app.state.queues.drain(user_id), WAIT)

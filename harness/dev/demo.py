@@ -262,7 +262,7 @@ class Demo:
         return [m for m in messages if m["role"] == "agent" and m.get("trigger_id") == trigger_id]
 
     async def trigger(self, body: dict) -> httpx2.Response:
-        return await self.harness.post("/harness/v1/triggers", headers={"X-User-Id": self.user}, json=body)
+        return await self.harness.post("/harness/v1/triggers", headers={"X-User-Id": self.user, "X-Internal-Token": INTERNAL_TOKEN}, json=body)
 
     async def start(self, script: Path | None) -> None:
         base = self.options.port_base

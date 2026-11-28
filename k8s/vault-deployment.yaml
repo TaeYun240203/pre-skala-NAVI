@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vault
+  namespace: psh-14
+  labels:
+    app: vault
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vault
+  template:
+    metadata:
+      labels:
+        app: vault
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vault
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:eb0ae0a3352f5472f679bc8019c2e57b865dd74e40ed8118c9d3d6c835626762
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: vault-env
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: vault-db
+                  key: DATABASE_URL
+            - name: BACKEND_URL
+              value: http://account
+            - name: COMPUTER_BROWSE_URL
+              value: http://computer/computer/browse
+            - name: INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: account-env
+                  key: INTERNAL_TOKEN
+          readinessProbe:
+            httpGet:
+              path: /vault/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

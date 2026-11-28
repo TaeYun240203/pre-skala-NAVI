@@ -47,13 +47,16 @@ spec:
                 secretKeyRef:
                   name: account-env
                   key: INTERNAL_TOKEN
-                  optional: true
             - name: BACKEND_MCP_URL
               value: http://account/mcp
             - name: BACKEND_URL
               value: http://account
             - name: CHAT_MCP_URL
               value: http://chat/chat/mcp
+            - name: COMPUTER_MCP_URL
+              value: http://computer/computer/mcp
+            - name: VAULT_MCP_URL
+              value: http://vault/vault/mcp
             - name: HARNESS_PORT
               value: "8000"
           readinessProbe:
@@ -68,10 +71,10 @@ spec:
             periodSeconds: 10
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 150m
+              memory: 384Mi
             limits:
-              cpu: 500m
+              cpu: 400m
               memory: 512Mi
           securityContext:
             allowPrivilegeEscalation: false

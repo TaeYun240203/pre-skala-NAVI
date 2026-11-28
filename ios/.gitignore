@@ -1,0 +1,9 @@
+Local.xcconfig
+MrSkala.xcodeproj/
+Generated/
+build
+build-sim
+build-sim-chaos
+results
+.build/
+shots/

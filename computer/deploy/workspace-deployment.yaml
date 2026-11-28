@@ -1,0 +1,82 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workspace
+  namespace: psh-14
+  labels:
+    app: workspace
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: workspace
+  template:
+    metadata:
+      labels:
+        app: workspace
+    spec:
+      automountServiceAccountToken: false
+      shareProcessNamespace: false
+      terminationGracePeriodSeconds: 15
+      containers:
+        - name: workspace
+          image: WORKSPACE_IMAGE
+          ports:
+            - name: http
+              containerPort: 8100
+          env:
+            - name: SERVER_URL
+              value: http://computer
+            - name: VAULT_URL
+              value: http://vault
+            - name: BROWSE_MODEL
+              value: gpt-6.1-sol
+            - name: WORKSPACE_MAX_SEATS
+              value: "5"
+            - name: WORKSPACE_PROVISION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: workspace-env
+                  key: WORKSPACE_PROVISION_TOKEN
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: openai-credentials
+                  key: OPENAI_API_KEY
+                  optional: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8100
+            periodSeconds: 5
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              cpu: 1400m
+              memory: 4Gi
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+            capabilities:
+              drop: ["ALL"]
+              add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL", "AUDIT_WRITE"]
+          volumeMounts:
+            - name: seats
+              mountPath: /home/seats
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: seats
+          persistentVolumeClaim:
+            claimName: team-data
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi

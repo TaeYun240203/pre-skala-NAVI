@@ -3,6 +3,9 @@ kind: Ingress
 metadata:
   name: app
   namespace: psh-14
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"   # 채팅 웹소켓 /chat/v1/stream
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
 spec:
   ingressClassName: nginx-hack
   rules:
@@ -50,6 +53,36 @@ spec:
             backend:
               service:
                 name: account
+                port: { number: 80 }
+          - path: /computer/v1/connect
+            pathType: Exact
+            backend:
+              service:
+                name: computer
+                port: { number: 80 }
+          - path: /computer/v1/stream
+            pathType: Exact
+            backend:
+              service:
+                name: computer
+                port: { number: 80 }
+          - path: /workspace/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: computer
+                port: { number: 80 }
+          - path: /chat/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: chat
+                port: { number: 80 }
+          - path: /vault/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: vault
                 port: { number: 80 }
           - path: /
             pathType: Prefix

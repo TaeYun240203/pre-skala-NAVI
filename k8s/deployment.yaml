@@ -20,21 +20,23 @@ spec:
       containers:
         - name: app
           # GitHub Actions 가 push 마다 ECR 이미지 주소로 바꿔 커밋한다 (이 줄 형식을 유지)
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14:app-a7f5557
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14:app-2f6691b
           ports:
             - containerPort: 8080
           env:
             - name: AOM_WS_TOKEN                     # AOM 웹소켓 start.token (앱 바이너리에도 있는 값)
               value: "1JT4G_R1JLuo9Jbubtrvd0426XKmqd52"
-            - name: HARNESS_TRIGGER_URL              # AOM → 하네스 트리거 (Service harness:80)
+            - name: HARNESS_TRIGGER_URL              # 클러스터 안 하네스 (Service harness 80 -> 8000)
               value: http://harness/harness/v1/triggers
+            - name: INTERNAL_TOKEN                   # 하네스 트리거 X-Internal-Token
+              valueFrom: { secretKeyRef: { name: account-env, key: INTERNAL_TOKEN } }
           envFrom:
             - secretRef: { name: rds-credentials }   # DATABASE_URL, DB_HOST ...
             - configMapRef: { name: s3-config }      # S3_BUCKET, AWS_REGION
             - secretRef: { name: openai-credentials, optional: true }   # OPENAI_API_KEY (운영진 발급)
           resources:
-            requests: { cpu: 250m, memory: 512Mi }
-            limits: { cpu: "1", memory: 1Gi }
+            requests: { cpu: 150m, memory: 256Mi }
+            limits: { cpu: 400m, memory: 512Mi }
           readinessProbe:
             httpGet: { path: /healthz, port: 8080 }
             initialDelaySeconds: 3

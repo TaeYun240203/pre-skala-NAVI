@@ -1,5 +1,6 @@
 """In-cluster trigger entry `POST /harness/v1/triggers` (C §3.1, §3.2, §3.6)."""
 
+import hmac
 import logging
 import re
 from typing import Annotated
@@ -19,9 +20,14 @@ DB_ERRORS = (OSError, asyncpg.PostgresError, asyncpg.InterfaceError, TimeoutErro
 
 
 def internal_user_id(request: Request) -> str:
-    """Refuse public (CloudFront) requests, then trust the X-User-Id header."""
+    """Refuse public (CloudFront) requests and any without the one right X-Internal-Token
+    (none is right while `INTERNAL_TOKEN` is unset), then trust the X-User-Id header."""
     if "x-amz-cf-id" in request.headers:
         raise HTTPException(404, "Not Found")
+    expected = request.app.state.settings.internal_token
+    tokens = request.headers.getlist("x-internal-token")
+    if not expected or len(tokens) != 1 or not hmac.compare_digest(tokens[0].encode(), expected.encode()):
+        raise HTTPException(401, "internal token required")
     user_ids = request.headers.getlist("x-user-id")
     if not user_ids:
         raise HTTPException(400, "X-User-Id header is required")

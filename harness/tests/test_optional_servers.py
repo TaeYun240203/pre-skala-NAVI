@@ -215,6 +215,16 @@ async def test_vault_placeholder_in_other_tool_is_rejected(pool: asyncpg.Pool) -
     assert [(c["user_id"], c["args"]["task"]) for c in vault_calls] == [("u_1", f"log in with {placeholder}")]
 
 
+def test_internal_token_goes_to_chat_vault_and_computer() -> None:
+    urls = {"chat_mcp_url": "http://h/chat/mcp", "computer_mcp_url": "http://c/computer/mcp", "vault_mcp_url": "http://v/vault/mcp"}
+    with_token = mcp_servers(SETTINGS.model_copy(update={**urls, "internal_token": "k"}))
+    assert {server.name: dict(server.extra_headers) for server in with_token} == {
+        "chat": {"X-Internal-Token": "k"}, "computer": {"X-Internal-Token": "k"}, "vault": {"X-Internal-Token": "k"},
+    }
+    without = mcp_servers(SETTINGS.model_copy(update={**urls, "internal_token": None}))
+    assert {server.name: dict(server.extra_headers) for server in without} == {"chat": {}, "computer": {}, "vault": {}}
+
+
 async def test_browse_uses_long_timeout(pool: asyncpg.Pool) -> None:
     # Given the configured servers: computer calls 745 s, browse 625 s, other vault tools the default.
     computer, vault = optional_servers(SETTINGS.model_copy(update={"computer_mcp_url": "http://c/computer/mcp", "vault_mcp_url": "http://v/vault/mcp"}))
