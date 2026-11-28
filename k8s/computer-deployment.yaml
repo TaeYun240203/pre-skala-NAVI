@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: computer
+  namespace: psh-14
+  labels:
+    app: computer
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: computer
+  template:
+    metadata:
+      labels:
+        app: computer
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: computer
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:515f0fbbc48c9a8290561357ff03494dc33a6a60ed205f171bbbfcad0b0bd216
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: computer-env
+                optional: true
+          env:
+            - name: BACKEND_URL
+              value: http://account
+            - name: INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: account-env
+                  key: INTERNAL_TOKEN
+          readinessProbe:
+            httpGet:
+              path: /computer/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 192Mi
+            limits:
+              cpu: 250m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
