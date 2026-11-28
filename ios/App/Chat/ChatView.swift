@@ -131,6 +131,12 @@ struct ChatView: View {
                 .contentShape(Rectangle())
                 .simultaneousGesture(dismissKeyboard)
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                NaviAvatar(state: store.navi.state.rawValue)
+                    .frame(width: 216, height: 132)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+            }
             .safeAreaBar(edge: .bottom) {
                 VStack(spacing: 0) {
                     if let dismissGuide {
@@ -142,10 +148,6 @@ struct ChatView: View {
             }
             .gesture(DrawerEdgeSwipe(isEnabled: canSwipeToOpenMenu, openMenu: openMenu))
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    NaviAvatar(state: store.navi.state.rawValue)
-                        .frame(width: 72, height: 44)
-                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: openMenu) {
                         Label("메뉴", systemImage: "line.3.horizontal")
