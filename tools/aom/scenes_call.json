@@ -352,7 +352,7 @@
      "sentences": [
        [0, "2", "자 출석 다 불렀고 공지 하나 할게요."],
        [6, "2", "12월 2일 수요일은 휴강이고, 과제는 그 전날까지 제출하세요."]],
-     "calls": [{"category": "schedule", "keys": ["휴강"]}, {"category": "todo", "keys": ["과제"]}]},
+     "calls": [{"category": "schedule", "keys": ["휴강", "과제"]}]},
     {"id": "a11", "split": "adlib", "type": "F2 일정 유무 답", "t0": "2026-11-30T10:00:00+09:00",
      "location": {"lat": 37.5600, "lng": 126.9370},
      "sentences": [
