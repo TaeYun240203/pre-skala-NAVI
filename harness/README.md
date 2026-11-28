@@ -12,7 +12,7 @@ mr.skala의 두뇌 역할을 하는 독립 서비스다. 채팅 서버와 AOM이
 | 상태 확인 (클러스터 안) | `http://harness/harness/health` | 쿠버네티스 readiness probe |
 | 예약 API (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/schedules` | iPhone/Mac 앱 (`access_token`으로 유저 확인) |
 
-Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으로 넘긴다. 공용 인그레스에는 `/harness/v1/schedules` 경로만 연다. 트리거 입구와 상태 확인은 공개 주소로 들어오면 `404`를 돌려준다(CloudFront가 붙이는 `X-Amz-Cf-Id` 헤더로 공개 요청을 가려낸다). 예약 API가 인증에 실패하면 본문에 `"service": "harness"`를 함께 넣어, 공개 주소에서 확인할 때 nginx나 스타터 앱의 401과 구별되게 한다.
+Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으로 넘긴다. 공용 인그레스에는 `/harness/v1/schedules` 경로만 연다. 트리거 입구는 공개 주소로 들어오면 `404`를 돌려준다(CloudFront가 붙이는 `X-Amz-Cf-Id` 헤더로 공개 요청을 가려낸다). 상태 확인은 이 헤더를 보지 않는다. 공용 인그레스가 이 경로를 열지 않을 뿐이고, 파드에 닿는 요청이면 누구에게나 정상일 때 `200`을 돌려준다. 예약 API가 인증에 실패하면 본문에 `"service": "harness"`를 함께 넣어, 공개 주소에서 확인할 때 nginx나 스타터 앱의 401과 구별되게 한다.
 
 ## 환경변수
 
@@ -77,5 +77,5 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 
 - 하네스 계약은 MVP에서 MCP 호출에 인증이 없다고 했지만, 실제 계정 모듈은 MCP 요청마다 `X-Internal-Token`을 요구한다. 그래서 하네스는 `account-env`의 같은 토큰을 읽어 모든 백엔드 MCP 호출에 `X-User-Id`와 함께 붙인다. 토큰이 없거나 틀리면 백엔드 도구 호출은 `internal:` 오류로 끝나고 턴은 계속된다.
 - 유저 ID는 계정 모듈이 쓰는 `u_` 뒤에 숫자가 붙는 형식(`u_1` 같은)만 받는다. 형식이 맞지 않는 `X-User-Id`는 `400`이다.
-- 트리거 입구와 상태 확인을 공개 주소에서 막는 방법은 계정 모듈을 따라 `X-Amz-Cf-Id` 헤더 유무로 정했다.
+- 트리거 입구를 공개 주소에서 막는 방법은 계정 모듈을 따라 `X-Amz-Cf-Id` 헤더 유무로 정했다. 상태 확인은 이 헤더로 막지 않고, 공용 인그레스에 경로를 열지 않는 것으로만 가린다.
 - 서비스 이름은 팀 관례(서비스 이름 = 모듈 이름)를 따라 `harness`, `account`, `chat`으로 잡았다. 채팅 서버가 다른 이름으로 배포되면 `CHAT_MCP_URL`을 바꿔야 한다.
