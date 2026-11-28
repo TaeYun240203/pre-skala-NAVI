@@ -48,6 +48,13 @@ struct ChatShell: View {
                     .accessibilityHidden(true)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if path.isEmpty && !drawerOpen && !showsGuide {
+                ListenControls(listening: model.listening)
+                    .padding(.top, Space.xs)
+                    .padding(.trailing, Space.l)
+            }
+        }
     }
 
     private func openDrawer() {
@@ -98,9 +105,6 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaBar(edge: .top) {
                 VStack(spacing: 0) {
-                    listenControls
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, Space.l)
                     listenControls.statusNote.padding(.horizontal, Space.l)
                     if let openPanel {
                         PanelCard {
@@ -138,6 +142,12 @@ struct ChatView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     panelToggle(.location, id: "chat.location")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Color.clear.frame(width: 84, height: 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                .sharedBackgroundVisibility(.hidden)
             }
             .navigationBarTitleDisplayMode(.inline)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
