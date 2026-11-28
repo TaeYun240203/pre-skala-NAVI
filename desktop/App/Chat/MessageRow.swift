@@ -12,8 +12,9 @@ struct MessageRow: View {
 
     var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: Space.s) {
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: Space.xs) {
                 if isUser { Spacer(minLength: Space.xxl) }
+                if !isUser { CharacterBadge(placement: .island) }
                 Text(message.text)
                     .font(.body)
                     .foregroundStyle(.primary)
@@ -36,6 +37,7 @@ struct MessageRow: View {
                 }
                 .scrollClipDisabled()
                 .disabled(isSending)
+                .padding(.leading, isUser ? 0 : CharacterBadge.Placement.island.diameter + Space.xs)
             }
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)

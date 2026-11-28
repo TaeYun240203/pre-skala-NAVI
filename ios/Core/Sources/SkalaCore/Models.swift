@@ -85,25 +85,25 @@ public struct User: Codable {
 public struct Profile: Codable {
     public let age: Int?
     public let phone: String?
-    public let income: String?
+    public let occupation: String?
 }
 
 public struct ProfilePatch: Codable {
     public let age: Int?
     public let phone: String?
-    public let income: String?
+    public let occupation: String?
 
-    public init(age: Int?, phone: String?, income: String?) {
+    public init(age: Int?, phone: String?, occupation: String?) {
         self.age = age
         self.phone = phone
-        self.income = income
+        self.occupation = occupation
     }
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(age, forKey: .age)
         try values.encode(phone, forKey: .phone)
-        try values.encode(income, forKey: .income)
+        try values.encode(occupation, forKey: .occupation)
     }
 }
 

@@ -193,7 +193,7 @@ enum ShotFixture {
     static var user: User {
         decode(User.self, """
         {"user_id":"u_1","name":"민지","email":"minji@example.com","picture":null,"plan":"free",
-         "profile":{"age":24,"phone":"010-1234-5678","income":null}}
+         "profile":{"age":24,"phone":"010-1234-5678","occupation":null}}
         """)
     }
 

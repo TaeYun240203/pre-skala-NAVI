@@ -1,46 +1,42 @@
 import SwiftUI
+import SkalaCore
 
 struct SettingsView: View {
     var preview = false
-    @AppStorage("settings.proactiveLevel") private var level = "normal"
+    @AppStorage("settings.proactiveLevel") private var level: InterventionLevel = .normal
     @AppStorage("settings.quietStart") private var quietStart = "23:00"
     @AppStorage("settings.quietEnd") private var quietEnd = "07:00"
-    @State private var previewLevel = "normal"
+    @State private var previewLevel: InterventionLevel = .normal
     @State private var previewQuietStart = "23:00"
     @State private var previewQuietEnd = "07:00"
 
-    private let levels = ["low", "normal", "high"]
-    private let titles = ["가끔", "보통", "자주"]
-
-    private var levelValue: Binding<String> { preview ? $previewLevel : $level }
-    private var levelIndex: Int { levels.firstIndex(of: levelValue.wrappedValue) ?? 1 }
+    private var levelValue: Binding<InterventionLevel> { preview ? $previewLevel : $level }
+    private var selectedLevel: InterventionLevel { levelValue.wrappedValue }
 
     var body: some View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    Text(titles[levelIndex]).font(.headline)
-                    Slider(value: Binding(get: { Double(levelIndex) }, set: { levelValue.wrappedValue = levels[Int($0)] }),
-                           in: 0...2, step: 1) {
-                        Text("먼저 말 거는 정도")
+                    Text(selectedLevel.displayValue).font(.headline)
+                    Slider(value: slider, in: 1...5, step: 1) {
+                        Text("Intervention Level")
                     }
                     .labelsHidden()
-                    .accessibilityValue(titles[levelIndex])
+                    .accessibilityValue(selectedLevel.displayValue)
                     .accessibilityIdentifier("proactive.level")
                     HStack {
-                        Text("가끔")
-                        Spacer(minLength: Space.s)
-                        Text("자주")
+                        ForEach(InterventionLevel.allCases, id: \.self) { step in
+                            Text(step.number, format: .number)
+                            if step != .veryHigh { Spacer(minLength: 0) }
+                        }
                     }
-                    .font(.footnote)
+                    .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 }
                 .padding(.vertical, Space.xs)
             } header: {
-                Text("먼저 말 거는 정도")
-            } footer: {
-                Text("자주에 가까울수록 mr.skala가 먼저 말을 거는 일이 많아져요.")
+                Text("Intervention Level")
             }
             Section {
                 HStack(spacing: Space.s) {
@@ -61,6 +57,12 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private var slider: Binding<Double> {
+        Binding { Double(selectedLevel.number) } set: { value in
+            levelValue.wrappedValue = InterventionLevel.allCases[Int(value) - 1]
+        }
     }
 
     private func time(_ settingsValue: Binding<String>) -> Binding<Date> {

@@ -1,21 +1,9 @@
 import SwiftUI
-
-@MainActor
-private enum ProactiveLevel: String, CaseIterable {
-    case low, normal, high
-
-    var title: String {
-        switch self {
-        case .low: return "가끔"
-        case .normal: return "보통"
-        case .high: return "자주"
-        }
-    }
-}
+import SkalaCore
 
 @MainActor
 struct SettingsView: View {
-    @AppStorage("settings.proactiveLevel") private var level = "normal"
+    @AppStorage("settings.proactiveLevel") private var level: InterventionLevel = .normal
     @AppStorage("launchMicOn") private var launchMic = true
     @AppStorage("launchLocationOn") private var launchLocation = true
 
@@ -25,7 +13,7 @@ struct SettingsView: View {
         Form {
             Section {
                 NavigationLink(value: SidebarPage.proactive) {
-                    LabeledContent("선톡", value: (ProactiveLevel(rawValue: level) ?? .normal).title)
+                    LabeledContent("Intervention Level", value: level.displayValue)
                 }
             }
             Section {
@@ -50,37 +38,34 @@ struct SettingsView: View {
 
 @MainActor
 struct ProactiveView: View {
-    @AppStorage("settings.proactiveLevel") private var storedLevel = "normal"
+    @AppStorage("settings.proactiveLevel") private var level: InterventionLevel = .normal
     @AppStorage("settings.quietStart") private var quietStart = "23:00"
     @AppStorage("settings.quietEnd") private var quietEnd = "07:00"
 
     init(model: AppModel) {}
 
-    private var level: ProactiveLevel { ProactiveLevel(rawValue: storedLevel) ?? .normal }
-
     var body: some View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: Space.s) {
-                    Text(level.title).font(.headline)
-                    Slider(value: slider, in: 0...2, step: 1) { Text("먼저 말 거는 정도") }
+                    Text(level.displayValue).font(.headline)
+                    Slider(value: slider, in: 1...5, step: 1) { Text("Intervention Level") }
                         .labelsHidden()
-                        .accessibilityValue(level.title)
+                        .accessibilityValue(level.displayValue)
                         .accessibilityIdentifier("proactive.level")
                     HStack {
-                        Text("가끔")
-                        Spacer(minLength: Space.s)
-                        Text("자주")
+                        ForEach(InterventionLevel.allCases, id: \.self) { step in
+                            Text(step.number, format: .number)
+                            if step != .veryHigh { Spacer(minLength: 0) }
+                        }
                     }
-                    .font(.footnote)
+                    .font(.footnote.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 }
                 .padding(.vertical, Space.xs)
             } header: {
                 Text("먼저 말 거는 정도")
-            } footer: {
-                Text("자주에 가까울수록 mr.skala가 먼저 말을 거는 일이 많아져요.")
             }
             Section {
                 HStack(spacing: Space.s) {
@@ -100,16 +85,16 @@ struct ProactiveView: View {
                 Text("이 시간에는 먼저 말을 걸지 않아요.")
             }
         }
-        .navigationTitle("선톡")
+        .navigationTitle("Intervention Level")
         .navigationBarTitleDisplayMode(.inline)
     }
 
     private var slider: Binding<Double> {
         Binding {
-            Double(ProactiveLevel.allCases.firstIndex(of: level) ?? 1)
+            Double(level.number)
         } set: { value in
             guard ShotState.current == nil else { return }
-            storedLevel = ProactiveLevel.allCases[Int(value)].rawValue
+            level = InterventionLevel.allCases[Int(value) - 1]
         }
     }
 

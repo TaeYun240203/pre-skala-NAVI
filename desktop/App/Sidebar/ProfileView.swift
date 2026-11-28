@@ -9,7 +9,7 @@ struct ProfileView: View {
     @State private var reload = 0
     @State private var age = ""
     @State private var phone = ""
-    @State private var income = ""
+    @State private var occupation = ""
     @State private var saving = false
 
     private var canSave: Bool {
@@ -24,7 +24,7 @@ struct ProfileView: View {
         if case .loaded(let user) = preview {
             _age = State(initialValue: user.profile?.age.map(String.init) ?? "")
             _phone = State(initialValue: user.profile?.phone ?? "")
-            _income = State(initialValue: user.profile?.income ?? "")
+            _occupation = State(initialValue: user.profile?.occupation ?? "")
         }
     }
 
@@ -41,7 +41,7 @@ struct ProfileView: View {
                     LabeledContent("이름", value: user.name)
                     input("나이", $age)
                     input("전화번호", $phone)
-                    input("소득", $income)
+                    input("직업", $occupation)
                 } header: {
                     Text("내 정보")
                 } footer: {
@@ -99,7 +99,7 @@ struct ProfileView: View {
         page = .loaded(user)
         age = user.profile?.age.map(String.init) ?? ""
         phone = user.profile?.phone ?? ""
-        income = user.profile?.income ?? ""
+        occupation = user.profile?.occupation ?? ""
     }
 
     private func save() async {
@@ -114,7 +114,7 @@ struct ProfileView: View {
         saving = true
         defer { saving = false }
         let patch = ProfilePatch(age: years, phone: phone.isEmpty ? nil : phone,
-                                 income: income.isEmpty ? nil : income)
+                                 occupation: occupation.isEmpty ? nil : occupation)
         do {
             apply(try await model.backend.updateProfile(patch))
             error = nil

@@ -84,7 +84,7 @@ def harness(store, google, slack, internal_key):
         if user is None:
             return tool_error("user_not_found", "사용자를 찾을 수 없습니다.")
         if service is None:
-            data = {key: user[key] for key in ("name", "age", "phone", "income")}
+            data = {key: user[key] for key in ("name", "age", "phone", "occupation")}
         else:
             try:
                 token = google.for_service(user["id"], service)

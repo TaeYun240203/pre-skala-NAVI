@@ -7,7 +7,7 @@ struct ProfileView: View {
     @State private var state: PageLoad<User> = .loading
     @State private var age = ""
     @State private var phone = ""
-    @State private var income = ""
+    @State private var occupation = ""
     @State private var saving = false
     @State private var failedChange = false
 
@@ -46,7 +46,7 @@ struct ProfileView: View {
                 LabeledContent("이름", value: user.name)
                 field("나이", text: $age, keyboard: .numberPad)
                 field("전화번호", text: $phone, keyboard: .phonePad)
-                field("소득", text: $income, keyboard: .default)
+                field("직업", text: $occupation, keyboard: .default)
             } header: {
                 Text("내 정보")
             } footer: {
@@ -87,7 +87,7 @@ struct ProfileView: View {
         defer { saving = false }
         do {
             let patch = ProfilePatch(age: Int(age), phone: phone.isEmpty ? nil : phone,
-                                     income: income.isEmpty ? nil : income)
+                                     occupation: occupation.isEmpty ? nil : occupation)
             fill(try await model.backendAPI.updateProfile(patch))
             failedChange = false
         } catch {
@@ -98,7 +98,7 @@ struct ProfileView: View {
     private func fill(_ user: User) {
         age = user.profile?.age.map(String.init) ?? ""
         phone = user.profile?.phone ?? ""
-        income = user.profile?.income ?? ""
+        occupation = user.profile?.occupation ?? ""
         state = .loaded(user)
     }
 }

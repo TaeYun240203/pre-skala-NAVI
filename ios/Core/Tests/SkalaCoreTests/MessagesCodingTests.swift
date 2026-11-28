@@ -74,16 +74,24 @@ final class MessagesCodingTests: XCTestCase {
         XCTAssertEqual(AOMIncoming.parse(#"{"type":"error","code":42}"#), .error(code: "", message: ""))
     }
 
+    func testAOMTranscriptExtractsAtMostThreeDistinctWords() {
+        XCTAssertEqual(
+            AOMIncoming.parse(#"{"type":"transcript","text":"프로젝트, 프로젝트 회의자료 일정 안건 12345"}"#),
+            .transcript(keywords: ["프로젝트", "회의자료", "일정"])
+        )
+        XCTAssertEqual(AOMIncoming.parse(#"{"type":"transcript","text":"… 12345"}"#), .transcript(keywords: []))
+    }
+
     func testK26SendOmitsReplyAndProfileWritesNulls() throws {
         let typed = try encode(SendMessageBody(text: "안녕하세요", clientId: "test"))
         let reply = try encode(SendMessageBody(text: "네", clientId: "test", replyTo: 129))
-        let patch = try encode(ProfilePatch(age: 25, phone: nil, income: nil))
+        let patch = try encode(ProfilePatch(age: 25, phone: nil, occupation: nil))
         XCTAssertEqual(Set(typed.keys), ["text", "client_id"])
         XCTAssertEqual(reply["reply_to"] as? Int, 129)
-        XCTAssertEqual(Set(patch.keys), ["age", "phone", "income"])
+        XCTAssertEqual(Set(patch.keys), ["age", "phone", "occupation"])
         XCTAssertEqual(patch["age"] as? Int, 25)
         XCTAssertTrue(patch["phone"] is NSNull)
-        XCTAssertTrue(patch["income"] is NSNull)
+        XCTAssertTrue(patch["occupation"] is NSNull)
     }
 
     func testK27LocationOptionalKeys() throws {
@@ -96,7 +104,7 @@ final class MessagesCodingTests: XCTestCase {
 
     func testK28LoginIntegrationsAndSchedules() throws {
         let login = try decode(LoginResponse.self, """
-        {"access_token":"demo","expires_at":"\(time)","user":{"user_id":"u_1","name":"시연 사용자","email":"demo@example.com","picture":null,"plan":"free","profile":{"age":null,"phone":null,"income":null}}}
+        {"access_token":"demo","expires_at":"\(time)","user":{"user_id":"u_1","name":"시연 사용자","email":"demo@example.com","picture":null,"plan":"free","profile":{"age":null,"phone":null,"occupation":"디자이너"}}}
         """)
         XCTAssertEqual(login.accessToken, "demo")
         XCTAssertEqual(login.expiresAt, time)
@@ -105,7 +113,7 @@ final class MessagesCodingTests: XCTestCase {
         let profile = try XCTUnwrap(login.user.profile)
         XCTAssertNil(profile.age)
         XCTAssertNil(profile.phone)
-        XCTAssertNil(profile.income)
+        XCTAssertEqual(profile.occupation, "디자이너")
 
         let integrations = try decode(IntegrationsResponse.self,
             #"{"google":{"connected":true,"email":"demo@example.com","services":["calendar","gmail"]}}"#)

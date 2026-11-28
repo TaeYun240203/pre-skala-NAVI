@@ -31,7 +31,7 @@ cd account
 | `POST /api/auth/google` | 검증된 Google 계정에 7일 세션 발급 |
 | `POST /api/auth/dev` | 개발용 로그인을 켰을 때 이름으로 세션 발급 |
 | `GET /api/me` | 사용자 ID, 이름, 이메일, 사진, 플랜, 프로필 조회 |
-| `PATCH /api/me` | 보낸 필드만 수정. `age`, `phone`, `income`은 `null`로 삭제 가능 |
+| `PATCH /api/me` | 보낸 필드만 수정. `age`, `phone`, `occupation`은 `null`로 삭제 가능 |
 | `POST /api/auth/logout` | 요청에 사용한 세션 폐기 |
 | `GET /api/integrations` | 현재 계정의 Google·Slack 연결 상태 조회 |
 | `POST /api/integrations/google` | `{"service":"gmail","code":"..."}` 또는 `calendar` 연결 |

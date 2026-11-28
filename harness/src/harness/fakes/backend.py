@@ -52,7 +52,7 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
     @server.tool(annotations=read_only)
     async def profile_get(ctx: Context) -> ToolResult:
         """Read the current user's profile."""
-        return success({"name": f"Fake {ctx.headers['x-user-id']}", "age": 25, "phone": None, "income": None})
+        return success({"name": f"Fake {ctx.headers['x-user-id']}", "age": 25, "phone": None, "occupation": None})
 
     @server.tool(annotations=read_only)
     async def calendar_list_events(
@@ -105,7 +105,7 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
             return JSONResponse({"detail": "A valid bearer token is required."}, status_code=401)
         return JSONResponse({
             "user_id": user_id, "name": f"Fake {user_id}", "email": f"{user_id}@example.test",
-            "picture": None, "plan": "free", "profile": {"age": 25, "phone": None, "income": None},
+            "picture": None, "plan": "free", "profile": {"age": 25, "phone": None, "occupation": None},
         })
 
     api = server.streamable_http_app(stateless_http=True, json_response=True)

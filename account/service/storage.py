@@ -24,7 +24,7 @@ users = sa.Table(
     sa.Column("plan", sa.String, nullable=False, server_default="free"),
     sa.Column("age", sa.Integer),
     sa.Column("phone", sa.String),
-    sa.Column("income", sa.String),
+    sa.Column("occupation", sa.String),
     sa.Column(
         "created_at",
         sa.DateTime(timezone=True),
@@ -76,7 +76,7 @@ def public_account(row):
             field: row[field]
             for field in ("user_id", "name", "email", "plan", "picture")
         },
-        "profile": {field: row[field] for field in ("age", "phone", "income")},
+        "profile": {field: row[field] for field in ("age", "phone", "occupation")},
     }
 
 
@@ -111,7 +111,13 @@ class Store:
                     conn.execute(sa.schema.CreateSchema("account"))
             tables.create_all(conn)
             schema = None if self.local else "account"
-            columns = sa.inspect(conn).get_columns("slack_connections", schema=schema)
+            inspector = sa.inspect(conn)
+            columns = inspector.get_columns("users", schema=schema)
+            if not any(column["name"] == "occupation" for column in columns):
+                # Preserve any legacy income values without treating them as occupations.
+                table = "users" if self.local else "account.users"
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN occupation VARCHAR")
+            columns = inspector.get_columns("slack_connections", schema=schema)
             if not any(column["name"] == "connection_state" for column in columns):
                 table = (
                     "slack_connections" if self.local else "account.slack_connections"

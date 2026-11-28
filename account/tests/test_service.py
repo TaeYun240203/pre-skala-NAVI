@@ -13,6 +13,7 @@ from google.auth import crypt, jwt
 
 from service import google_access, workspace
 from service.main import create_app
+from service.storage import Store
 
 
 @pytest.fixture
@@ -84,19 +85,57 @@ def test_profile_patch_ignores_unknown_fields_and_preserves_values(backend):
     response = backend.patch(
         "/api/me",
         headers=auth,
-        json={"income": "  연 3,000만 원대 ", "age": 25, "optional_field": "ignored"},
+        json={"occupation": "  소프트웨어 개발자 ", "age": 25, "income": "ignored"},
     )
     assert response.status_code == 200
     assert response.json()["profile"] == {
         "age": 25,
         "phone": None,
-        "income": "  연 3,000만 원대 ",
+        "occupation": "  소프트웨어 개발자 ",
     }
-    assert "optional_field" not in response.json()
+    assert backend.get("/api/me", headers=auth).json() == response.json()
+    tool = backend.post(
+        "/mcp",
+        headers={
+            "X-Internal-Token": "internal-test",
+            "X-User-Id": login["user"]["user_id"],
+            "Accept": "application/json, text/event-stream",
+        },
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "profile_get", "arguments": {}},
+        },
+    ).json()["result"]["structuredContent"]
+    assert tool == {"name": "테스터", **response.json()["profile"]}
 
-    response = backend.patch("/api/me", headers=auth, json={"income": None})
-    assert response.json()["profile"] == {"age": 25, "phone": None, "income": None}
+    response = backend.patch("/api/me", headers=auth, json={"occupation": None})
+    assert response.json()["profile"] == {"age": 25, "phone": None, "occupation": None}
     assert backend.patch("/api/me", headers=auth, json={"age": "25"}).status_code == 422
+
+
+def test_schema_upgrade_keeps_legacy_profile_values(tmp_path):
+    store = Store("sqlite:///" + str(tmp_path / "account.db"))
+    try:
+        store.prepare()
+        store.sign_in("Tester")
+        with store.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE users DROP COLUMN occupation")
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN income VARCHAR")
+            conn.exec_driver_sql("UPDATE users SET age = 25, income = 'legacy'")
+
+        store.prepare()
+        store.prepare()
+        assert store.sign_in("Tester")["user"]["profile"] == {
+            "age": 25,
+            "phone": None,
+            "occupation": None,
+        }
+        with store.engine.connect() as conn:
+            assert conn.exec_driver_sql("SELECT income FROM users").scalar_one() == "legacy"
+    finally:
+        store.engine.dispose()
 
 
 def test_google_login_validates_token_audience(backend, monkeypatch):

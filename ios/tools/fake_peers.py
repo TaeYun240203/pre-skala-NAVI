@@ -54,7 +54,7 @@ user = {
     "email": "user@example.com",
     "picture": None,
     "plan": "free",
-    "profile": {"age": None, "phone": None, "income": None},
+    "profile": {"age": None, "phone": None, "occupation": None},
 }
 google = {"connected": True, "email": user["email"], "services": ["calendar", "gmail"]}
 schedules = {
@@ -90,7 +90,7 @@ class GoogleLogin(Body):
 class Profile(Body):
     age: int | None = None
     phone: str | None = None
-    income: str | None = None
+    occupation: str | None = None
 
 
 class GoogleLink(Body):

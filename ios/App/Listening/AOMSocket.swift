@@ -17,6 +17,7 @@ final class AOMSocket {
     private var remotelyClosed = false
     private(set) var isReady = false
     var onState: ((String) -> Void)?
+    var onKeywords: (([String]) -> Void)?
     var onClosed: ((AOMSocketError) -> Void)?
 
     init(url: URL) {
@@ -116,6 +117,8 @@ final class AOMSocket {
                     switch AOMIncoming.parse(text) {
                     case let .state(summary):
                         if !self.stopping { self.onState?(summary) }
+                    case let .transcript(keywords):
+                        if !self.stopping { self.onKeywords?(keywords) }
                     case let .error(code, message):
                         throw AOMSocketError.rejected(code: code, message: message)
                     default:

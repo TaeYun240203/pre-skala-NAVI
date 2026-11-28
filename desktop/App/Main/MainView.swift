@@ -27,11 +27,12 @@ struct MainView: View {
                         .toolbar(removing: .sidebarToggle)
                 } detail: {
                     ChatView(store: model.chat, executor: model.executor)
+                        .frame(minWidth: 320)
                         .navigationTitle("채팅")
                         .toolbar { panelToolbar }
                         .inspector(isPresented: Binding(get: { model.panel.isOpen }, set: model.setPanelOpen)) {
                             RightPanelView(model: model)
-                                .inspectorColumnWidth(Size.macPanelWidth)
+                                .inspectorColumnWidth(min: 300, ideal: Size.macPanelWidth, max: 900)
                         }
                 }
             }

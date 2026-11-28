@@ -549,8 +549,8 @@ final class FuzzTests: XCTestCase {
                                   keys: reply == nil ? ["text", "client_id"] : ["text", "client_id", "reply_to"],
                                   detail: detail)
             case 1:
-                let patch = ProfilePatch(age: nil, phone: optional, income: text)
-                let fields = try roundTrip(patch, keys: ["age", "phone", "income"], detail: detail)
+                let patch = ProfilePatch(age: nil, phone: optional, occupation: text)
+                let fields = try roundTrip(patch, keys: ["age", "phone", "occupation"], detail: detail)
                 XCTAssertTrue(fields["age"] is NSNull, detail)
                 XCTAssertEqual(fields["phone"] is NSNull, optional == nil, detail)
             case 2:
