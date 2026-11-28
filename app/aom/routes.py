@@ -18,6 +18,10 @@ from aom import db, detect, stt, trigger
 from aom.session import BYTES_PER_SECOND, device_time, received_at
 
 log = logging.getLogger("aom")
+if not log.handlers:  # uvicorn은 루트 로거를 두지 않아 INFO(회차 지연 등)가 버려진다
+    log.addHandler(logging.StreamHandler())
+    log.handlers[0].setFormatter(logging.Formatter("%(asctime)s %(levelname)s aom %(message)s"))
+    log.setLevel(logging.INFO)
 _warm_task = None
 
 
@@ -94,6 +98,7 @@ class Session:
     # (누적 바이트, 받은 서버 시각). 발화 끝 t0를 짚는다(A-8 5.2). 0.1초 프레임이면 약 5분
     frames: deque = field(default_factory=lambda: deque(maxlen=3000))
     triggers: set = field(default_factory=set)  # 보내는 중인 트리거 task
+    partial: bool = False  # 앱이 start에서 미확정 전사를 달라고 했다
 
 
 def parse_time(value) -> datetime:
@@ -177,6 +182,7 @@ async def open_session(ws: WebSocket) -> Session:
             await ws.send_json({"type": "state", "at": iso(change["when_end"]), "summary": change["current_state"]})
 
     s.detector.on_change = on_change
+    s.partial = msg.get("partial") is True
     await ws.send_json({"type": "ready", "session_id": str(session_id)})
     return s
 
@@ -234,28 +240,34 @@ async def save_location(s: Session, msg: dict) -> None:
 
 
 async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
-    """STT 확정 문장을 저장하고 앱에 보낸다. 단어 시각은 STT 스트림 시작 기준이다 (A-8 2.2)."""
+    """STT 확정 문장을 앱에 보내고 저장한다. 단어 시각은 STT 스트림 시작 기준이다 (A-8 2.2)."""
     base = device_time(s.started_at, stt_offset)
     async for sentence in s.stt.sentences():
+        if isinstance(sentence, stt.Partial):
+            if s.partial:
+                try:
+                    await ws.send_json({"type": "partial", "text": sentence.text})
+                except Exception:
+                    log.debug("partial 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
+            continue
         t0 = received_at(s.frames, stt_offset + sentence.end_ms * BYTES_PER_SECOND // 1000)
         stt_ms = round((time.perf_counter() - t0) * 1000) if t0 else None  # A-8 5.2 stt
         start = base + timedelta(milliseconds=sentence.start_ms)
         end = base + timedelta(milliseconds=sentence.end_ms)
+        if sentence.text:  # 앱 → 변화 감지 → 저장 순서. state가 transcript보다 먼저 가지 않게 앱에 먼저 보낸다
+            try:
+                await ws.send_json({"type": "transcript", "text": sentence.text, "start": iso(start), "end": iso(end)})
+            except Exception:
+                log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
+        if detect.passes(sentence.text):  # 저장을 기다리지 않고 먼저 건다. 저장은 거르개와 무관하게 한다 (A-8 2.4)
+            s.detector.add(start, end, sentence.speaker, sentence.text, stt_ms, t0)
+            s.detector.poke()
         try:
             await db.insert_transcript(
                 s.user_id, s.session_id, s.device_id, start, end, sentence.speaker, sentence.text, stt.STT_NAME
             )
         except Exception:
             log.exception("transcripts 저장 실패")  # 흐름은 이어 간다 (A-8 6.5)
-        if sentence.text:
-            try:
-                await ws.send_json({"type": "transcript", "text": sentence.text, "start": iso(start), "end": iso(end)})
-            except Exception:
-                log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
-        if detect.passes(sentence.text):  # 저장은 거르개와 무관하게 위에서 했다 (A-8 2.4)
-            s.detector.add(start, end, sentence.speaker, sentence.text, stt_ms)
-            s.detector.poke()
-
 
 async def close(ws: WebSocket, c: Close) -> None:
     if c.error:

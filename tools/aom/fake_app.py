@@ -1,6 +1,6 @@
 """가짜 앱: 16kHz 모노 16비트 WAV를 0.1초씩 AOM 웹소켓으로 보낸다.
 
-python tools/aom/fake_app.py a.wav --url ws://localhost:8080/aom/v1/stream [--speed 4]
+python tools/aom/fake_app.py a.wav --url ws://localhost:8080/aom/v1/stream [--speed 4] [--partial]
 token은 환경변수 AOM_WS_TOKEN.
 """
 import argparse
@@ -33,7 +33,7 @@ async def printer(ws, started_at, sent0, speed):
         pass
 
 
-async def main(path, url, speed):
+async def main(path, url, speed, partial):
     with wave.open(path, "rb") as w:
         if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
             sys.exit("16kHz 모노 16비트 WAV만 보낸다")
@@ -50,6 +50,8 @@ async def main(path, url, speed):
         "started_at": now.isoformat(timespec="milliseconds"),
         "audio": {"encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1},
     }
+    if partial:
+        start["partial"] = True  # 미확정 전사도 받는다
     async with connect(url) as ws:
         await ws.send(json.dumps(start))
         ready = json.loads(await ws.recv())
@@ -73,5 +75,6 @@ if __name__ == "__main__":
     p.add_argument("wav")
     p.add_argument("--url", default="ws://localhost:8080/aom/v1/stream")
     p.add_argument("--speed", type=float, default=1.0)
+    p.add_argument("--partial", action="store_true")
     a = p.parse_args()
-    asyncio.run(main(a.wav, a.url, a.speed))
+    asyncio.run(main(a.wav, a.url, a.speed, a.partial))

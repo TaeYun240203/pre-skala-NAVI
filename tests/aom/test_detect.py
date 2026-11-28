@@ -1,5 +1,7 @@
 import asyncio
 import json
+import re
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -359,3 +361,43 @@ def test_round_location(asked):
     d.moved(T0 + timedelta(seconds=10), 37.6, 127.1)
     d.moved(T0 + timedelta(seconds=11), 37.7, 127.2)  # when_end 뒤
     assert run(d.round())["location"] == (T0 + timedelta(seconds=10), 37.6, 127.1)
+
+
+def test_round_logs_latency(asked, caplog):
+    """변화가 없는 회차도 지연을 남긴다 (속도 측정). e2e는 발화 끝 프레임을 받은 때부터 잰다."""
+    caplog.set_level("INFO", logger="aom")
+    asked.replies = [change()]
+    d = Detector(None)
+    d.add(T0, T0 + timedelta(seconds=1), "1", "오늘 날씨가 좋네요", stt_ms=600, heard=time.perf_counter() - 0.6)
+    assert run(d.round()) is None
+    m = re.search(r"round kind=none detect_ms=(\d+) e2e_ms=(\d+)", caplog.text)
+    assert m and int(m[2]) >= 600
+
+
+def test_ask_stops_at_none(monkeypatch):
+    """kind가 none으로 정해지면 빈 칸을 끝까지 받지 않고 바로 끝낸다 (회차가 짧아져 다음 문장이 덜 기다린다)."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    def handler(request):
+        body = sse(
+            {"type": "response.output_text.delta", "delta": '{"call":false,"kind":"no'},
+            {"type": "response.output_text.delta", "delta": 'ne","category":"ot'},  # completed는 오지 않았다
+        )
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(detect, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert run(detect.ask("입력")) == change()
+
+
+def test_ask_none_inside_text_is_not_cut(monkeypatch):
+    """글 칸 안에 "kind":"none"이 적혀 있어도 사건은 끝까지 받는다."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    out = json.dumps(change(call=True, kind="event", category="todo", reason='누가 "kind":"none"이라고 말했다'),
+                     ensure_ascii=False, separators=(",", ":"))
+
+    def handler(request):
+        body = sse({"type": "response.output_text.delta", "delta": out}, {"type": "response.completed"})
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(detect, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert run(detect.ask("입력"))["kind"] == "event"

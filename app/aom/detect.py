@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import os
+import re
 import time
 import unicodedata
 from datetime import datetime, timedelta
@@ -52,6 +53,9 @@ SCHEMA = {
     "additionalProperties": False,
 }
 SCHEMA["required"] = list(SCHEMA["properties"])
+# 출력이 이렇게 시작하면 변화 없음이다. 뒤따르는 빈 칸 열한 개(약 50토큰, 0.7초)는 받지 않는다
+NONE_HEAD = re.compile(r'\{\s*"call"\s*:\s*(?:true|false)\s*,\s*"kind"\s*:\s*"none"')
+NONE = {k: "" for k in SCHEMA["properties"]} | {"call": False, "kind": "none", "category": "other"}
 
 INSTRUCTIONS = """너는 유저 곁에서 대화를 듣는 비서의 변화 감지기다.
 입력은 현재 시각, 유저 이름, 직전 상태, 위치, 최근 30분 동안 이미 낸 사건(부름 여부), 최근 전사문(번호·시각·화자)이다.
@@ -119,7 +123,7 @@ def client() -> httpx.AsyncClient:
     """프로세스에 하나. 연결을 오래 살려 처음 연결 비용(약 4초)을 한 번만 낸다 (A-8 2.5)."""
     global _client
     if _client is None:
-        # ponytail: 300초 넘게 쉬면 다시 연결 비용을 낸다. 9단계 측정에서 느리면 주기적 데우기
+        # 300초 넘게 쉬면 다시 잇는다. 실측 비용 약 0.15초라 주기적 데우기는 두지 않는다 (perf/realtime 측정)
         _client = httpx.AsyncClient(timeout=None, limits=httpx.Limits(keepalive_expiry=300))
     return _client
 
@@ -158,6 +162,8 @@ async def ask(user_input: str) -> dict:
                 ev = json.loads(line[6:])
                 if ev["type"] == "response.output_text.delta":
                     parts.append(ev["delta"])
+                    if len(parts) < 16 and NONE_HEAD.match("".join(parts)):
+                        return NONE | {"evidence": []}  # 스트림을 닫아 생성을 멈춘다 (다시 잇는 비용 0.1초 미만 실측)
                 elif ev["type"] == "response.completed":
                     return json.loads("".join(parts))
                 elif ev["type"] in ("error", "response.failed", "response.incomplete"):
@@ -200,10 +206,13 @@ class Detector:
         self.failures = 0
         self.dirty = False
         self.poked_at = None  # 다음 회차를 부른 마지막 poke (detect에 기다린 시간을 넣는다)
+        self.heard = None  # 마지막 문장의 발화 끝 프레임을 받은 때 (perf_counter). 회차 로그의 e2e
         self.task = None
 
-    def add(self, start: datetime, end: datetime, speaker: str | None, text: str, stt_ms: int | None = None) -> None:
+    def add(self, start: datetime, end: datetime, speaker: str | None, text: str, stt_ms: int | None = None,
+            heard: float | None = None) -> None:
         self.sentences.append((len(self.sentences) + 1, start, end, speaker, text, stt_ms))
+        self.heard = heard
 
     def moved(self, at: datetime, lat: float, lng: float) -> bool:
         self.location = (at, lat, lng)
@@ -247,6 +256,7 @@ class Detector:
         """한 회차. 변화가 있으면 ⑥-a를 거쳐 when·stage_ms를 붙여 돌려준다. 실패는 버린다 (A-8 6.3)."""
         t0 = self.poked_at or time.perf_counter()
         self.poked_at = None
+        heard = self.heard
         self.run_location = self.location
         try:
             out = await ask(self.build_input())
@@ -256,6 +266,9 @@ class Detector:
             self.failures += 1
             log.warning("변화 감지 실패 %d회", self.failures, exc_info=True)
             return None
+        now = time.perf_counter()
+        log.info("round kind=%s detect_ms=%d e2e_ms=%s", out["kind"], (now - t0) * 1000,
+                 round((now - heard) * 1000) if heard else None)
         if out["kind"] == "none":
             return None
         gate(out)

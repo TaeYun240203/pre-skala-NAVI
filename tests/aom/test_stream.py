@@ -497,3 +497,53 @@ def test_stream_trigger_off_the_line(client, fake_stt, fake_ask, harness):
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
     assert order == ["ask", "ask", "trigger"]
+
+
+def test_detect_starts_before_transcript_saved(client, fake_stt, monkeypatch):
+    """저장을 기다리지 않고 변화 감지를 먼저 건다. 저장 시간만큼 선톡이 빨라진다."""
+    order = []
+    insert = routes.db.insert_transcript
+
+    async def slow_insert(*a):
+        await asyncio.sleep(0.05)
+        await insert(*a)
+        order.append("saved")
+
+    async def ask(user_input):
+        order.append("asked")
+        return no_change()
+
+    monkeypatch.setattr(routes.db, "insert_transcript", slow_insert)
+    monkeypatch.setattr(detect, "ask", ask)
+    fake_stt.emit = [(FRAME, Sentence("내일 세 시에 회의 있어요", 0, 100, "1"))]
+    with client.websocket_connect(URL) as ws:
+        ws.send_json(start_msg())
+        ws.receive_json()
+        ws.send_bytes(silent_wav_pcm(0.1))
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)  # 저장이 끝난 뒤에 닫힌다
+    assert order == ["asked", "saved"]
+
+
+def test_partial_sent_when_requested(client, fake_stt):
+    """start에 partial: true를 넣은 앱에만 미확정 전사를 보낸다."""
+    fake_stt.emit = [(FRAME, stt.Partial("내일 세")), (FRAME, Sentence("내일 세 시에 회의 있어요", 0, 100, "1"))]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws, partial=True)
+        ws.send_bytes(silent_wav_pcm(0.1))
+        assert ws.receive_json() == {"type": "partial", "text": "내일 세"}
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+
+
+def test_partial_off_by_default(client, fake_stt, query):
+    fake_stt.emit = [(FRAME, stt.Partial("내일 세")), (FRAME, Sentence("내일 세 시에 회의 있어요", 0, 100, "1"))]
+    with client.websocket_connect(URL) as ws:
+        sid = open_session(ws)
+        ws.send_bytes(silent_wav_pcm(0.1))
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    assert query("select count(*) from aom.transcripts where session_id = %s", sid) == [(1,)]  # 저장하지 않는다
