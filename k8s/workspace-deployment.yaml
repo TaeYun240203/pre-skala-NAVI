@@ -22,7 +22,7 @@ spec:
       terminationGracePeriodSeconds: 15
       containers:
         - name: workspace
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:206c6901d46f3e31d6b571ea2db160dd036f100fd10641ebb27c4b59c2ad2bb7
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:1f52f7c51d72dc9fb10ce76a6989e31af7a4402307c1086c280a278084a00de4
           ports:
             - name: http
               containerPort: 8100
