@@ -1,7 +1,7 @@
 import json
 import re
 from dataclasses import asdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import asyncpg
@@ -49,13 +49,16 @@ async def rows(pool: asyncpg.Pool) -> list[asyncpg.Record]:
         return await connection.fetch("SELECT * FROM harness.schedules ORDER BY schedule_id")
 
 
-def test_register_adds_three_tools_with_journal_flags(registry: ToolRegistry) -> None:
-    assert {name: registry.get(name).journal for name in ("schedule_create", "schedule_list", "schedule_cancel")} == {
-        "schedule_create": True, "schedule_list": False, "schedule_cancel": True,
+def test_register_adds_four_tools_with_journal_flags(registry: ToolRegistry) -> None:
+    assert {name: spec.journal for name, spec in registry.specs.items()} == {
+        "schedule_create": True, "schedule_list": False, "schedule_cancel": True, "schedule_skip": True,
     }
     shown = {tool["name"]: set(tool["parameters"]["properties"]) for tool in registry.model_tools()}
     assert shown["schedule_create"] == {"title", "task", "at", "repeat"}
+    assert shown["schedule_list"] == {"date"}
     assert shown["schedule_cancel"] == {"schedule_id"}
+    assert shown["schedule_skip"] == {"schedule_id", "date", "restore"}
+    assert "schedule_skip" in scheduler.WAKING_TOOLS
 
 
 async def test_create_and_list(registry: ToolRegistry, pool: asyncpg.Pool) -> None:
@@ -68,7 +71,8 @@ async def test_create_and_list(registry: ToolRegistry, pool: asyncpg.Pool) -> No
     assert not listed.is_error
     items = listed.data["schedules"]
     assert [item["schedule_id"] for item in items] == [daily.data["schedule_id"], created.data["schedule_id"]]  # nearest first
-    assert set(items[1]) == {"schedule_id", "title", "repeat", "next_at", "enabled", "created_at"}
+    assert set(items[1]) == {"schedule_id", "title", "repeat", "next_at", "enabled", "created_at", "skip_dates"}
+    assert items[1]["skip_dates"] == []
     assert items[1] == created.data
     assert items[1]["title"] == "모닝콜" and items[1]["repeat"] == "once" and items[1]["enabled"] is True
     assert items[1]["next_at"] == TOMORROW_7
@@ -171,6 +175,10 @@ def test_next_occurrence_daily_weekdays_weekly() -> None:
     assert result == monday and result.utcoffset() == timedelta(hours=9)
     with pytest.raises(ValueError):
         next_occurrence("monthly", friday, friday)
+    # skipped dates (+09:00) are passed over like days the rule does not cover
+    assert next_occurrence("weekdays", friday, friday, [date(2026, 11, 30)]) == datetime(2026, 12, 1, 7, 0, tzinfo=KST)
+    assert next_occurrence("daily", friday, friday, {date(2026, 11, 28), date(2026, 11, 29)}) == monday
+    assert next_occurrence("weekly", friday, friday, [date(2026, 12, 4)]) == datetime(2026, 12, 11, 7, 0, tzinfo=KST)
 
 
 async def test_cancel_removes_own_schedule(registry: ToolRegistry, pool: asyncpg.Pool) -> None:
@@ -240,3 +248,145 @@ async def test_handlers_without_conn_use_the_pool(pool: asyncpg.Pool) -> None:
 async def test_results_are_json_ready_for_the_journal(registry: ToolRegistry) -> None:
     for name, args in (("schedule_create", create_args()), ("schedule_list", {}), ("schedule_create", create_args(title=""))):
         json.dumps(asdict(await registry.dispatch(chat_ctx(), name, args)))
+    weekdays = await registry.dispatch(chat_ctx(), "schedule_create", create_args(at=MONDAY_0730, repeat="weekdays"))
+    for name, args in (("schedule_skip", {"schedule_id": weekdays.data["schedule_id"], "date": "2026-12-02"}),
+                       ("schedule_list", {"date": "2026-12-02"})):
+        json.dumps(asdict(await registry.dispatch(chat_ctx(), name, args)))
+
+
+MONDAY_0730 = "2026-11-30T07:30:00.000+09:00"
+TUESDAY_0730 = "2026-12-01T07:30:00.000+09:00"
+
+
+async def weekday_alarm(registry: ToolRegistry, user_id: str = "u_1") -> str:
+    created = await registry.dispatch(chat_ctx(user_id), "schedule_create", create_args(title="기상", at=MONDAY_0730, repeat="weekdays"))
+    assert created.data["next_at"] == MONDAY_0730
+    return created.data["schedule_id"]
+
+
+async def skip(registry: ToolRegistry, schedule_id: object, day: object, user_id: str = "u_1", **more: object):
+    return await registry.dispatch(chat_ctx(user_id), "schedule_skip", {"schedule_id": schedule_id, "date": day, **more})
+
+
+async def fires(registry: ToolRegistry, day: str) -> dict[str, bool]:
+    listed = await registry.dispatch(chat_ctx(), "schedule_list", {"date": day})
+    return {item["schedule_id"]: item["fires_on_date"] for item in listed.data["schedules"]}
+
+
+async def test_skip_one_later_date_keeps_the_series(registry: ToolRegistry, pool: asyncpg.Pool) -> None:
+    schedule_id = await weekday_alarm(registry)
+    result = await skip(registry, schedule_id, "2026-12-02")
+    assert not result.is_error, result.text
+    assert result.data["skip_dates"] == ["2026-12-02"] and result.data["next_at"] == MONDAY_0730
+    assert result.data["repeat"] == "weekdays" and result.data["schedule_id"] == schedule_id
+    again = await skip(registry, schedule_id, "2026-12-02")  # the same date twice changes nothing
+    assert again.data == result.data
+    [row] = await rows(pool)
+    assert row["skip_dates"] == [date(2026, 12, 2)]
+
+
+async def test_skipping_the_next_run_advances_next_at_and_restore_brings_it_back(registry: ToolRegistry) -> None:
+    schedule_id = await weekday_alarm(registry)
+    first = await skip(registry, schedule_id, "2026-11-30")
+    assert first.data["next_at"] == TUESDAY_0730 and first.data["skip_dates"] == ["2026-11-30"]
+    second = await skip(registry, schedule_id, "2026-12-01")
+    assert second.data["next_at"] == "2026-12-02T07:30:00.000+09:00"
+    assert second.data["skip_dates"] == ["2026-11-30", "2026-12-01"]
+    restored = await skip(registry, schedule_id, "2026-11-30", restore=True)
+    assert not restored.is_error, restored.text
+    assert restored.data["next_at"] == MONDAY_0730 and restored.data["skip_dates"] == ["2026-12-01"]
+    # a restored date later than next_at only leaves the list
+    await skip(registry, schedule_id, "2026-12-04")
+    later = await skip(registry, schedule_id, "2026-12-04", restore=True)
+    assert later.data["next_at"] == MONDAY_0730 and later.data["skip_dates"] == ["2026-12-01"]
+    # restoring a date that was never skipped is a no-op, not an error
+    same = await skip(registry, schedule_id, "2026-12-03", restore=True)
+    assert not same.is_error and same.data == later.data
+
+
+async def test_list_with_date_says_which_schedules_fire(registry: ToolRegistry, pool: asyncpg.Pool) -> None:
+    alarm = await weekday_alarm(registry)
+    once = (await registry.dispatch(chat_ctx(), "schedule_create", create_args(at="2026-12-02T09:00:00+09:00"))).data["schedule_id"]
+    off = (await registry.dispatch(chat_ctx(), "schedule_create", create_args(title="꺼짐", at=MONDAY_0730, repeat="daily"))).data["schedule_id"]
+    async with pool.acquire() as connection:
+        await store.update_schedule(connection, "u_1", off, enabled=False)
+    plain = await registry.dispatch(chat_ctx(), "schedule_list", {})
+    assert all("fires_on_date" not in item for item in plain.data["schedules"])
+    assert await fires(registry, "2026-12-02") == {alarm: True, once: True, off: False}
+    await skip(registry, alarm, "2026-12-02")
+    assert await fires(registry, "2026-12-02") == {alarm: False, once: True, off: False}
+    assert await fires(registry, "2026-12-03") == {alarm: True, once: False, off: False}
+    await skip(registry, alarm, "2026-12-02", restore=True)
+    assert await fires(registry, "2026-12-02") == {alarm: True, once: True, off: False}
+    assert await fires(registry, "2026-12-05") == {alarm: False, once: False, off: False}  # Saturday
+    assert await fires(registry, "2026-11-27") == {alarm: False, once: False, off: False}  # before the next run
+    for bad in ("12/02", "2026-12-02T07:00:00+09:00", "", 20261202):
+        result = await registry.dispatch(chat_ctx(), "schedule_list", {"date": bad})
+        assert result.is_error and result.text.startswith("bad_argument: "), bad
+
+
+async def test_skip_rejects_once_schedules_and_points_to_cancel(registry: ToolRegistry, pool: asyncpg.Pool) -> None:
+    created = await registry.dispatch(chat_ctx(), "schedule_create", create_args())
+    result = await skip(registry, created.data["schedule_id"], "2026-11-29")
+    assert result.is_error and result.text.startswith("bad_argument: ") and "schedule_cancel" in result.text
+    [row] = await rows(pool)
+    assert row["skip_dates"] == [] and row["next_at"] == datetime.fromisoformat(TOMORROW_7)
+
+
+@pytest.mark.parametrize("day, code", [
+    ("2026-12-05", "bad_time"),   # Saturday: a weekdays schedule does not run
+    ("2026-11-27", "bad_time"),   # already past
+    ("2026-11-28", "bad_time"),   # today, and a weekend day
+    ("12월 2일", "bad_argument"),
+    ("2026-12-02T07:30:00+09:00", "bad_argument"),
+    ("2026-02-30", "bad_argument"),
+    (None, "bad_argument"),
+])
+async def test_skip_rejects_dates_the_schedule_does_not_run_on(registry: ToolRegistry, pool: asyncpg.Pool, day: object, code: str) -> None:
+    schedule_id = await weekday_alarm(registry)
+    for restore in (False, True):
+        result = await skip(registry, schedule_id, day, restore=restore)
+        assert result.is_error and result.text.startswith(code + ": "), result.text
+    [row] = await rows(pool)
+    assert row["skip_dates"] == [] and row["next_at"] == datetime.fromisoformat(MONDAY_0730)
+
+
+async def test_skip_rejects_other_weekdays_of_a_weekly_schedule_and_bad_restore(registry: ToolRegistry) -> None:
+    weekly = await registry.dispatch(chat_ctx(), "schedule_create", create_args(at=MONDAY_0730, repeat="weekly"))
+    schedule_id = weekly.data["schedule_id"]
+    assert (await skip(registry, schedule_id, "2026-12-01")).text.startswith("bad_time: ")
+    moved = await skip(registry, schedule_id, "2026-11-30")
+    assert moved.data["next_at"] == "2026-12-07T07:30:00.000+09:00"
+    for restore in ("true", 1):
+        result = await skip(registry, schedule_id, "2026-12-07", restore=restore)
+        assert result.is_error and result.text.startswith("bad_argument: ")
+    # null for an optional argument means it was left out
+    assert (await skip(registry, schedule_id, "2026-12-07", restore=None)).data["skip_dates"] == ["2026-11-30", "2026-12-07"]
+    assert "fires_on_date" not in (await registry.dispatch(chat_ctx(), "schedule_list", {"date": None})).data["schedules"][0]
+
+
+async def test_skip_other_users_schedule_is_not_found(registry: ToolRegistry, pool: asyncpg.Pool) -> None:
+    theirs = await weekday_alarm(registry, "u_2")
+    for schedule_id in (theirs, "s_999"):
+        result = await skip(registry, schedule_id, "2026-11-30")
+        assert result.is_error and result.text.startswith("not_found: ")
+    assert (await skip(registry, None, "2026-11-30")).text.startswith("bad_argument: ")
+    [row] = await rows(pool)
+    assert row["skip_dates"] == [] and row["next_at"] == datetime.fromisoformat(MONDAY_0730)
+
+
+async def test_skip_replays_from_the_journal(pool: asyncpg.Pool) -> None:
+    registry = ToolRegistry(pool=pool)
+    scheduler.register(registry, pool=pool, settings=SETTINGS, clock=lambda: NOW)
+    async with pool.acquire() as connection:
+        trigger_id, _ = await store.admit_trigger(connection, "u_1", "chat", "128", {"type": "chat", "message_id": 128})
+        run_id = await store.open_run(connection, "u_1", [trigger_id])
+    ctx = SimpleNamespace(**{**vars(chat_ctx()), "run_id": run_id, "anchor_trigger_id": trigger_id, "trigger_ids": (trigger_id,)})
+    schedule_id = (await registry.copy().dispatch(ctx, "schedule_create", create_args(at=MONDAY_0730, repeat="weekdays"))).data["schedule_id"]
+    first = await registry.copy().dispatch(ctx, "schedule_skip", {"schedule_id": schedule_id, "date": "2026-11-30"})
+    assert not first.is_error, first.text
+    # The run replays after a crash: the same first schedule_skip call answers from the journal and does not run again.
+    replayed = await registry.copy().dispatch(ctx, "schedule_skip", {"schedule_id": schedule_id, "date": "2026-11-30", "restore": True})
+    assert replayed.data == first.data
+    [row] = await rows(pool)
+    assert row["skip_dates"] == [date(2026, 11, 30)] and row["next_at"] == datetime.fromisoformat(TUESDAY_0730)

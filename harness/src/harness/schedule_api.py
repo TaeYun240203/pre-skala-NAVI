@@ -151,7 +151,7 @@ async def patch_schedule(request: Request, schedule_id: str, user_id: AppUser) -
                 raise ScheduleApiError(404, "Schedule not found")
             next_at = None
             if enabled and not row["enabled"] and row["next_at"] < now:
-                next_at = next_occurrence(row["repeat"], row["next_at"], now)
+                next_at = next_occurrence(row["repeat"], row["next_at"], now, row["skip_dates"])
             row = await store.update_schedule(connection, user_id, schedule_id, enabled=enabled, next_at=next_at)
     except DB_ERRORS as error:
         log.warning("schedule patch failed user_id=%s: %s", user_id, type(error).__name__)

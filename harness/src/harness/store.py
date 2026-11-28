@@ -6,7 +6,7 @@ Explicit column arguments keep transaction callers independent of API models.
 
 import json
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import asyncpg
@@ -121,9 +121,10 @@ async def create_schedule(connection: asyncpg.Connection, user_id: str, title: s
     )
 
 
-async def get_schedule(connection: asyncpg.Connection, user_id: str, schedule_id: str) -> asyncpg.Record | None:
+async def get_schedule(connection: asyncpg.Connection, user_id: str, schedule_id: str, *, for_update: bool = False) -> asyncpg.Record | None:
     return await connection.fetchrow(
-        "SELECT * FROM harness.schedules WHERE user_id=$1 AND schedule_id=$2", user_id, schedule_id,
+        "SELECT * FROM harness.schedules WHERE user_id=$1 AND schedule_id=$2" + (" FOR UPDATE" if for_update else ""),
+        user_id, schedule_id,
     )
 
 
@@ -133,11 +134,12 @@ async def list_schedules(connection: asyncpg.Connection, user_id: str) -> list[a
     )
 
 
-async def update_schedule(connection: asyncpg.Connection, user_id: str, schedule_id: str, *, enabled: bool | None = None, next_at: datetime | None = None, last_fired_at: datetime | None = None) -> asyncpg.Record | None:
+async def update_schedule(connection: asyncpg.Connection, user_id: str, schedule_id: str, *, enabled: bool | None = None, next_at: datetime | None = None, last_fired_at: datetime | None = None, skip_dates: Sequence[date] | None = None) -> asyncpg.Record | None:
     return await connection.fetchrow(
         """UPDATE harness.schedules SET enabled=coalesce($3,enabled), next_at=coalesce($4,next_at),
-           last_fired_at=coalesce($5,last_fired_at) WHERE user_id=$1 AND schedule_id=$2 RETURNING *""",
-        user_id, schedule_id, enabled, next_at, last_fired_at,
+           last_fired_at=coalesce($5,last_fired_at), skip_dates=coalesce($6::date[],skip_dates)
+           WHERE user_id=$1 AND schedule_id=$2 RETURNING *""",
+        user_id, schedule_id, enabled, next_at, last_fired_at, skip_dates,
     )
 
 
