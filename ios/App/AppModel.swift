@@ -79,9 +79,9 @@ final class AppModel {
         let activeStore = chatStore
         await activeStore.loadLatest()
         guard chatStore === activeStore, !Task.isCancelled, !signingOut else { return }
-        activeStore.connect()
         await notifier.requestPermission()
         guard chatStore === activeStore, !Task.isCancelled, !signingOut else { return }
+        activeStore.connect()
         await capture.requestPermission()
         guard chatStore === activeStore, !Task.isCancelled, !signingOut else { return }
         location.requestPermission()
@@ -90,7 +90,6 @@ final class AppModel {
     }
 
     func sceneBecameActive() {
-        notifier.isForeground = true
         requestSeat()
         if started, !signingOut {
             listening.ensureRunning()
@@ -100,7 +99,6 @@ final class AppModel {
     }
 
     func sceneLeftActive() {
-        notifier.isForeground = false
         live.sceneLeftActive()
     }
 

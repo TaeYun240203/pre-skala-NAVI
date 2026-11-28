@@ -3,9 +3,9 @@ import SkalaCore
 
 final class ChatTimelineTests: XCTestCase {
     private func message(_ id: Int, role: String = "agent", replyTo: Int? = nil,
-                         buttons: [String] = []) -> ChatMessage {
+                         buttons: [String] = [], notify: String? = nil) -> ChatMessage {
         ChatMessage(id: id, role: role, replyTo: replyTo, text: "Message \(id)",
-                    buttons: buttons, at: "2026-11-28T09:00:00.000+09:00")
+                    buttons: buttons, notify: notify, at: "2026-11-28T09:00:00.000+09:00")
     }
 
     private func withButtons() -> ChatTimeline {
@@ -57,6 +57,14 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.openButtonsMessageIDs, [1, 2])
         timeline.merge([message(4, role: "user", replyTo: 1)])
         XCTAssertEqual(timeline.openButtonsMessageIDs, [2])
+    }
+
+    func testChatAlertsSkipSilentMessagesAndDeduplicateCatchUp() {
+        var cursor = ChatAlertCursor()
+        let first = [message(4), message(2, notify: "alert"), message(5, role: "user"), message(6, notify: "silent")]
+        XCTAssertEqual(cursor.takeLatest(from: first)?.id, 4)
+        XCTAssertNil(cursor.takeLatest(from: first))
+        XCTAssertEqual(cursor.takeLatest(from: [message(5, notify: "alert")])?.id, 5)
     }
 
     func testK30GapDetection() {

@@ -25,6 +25,7 @@ final class ChatStore {
     private let http: HTTPClient
     private let config: AppConfig
     private let notifier: Notifier
+    private var alerts = ChatAlertCursor()
     private var socket: ChatSocket?
     private var pollTimer: Task<Void, Never>?
     private var outgoing: Task<Void, Never>?
@@ -48,7 +49,8 @@ final class ChatStore {
         do {
             let page = try await api.messages(limit: 50)
             guard canUseNetwork else { return }
-            timeline.merge(page)
+            let added = timeline.merge(page)
+            if loadedLatest { notifyLatest(from: added) }
             hasOlder = page.count >= 50
             loadedLatest = true
             errorText = nil
@@ -151,6 +153,9 @@ final class ChatStore {
     }
 
     private func receive(_ message: ChatMessage) async {
+        guard canUseNetwork else { return }
+        // A live event can already be in history after a concurrent catch-up.
+        notifyLatest(from: [message])
         if timeline.hasGap(before: message.id) {
             let after = timeline.maxID
             if !loadedLatest {
@@ -162,9 +167,12 @@ final class ChatStore {
         }
         guard canUseNetwork else { return }
         for added in timeline.merge([message]) {
-            notifier.notify(added)
             if added.role == "agent", added.panel != nil { panelRequest = added }
         }
+    }
+
+    private func notifyLatest(from messages: [ChatMessage]) {
+        if let alert = alerts.takeLatest(from: messages) { notifier.notify(alert) }
     }
 
     private func recoverGap() async {
@@ -182,7 +190,7 @@ final class ChatStore {
         var cursor = after
         var newestAlert: ChatMessage?
         defer {
-            if canUseNetwork, let newestAlert { notifier.notify(newestAlert) }
+            if canUseNetwork, let newestAlert { notifyLatest(from: [newestAlert]) }
         }
         do {
             while canUseNetwork && !Task.isCancelled {
@@ -194,10 +202,8 @@ final class ChatStore {
                 }
                 guard canUseNetwork else { return false }
                 let added = timeline.merge(page)
-                if isPoll {
-                    for message in added { notifier.notify(message) }
-                } else if let newest = added.last(where: { $0.role == "agent" && $0.notify != "silent" }),
-                          newestAlert == nil || newest.id > newestAlert!.id {
+                if let newest = added.last(where: \.wantsChatAlert),
+                   newestAlert.map({ newest.id > $0.id }) ?? true {
                     newestAlert = newest
                 }
                 errorText = nil

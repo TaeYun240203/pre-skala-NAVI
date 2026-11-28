@@ -29,6 +29,18 @@
           "value": "tinted"
         }
       ]
+    },
+    {
+      "filename": "navi-notification-2x.png",
+      "idiom": "iphone",
+      "scale": "2x",
+      "size": "20x20"
+    },
+    {
+      "filename": "navi-notification-3x.png",
+      "idiom": "iphone",
+      "scale": "3x",
+      "size": "20x20"
     }
   ],
   "info": {

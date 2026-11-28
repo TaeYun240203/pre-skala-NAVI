@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([])
+        let isChat = notification.request.identifier == Notifier.messageIdentifier
+        completionHandler(isChat ? [.banner, .list, .sound] : [])
     }
 }

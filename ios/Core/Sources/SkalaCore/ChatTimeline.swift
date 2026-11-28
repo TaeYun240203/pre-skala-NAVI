@@ -29,3 +29,20 @@ public struct ChatTimeline {
         }.map(\.id))
     }
 }
+
+public extension ChatMessage {
+    var wantsChatAlert: Bool { role == "agent" && notify != "silent" }
+}
+
+public struct ChatAlertCursor {
+    private var lastAlertID: Int?
+
+    public init() {}
+
+    public mutating func takeLatest(from messages: [ChatMessage]) -> ChatMessage? {
+        guard let newest = messages.filter(\.wantsChatAlert).max(by: { $0.id < $1.id }),
+              lastAlertID.map({ newest.id > $0 }) ?? true else { return nil }
+        lastAlertID = newest.id
+        return newest
+    }
+}

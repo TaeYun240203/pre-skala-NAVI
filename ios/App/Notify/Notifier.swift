@@ -1,30 +1,40 @@
 import Foundation
+import OSLog
 import UserNotifications
 import SkalaCore
 
 @MainActor
 final class Notifier {
+    nonisolated static let messageIdentifier = "latest-agent-message"
     private let center = UNUserNotificationCenter.current()
-    var isForeground = true
+    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NAVI", category: "notifications")
 
     init() {
         Task { await removeLegacyNotifications(keepingLatest: true) }
     }
 
     func requestPermission() async {
-        _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        do {
+            _ = try await center.requestAuthorization(options: [.alert, .sound])
+        } catch {
+            logger.error("Chat notification permission request failed: \(error.localizedDescription, privacy: .private)")
+        }
     }
 
     func notify(_ message: ChatMessage) {
-        guard !isForeground, message.role == "agent", message.notify != "silent" else { return }
+        guard message.wantsChatAlert else { return }
         let content = UNMutableNotificationContent()
         content.title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
         content.body = message.text
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "latest-agent-message", content: content, trigger: nil)
-        center.add(request) { error in
-            guard error == nil else { return }
-            Task { await self.removeLegacyNotifications(keepingLatest: false) }
+        let request = UNNotificationRequest(identifier: Self.messageIdentifier, content: content, trigger: nil)
+        Task {
+            do {
+                try await center.add(request)
+                await removeLegacyNotifications(keepingLatest: false)
+            } catch {
+                logger.error("Chat notification scheduling failed: \(error.localizedDescription, privacy: .private)")
+            }
         }
     }
 
