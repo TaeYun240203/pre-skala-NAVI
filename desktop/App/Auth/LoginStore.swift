@@ -1,5 +1,7 @@
+import AuthenticationServices
 import Foundation
 import Observation
+import SkalaCore
 
 @MainActor
 @Observable
@@ -12,6 +14,7 @@ final class LoginStore {
     private(set) var isSigningIn = false
     var backend: BackendAPI?
     var onSignedIn: (() -> Void)?
+    private let google = GoogleAuth()
 
     var isSignedIn: Bool { userId != nil && accessToken != nil }
 
@@ -24,12 +27,22 @@ final class LoginStore {
 
     func signInDev(_ draft: String) async {
         let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !isSigningIn, let backend else { return }
+        guard !name.isEmpty, let backend else { return }
+        await signIn { try await backend.loginDev(name) }
+    }
+
+    func signInGoogle() async {
+        guard let backend else { return }
+        await signIn { try await backend.loginGoogle(self.google.idToken()) }
+    }
+
+    private func signIn(_ request: () async throws -> LoginResponse) async {
+        guard !isSigningIn else { return }
         isSigningIn = true
         errorText = nil
         defer { isSigningIn = false }
         do {
-            let response = try await backend.loginDev(name)
+            let response = try await request()
             let user = response.user
             defaults.set(user.userId, forKey: "userId")
             defaults.set(response.accessToken, forKey: "accessToken")
@@ -44,6 +57,8 @@ final class LoginStore {
             case .transport: errorText = "들어가지 못했어요. 연결을 확인하고 다시 해 주세요"
             }
         } catch is CancellationError {
+            return
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
             return
         } catch {
             errorText = "들어가지 못했어요. 다시 시도해 주세요."

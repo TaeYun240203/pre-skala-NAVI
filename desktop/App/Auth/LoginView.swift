@@ -15,6 +15,18 @@ struct LoginView: View {
                     .multilineTextAlignment(.center)
             }
             VStack(spacing: Space.m) {
+                if !GoogleAuth.clientID.isEmpty {
+                    Button {
+                        Task { await login.signInGoogle() }
+                    } label: {
+                        Text("Google로 계속하기").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .disabled(login.isSigningIn)
+                    .accessibilityIdentifier("login.google")
+                    Text("또는").font(.footnote).foregroundStyle(.secondary)
+                }
                 TextField("이름", text: $name)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("login.name")

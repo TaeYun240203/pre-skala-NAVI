@@ -52,3 +52,4 @@ targets:
         APP_TOKEN: $(APP_TOKEN)
         CHAT_POLL_SECONDS: $(CHAT_POLL_SECONDS)
         EXECUTOR_PATH: $(EXECUTOR_PATH)
+        GIDClientID: $(GID_CLIENT_ID)
