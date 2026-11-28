@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: account
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:0d82b9f28683edb0c629d6d8c6649ae80ef857b5692d5a31517a196eb19c95b7
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:3270c501143ac26760867f05afb82a89e2b7908b41ac5ad45912b3b73eff05c6
           ports:
             - name: http
               containerPort: 8000
