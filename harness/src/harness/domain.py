@@ -3,7 +3,7 @@
 import json
 import math
 from datetime import timedelta, timezone
-from typing import Annotated, Literal
+from typing import Annotated, Literal, assert_never
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, field_validator, model_validator
 
@@ -53,6 +53,16 @@ class ScheduleTrigger(_Body):
     fired_at: AwareDatetime
 
 
+class MailTrigger(_Body):
+    type: Literal["mail"]
+    message_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    thread_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    sender: str = Field(default="", alias="from", max_length=320)
+    subject: str = Field(default="", max_length=300)
+    snippet: str = Field(default="", max_length=500)
+    received_at: AwareDatetime
+
+
 class VoiceTrigger(_Body):
     """What was said right after the wake word ("NAVI야"); AOM sends it without its LLM gate."""
 
@@ -63,8 +73,8 @@ class VoiceTrigger(_Body):
     speaker: str | None = None
 
 
-TriggerBody = Annotated[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger, Field(discriminator="type")]
-TRIGGER_BODY: TypeAdapter[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger] = TypeAdapter(TriggerBody)
+TriggerBody = Annotated[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger, Field(discriminator="type")]
+TRIGGER_BODY: TypeAdapter[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger] = TypeAdapter(TriggerBody)
 
 
 def _finite(text: str) -> float:
@@ -99,7 +109,7 @@ def format_time(value: AwareDatetime) -> str:
     return value.astimezone(KST).isoformat(timespec="milliseconds")
 
 
-def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger) -> str:
+def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger) -> str:
     """Dedupe key within (user_id, type), C §5.2."""
     match body:
         case ChatTrigger():
@@ -110,6 +120,10 @@ def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger) 
             return body.schedule_id + "|" + format_time(body.fired_at)
         case VoiceTrigger():
             return body.utterance_id
+        case MailTrigger():
+            return body.message_id
+        case unreachable:
+            assert_never(unreachable)
 
 
 class TurnContext(BaseModel):

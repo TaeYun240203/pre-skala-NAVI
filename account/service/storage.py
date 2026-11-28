@@ -47,6 +47,16 @@ permissions = sa.Table(
     sa.Column("service", sa.String, primary_key=True),
     sa.Column("credential", sa.LargeBinary, nullable=False),
 )
+gmail_cursor = sa.Table(
+    "gmail_cursor",
+    tables,
+    sa.Column("owner", sa.ForeignKey(users.c.id), primary_key=True),
+    sa.Column("history_id", sa.Text, nullable=False),
+    sa.Column(
+        "updated_at", sa.DateTime(timezone=True), nullable=False,
+        server_default=sa.func.now(),
+    ),
+)
 google_writes = sa.Table(
     "google_writes",
     tables,

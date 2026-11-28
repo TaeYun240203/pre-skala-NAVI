@@ -72,6 +72,16 @@ Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버�
 
 알려진 한계: Gmail에는 멱등성 키가 없습니다. Google의 초안 작성·발송이 성공한 뒤 기록 트랜잭션을 커밋하기 전에 서버가 중단되면, 같은 요청을 재시도할 때 초안이 하나 더 생기거나 발송이 한 번 더 시도될 수 있습니다. 기록이 커밋된 요청의 재실행만 중복 방지가 보장됩니다. 쓰기 토큰 갱신 중 동의 만료도 `reconnect_required`로 안내하며, 만료된 연결 삭제는 기존 갱신 동작을 따릅니다.
 
+## 새 메일 폴러
+
+`MAIL_POLL_SECONDS`는 Gmail 확인 간격(초, 기본 `60`)이며 `0`이면 끕니다. `INTERNAL_TOKEN`이 비어 있어도 경고 한 번을 남기고 시작하지 않습니다. `HARNESS_TRIGGER_URL` 기본값은 `http://harness/harness/v1/triggers`입니다. 서버 수명주기에서 백그라운드 작업 하나를 실행하며 배포는 1 replica를 유지합니다.
+
+Gmail 읽기 권한이 있는 사용자마다 처음에는 현재 `historyId`만 저장하고 기존 메일은 보내지 않습니다. 이후 Gmail history 페이지의 새 메일을 확인해 `INBOX`와 `UNREAD`가 모두 있는 메일만 `mail` 트리거로 보냅니다. `SENT`, `CATEGORY_PROMOTIONS`, `CATEGORY_SOCIAL`, `CATEGORY_FORUMS`, `SPAM`, `TRASH` 라벨과 자기 이메일에서 보낸 메일은 제외합니다. 한 주기에 사용자별 최신 5개만 보내고 나머지는 건너뜁니다. 발신자·제목·미리보기는 각각 320·300·500자로 자르며 수신 시각은 KST로 전달합니다.
+
+하네스 호출에는 `X-User-Id`, `X-Internal-Token`을 붙이고 5초 제한 시간을 적용합니다. 네트워크 오류나 5xx 응답이면 커서를 유지해 다음 주기에 재전송하며, 하네스가 `message_id`로 중복을 막습니다. 다른 4xx는 기록 후 건너뜁니다. Gmail history가 404이면 현재 커서로 초기화하고 그 주기에는 보내지 않습니다. Google 권한 만료·오류는 해당 사용자만 건너뜁니다. 로그에는 사용자 ID와 건수만 남깁니다.
+
+앱 시작 시 `tables.create_all`로 `account.gmail_cursor` 테이블을 생성합니다. `owner`는 `users.id` 외래 키이자 기본 키이고 `history_id`는 필수 text, `updated_at`은 갱신 시각입니다. SQLite 로컬 실행에서는 스키마 접두어를 생략합니다.
+
 ## Slack 연동
 
 Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `channels:history`를 등록합니다. Redirect URLs와 서버의 `SLACK_REDIRECT_URI`에 같은 주소 `https://hack2026-team14.pre-skala.com/api/integrations/slack/callback`을 설정합니다. 서버에는 `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `ENCRYPTION_KEY`도 필요합니다. [Slack OAuth 문서](https://docs.slack.dev/authentication/installing-with-oauth/)
