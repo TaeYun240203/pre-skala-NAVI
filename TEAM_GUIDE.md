@@ -134,7 +134,6 @@ team14/
 │   ├── deployment.yaml             이미지, 환경변수, 자원, probe
 │   ├── service.yaml                80 → 8080
 │   └── ingress.yaml                host: hack2026-team14.pre-skala.com
-├── hackathon/scenarios.yaml        기능 호출 예시 (선택)
 ├── tests/                          pytest 예제 (/healthz, / 응답 확인)
 ├── requirements-dev.txt            테스트용 패키지 (pytest, httpx)
 └── README.md
