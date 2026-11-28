@@ -47,6 +47,27 @@ permissions = sa.Table(
     sa.Column("service", sa.String, primary_key=True),
     sa.Column("credential", sa.LargeBinary, nullable=False),
 )
+slack_authorizations = sa.Table(
+    "slack_authorizations",
+    tables,
+    sa.Column("session_digest", sa.String(64), primary_key=True),
+    sa.Column("state_digest", sa.String(64), nullable=False),
+    sa.Column("expires_at", sa.BigInteger, nullable=False, index=True),
+)
+slack_connections = sa.Table(
+    "slack_connections",
+    tables,
+    sa.Column("owner", sa.ForeignKey(users.c.id), primary_key=True),
+    sa.Column("team_id", sa.String, nullable=False),
+    sa.Column("team_name", sa.String, nullable=False),
+    sa.Column("slack_user_id", sa.String, nullable=False),
+    sa.Column("credential", sa.LargeBinary, nullable=False),
+    sa.Column("expires_at", sa.BigInteger),
+    sa.Column(
+        "connection_state", sa.String, nullable=False, server_default="connected"
+    ),
+    sa.UniqueConstraint("team_id", "slack_user_id"),
+)
 
 
 def public_account(row):
@@ -89,6 +110,15 @@ class Store:
                 if not conn.scalar(sa.text("SELECT to_regnamespace('account')")):
                     conn.execute(sa.schema.CreateSchema("account"))
             tables.create_all(conn)
+            schema = None if self.local else "account"
+            columns = sa.inspect(conn).get_columns("slack_connections", schema=schema)
+            if not any(column["name"] == "connection_state" for column in columns):
+                table = (
+                    "slack_connections" if self.local else "account.slack_connections"
+                )
+                conn.exec_driver_sql(
+                    f"ALTER TABLE {table} ADD COLUMN connection_state VARCHAR NOT NULL DEFAULT 'connected'"
+                )
 
     def sign_in(self, name, subject=None, email=None, picture=None):
         fields = {"name": name, "email": email, "picture": picture}

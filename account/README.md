@@ -32,15 +32,39 @@ cd account
 | `GET /api/me` | 사용자 ID, 이름, 이메일, 사진, 플랜, 프로필 조회 |
 | `PATCH /api/me` | 보낸 필드만 수정. `age`, `phone`, `income`은 `null`로 삭제 가능 |
 | `POST /api/auth/logout` | 요청에 사용한 세션 폐기 |
-| `GET /api/integrations` | 현재 계정의 Google 연결 상태 조회 |
+| `GET /api/integrations` | 현재 계정의 Google·Slack 연결 상태 조회 |
 | `POST /api/integrations/google` | `{"service":"gmail","code":"..."}` 또는 `calendar` 연결 |
 | `POST /api/integrations/google/disconnect` | Google 권한을 철회하고 저장된 연결을 삭제 |
-| `POST /mcp` | 하네스에서 프로필·일정·메일 읽기 |
+| `POST /api/integrations/slack/authorize` | Slack 사용자 동의 URL 발급 |
+| `POST /api/integrations/slack` | `{"code":"...","state":"..."}`으로 Slack 연결 |
+| `POST /api/integrations/slack/disconnect` | Slack 토큰을 폐기하고 연결을 해제 |
+| `POST /mcp` | 하네스에서 프로필·일정·메일·Slack 공개 채널 읽기 |
 | `GET /health` | DB 연결 확인. `/api/health`로도 호출 가능 |
 
 Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버를 실행한 뒤 `POST /api/auth/dev`에 `{"name":"테스터"}`를 보냅니다. 이 경로는 호출할 때마다 독립된 개발 계정을 생성합니다.
 
-하네스는 내부 주소 `http://account/mcp`로 요청하며 매번 `X-Internal-Token`과 `X-User-Id`를 넣습니다. 도구는 `profile_get`, `calendar_list_events`, `gmail_search`, `gmail_read`입니다. 도구 실행 오류는 `isError: true`와 `코드: 설명` 형식의 텍스트를 반환합니다.
+하네스는 내부 주소 `http://account/mcp`로 요청하며 매번 `X-Internal-Token`과 `X-User-Id`를 넣습니다. 도구는 `profile_get`, `calendar_list_events`, `gmail_search`, `gmail_read`, `slack_list_channels`, `slack_read_channel`입니다. 도구 실행 오류는 `isError: true`와 `코드: 설명` 형식의 텍스트를 반환합니다.
+
+## Slack 연동
+
+Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `channels:history`와 앱이 처리할 HTTPS 리디렉션 URL을 등록합니다. 서버는 `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_REDIRECT_URI`, `ENCRYPTION_KEY`를 사용합니다. [Slack OAuth 문서](https://docs.slack.dev/authentication/installing-with-oauth/)
+
+1. 로그인한 앱은 `POST /api/integrations/slack/authorize`의 `authorization_url`을 열어 사용자의 동의를 받습니다.
+2. 앱은 등록된 URL에서 받은 `code`와 `state`를 같은 Bearer 세션으로 `POST /api/integrations/slack`에 보냅니다. `state`는 발급 후 10분 동안 한 번만 사용할 수 있습니다.
+3. `GET /api/integrations`의 `slack`에 연결 상태, 워크스페이스 ID와 이름, Slack 사용자 ID가 표시됩니다. 계정당 워크스페이스 하나를 연결할 수 있습니다.
+
+앱은 `slack.status`에 따라 다음 동작을 표시합니다.
+
+| 상태 | 앱 동작 |
+| --- | --- |
+| `disconnected` | Slack 연결을 시작할 수 있습니다. |
+| `connected` | 공개 채널을 조회하거나 연결을 해제할 수 있습니다. |
+| `reconnect_required` | 채널 조회나 토큰 갱신에서 권한 만료·철회를 확인했습니다. 다시 동의하거나 연결을 해제할 수 있습니다. |
+| `disconnect_pending` | Slack이 토큰 폐기를 확인하지 못했습니다. 앱은 연결 해제를 다시 요청합니다. 서버는 남은 토큰만 폐기하며 이 동안 채널 읽기를 중지합니다. |
+
+`slack.connected`는 `connected`와 `disconnect_pending`에서 참입니다. 해제를 요청하면 해당 계정의 모든 세션에서 기존 동의 링크가 무효화됩니다.
+
+하네스에서 `slack_list_channels`로 공개 채널 목록을 조회하고, `slack_read_channel`에 해당 `channel_id`를 전달해 최근 메시지를 읽습니다. 두 도구 모두 응답에 `next_cursor`가 있으면 다음 호출의 `cursor`로 넘깁니다. [Slack Conversations API](https://docs.slack.dev/apis/web-api/using-the-conversations-api/)
 
 ## 배포
 
@@ -51,8 +75,8 @@ Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버�
 | 리소스 | 설정 |
 | --- | --- |
 | Secret `account-db` | 계정 전용 PostgreSQL 로그인 주소를 `DATABASE_URL`에 넣습니다. 이 역할에 `account` 스키마 소유권을 주면 앱이 시작할 때 테이블을 생성합니다. |
-| Secret `account-env` | `GOOGLE_CLIENT_SECRET`, `ENCRYPTION_KEY`, `INTERNAL_TOKEN`을 넣습니다. 하네스와 계정 서비스에는 같은 `INTERNAL_TOKEN`을 사용합니다. |
-| ConfigMap `account-config` | `GOOGLE_SERVER_CLIENT_ID`와 iOS 설정에 사용할 `GOOGLE_IOS_CLIENT_ID`를 넣습니다. |
+| Secret `account-env` | `GOOGLE_CLIENT_SECRET`, `ENCRYPTION_KEY`, `INTERNAL_TOKEN`을 넣습니다. Slack 연동에는 `SLACK_CLIENT_SECRET`도 넣습니다. 하네스와 계정 서비스에는 같은 `INTERNAL_TOKEN`을 사용합니다. |
+| ConfigMap `account-config` | `GOOGLE_SERVER_CLIENT_ID`와 iOS 설정에 사용할 `GOOGLE_IOS_CLIENT_ID`를 넣습니다. Slack 연동에는 `SLACK_CLIENT_ID`, `SLACK_REDIRECT_URI`도 넣습니다. |
 
 `account` 변경 PR은 자동 테스트를 실행합니다. `main`에 병합되면 GitHub Actions가 팀 ECR의 `psh-14`에 `account-<commit>` 이미지를 올립니다. 빌드한 이미지 digest를 `k8s/account-deployment.yaml`에 기록하면 Argo CD가 반영합니다. 운영 컨테이너에서는 `DEV_LOGIN_ENABLED=false`를 사용합니다.
 

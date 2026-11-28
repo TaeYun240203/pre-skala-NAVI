@@ -17,6 +17,9 @@ def load_local_settings():
         "GOOGLE_IOS_CLIENT_ID",
         "GOOGLE_CLIENT_SECRET",
         "GOOGLE_REDIRECT_URI",
+        "SLACK_CLIENT_ID",
+        "SLACK_CLIENT_SECRET",
+        "SLACK_REDIRECT_URI",
         "ENCRYPTION_KEY",
         "INTERNAL_TOKEN",
     ):

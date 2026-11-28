@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from .google_access import GoogleAccess, GoogleFailure
 from .harness import harness
 from .settings import ROOT, load_local_settings
+from .slack_access import SlackAccess, SlackFailure
 from .storage import Store, public_account, sessions, token_digest, users
 
 
@@ -39,6 +40,11 @@ class Consent(Payload):
     service: Literal["calendar", "gmail"]
 
 
+class SlackConsent(Payload):
+    code: Credential
+    state: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+
+
 class EditProfile(Payload):
     age: int | None = Field(None, ge=0, le=150, strict=True)
     phone: str | None = Field(None, max_length=32)
@@ -51,8 +57,9 @@ def create_app():
         env.get("DATABASE_URL") or f"sqlite:///{ROOT / 'data' / 'accounts.db'}"
     )
     google = GoogleAccess(store, env)
+    slack = SlackAccess(store, env)
     demo_enabled = env.get("DEV_LOGIN_ENABLED", "").lower() in {"1", "true"}
-    mcp, internal_route = harness(store, google, env.get("INTERNAL_TOKEN", ""))
+    mcp, internal_route = harness(store, google, slack, env.get("INTERNAL_TOKEN", ""))
 
     @asynccontextmanager
     async def lifespan(app):
@@ -83,7 +90,8 @@ def create_app():
         return response
 
     @app.exception_handler(GoogleFailure)
-    async def google_error(request, error):
+    @app.exception_handler(SlackFailure)
+    async def integration_error(request, error):
         return JSONResponse({"detail": str(error)}, status_code=error.status)
 
     @app.exception_handler(RequestValidationError)
@@ -104,6 +112,8 @@ def create_app():
             401, "로그인이 필요합니다.", headers={"WWW-Authenticate": "Bearer"}
         )
 
+    authenticated = Depends(principal)
+
     def connected(user):
         services = sorted(store.grant_map(user["id"]))
         return {
@@ -111,7 +121,8 @@ def create_app():
                 "connected": bool(services),
                 "services": services,
                 "email": user["email"] if services else None,
-            }
+            },
+            "slack": slack.status(user["id"]),
         }
 
     @app.get("/health", include_in_schema=False)
@@ -135,17 +146,17 @@ def create_app():
         return store.sign_in(body.name)
 
     @app.post("/api/auth/logout", status_code=204)
-    def logout(identity=Depends(principal)):
+    def logout(identity=authenticated):
         with store.engine.begin() as conn:
             conn.execute(sessions.delete().where(sessions.c.digest == identity[1]))
         return Response(status_code=204)
 
     @app.get("/api/me")
-    def me(identity=Depends(principal)):
+    def me(identity=authenticated):
         return public_account(identity[0])
 
     @app.patch("/api/me")
-    def patch(body: EditProfile, identity=Depends(principal)):
+    def patch(body: EditProfile, identity=authenticated):
         user = identity[0]
         changes = body.model_dump(exclude_unset=True)
         if changes:
@@ -163,19 +174,35 @@ def create_app():
         return public_account(user)
 
     @app.get("/api/integrations")
-    def status(identity=Depends(principal)):
+    def status(identity=authenticated):
         return connected(identity[0])
 
     @app.post("/api/integrations/google")
-    def enable(body: Consent, identity=Depends(principal)):
+    def enable(body: Consent, identity=authenticated):
         user = identity[0]
         google.connect(user, body.code, body.service)
         return connected(user)
 
     @app.post("/api/integrations/google/disconnect")
-    def disable(identity=Depends(principal)):
+    def disable(identity=authenticated):
         user = identity[0]
         google.disconnect(user["id"])
+        return connected(user)
+
+    @app.post("/api/integrations/slack/authorize")
+    def authorize_slack(identity=authenticated):
+        return slack.authorize(identity[0]["id"], identity[1])
+
+    @app.post("/api/integrations/slack")
+    def connect_slack(body: SlackConsent, identity=authenticated):
+        user, session_digest = identity
+        slack.connect(user["id"], session_digest, body.code, body.state)
+        return connected(user)
+
+    @app.post("/api/integrations/slack/disconnect")
+    def disconnect_slack(identity=authenticated):
+        user = identity[0]
+        slack.disconnect(user["id"])
         return connected(user)
 
     return app
