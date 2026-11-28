@@ -149,10 +149,12 @@ def overlap(start_col: str, end_col: str) -> str:
 
 async def search_events(
     pool: asyncpg.Pool, user_id: str, start: datetime, end: datetime, keyword: str | None, limit: int,
+    *, newest_first: bool = False,
 ) -> list[dict]:
     async with pool.acquire() as connection, connection.transaction(readonly=True):
         c = await resolve(connection, "events")
         current_state = f", {c['current_state']}::text AS current_state" if "current_state" in c else ""
+        order = " DESC" if newest_first else ""  # with a limit, oldest-first drops the latest events
         rows = await connection.fetch(
             f"SELECT {c['event_id']}::text AS event_id, {c['kind']}::text AS kind,"
             f" {c['category']}::text AS category, {c['when_start']} AS when_start,"
@@ -160,7 +162,7 @@ async def search_events(
             f" FROM {table_name('events')}"
             f" WHERE {c['user_id']} = $1 AND {overlap(c['when_start'], c['when_end'])}"
             f" AND ($4::text IS NULL OR strpos(lower({c['context']}::text), lower($4::text)) > 0)"
-            f" ORDER BY {c['when_start']}, {c['event_id']} LIMIT $5",
+            f" ORDER BY {c['when_start']}{order}, {c['event_id']}{order} LIMIT $5",
             user_id, start, end, keyword, limit,
         )
     return [event_json(row, "current_state" in c) for row in rows]

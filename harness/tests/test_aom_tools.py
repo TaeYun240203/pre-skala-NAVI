@@ -357,3 +357,11 @@ async def test_location_read_latest_for_user(aom_schema, registry):
 async def test_location_read_without_table(no_aom, registry):
     result = await registry.dispatch(ctx("u_1"), "location_read", {})
     assert result.is_error and result.text.startswith("aom_unavailable")
+
+
+async def test_search_events_newest_first_keeps_the_latest_under_a_limit(aom_schema) -> None:
+    await add_event(aom_schema, "e_1", "u_1", T0, 1, {"what": "older"})
+    await add_event(aom_schema, "e_2", "u_1", T0 + timedelta(hours=1), 1, {"what": "newer"})
+    span = (T0 - timedelta(hours=1), T0 + timedelta(hours=3))
+    assert [e["event_id"] for e in await aom.search_events(aom_schema, "u_1", *span, None, 1)] == ["e_1"]
+    assert [e["event_id"] for e in await aom.search_events(aom_schema, "u_1", *span, None, 1, newest_first=True)] == ["e_2"]

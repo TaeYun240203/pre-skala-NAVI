@@ -20,7 +20,7 @@ from harness.fakes.runtime import serve_app
 from harness.fakes.scripted_llm import ScriptedLLM
 from harness.tools import ToolNameClash, ToolRegistry, ToolSpec
 from harness.turn import ChatDeliveryError, TurnLimitError, make_run_turn
-from test_aom_tools import add_transcript, aom_schema, no_aom  # noqa: F401  (fixtures)
+from test_aom_tools import add_event, add_transcript, aom_schema, no_aom  # noqa: F401  (fixtures)
 
 BOUND = 10
 NOW = datetime(2026, 11, 28, 12, 41, 30, tzinfo=KST)
@@ -201,15 +201,65 @@ async def test_aom_prompt_is_in_user_data_not_system(pool: asyncpg.Pool) -> None
     assert texts(tool) == [tool_mark] and tool_mark not in json.dumps(user)
 
 
-async def test_recent_proactive_is_passed_for_aom(pool: asyncpg.Pool) -> None:
+async def test_recent_proactive_is_passed_to_every_turn(pool: asyncpg.Pool) -> None:
+    # A chat turn gets it too: a bare "yes" or a button press answers one of these messages.
     async with pool.acquire() as connection:
         await store.add_outbox(connection, "u_1", 7, "proactive", "t_0", "recent-nudge-5521", NOW - timedelta(hours=1))
     aom_llm, chat_llm = ScriptedLLM([reply()]), ScriptedLLM([reply()])
     await asyncio.wait_for(turn(pool, aom_llm, [])(await start_turn(pool, AOM)), BOUND)
     await asyncio.wait_for(turn(pool, chat_llm, [])(await start_turn(pool, CHAT)), BOUND)
-    [aom_user] = aom_llm.requests[0]["messages"]
-    assert any("recent-nudge-5521" in text for text in texts(aom_user))
-    assert "recent-nudge-5521" not in json.dumps(chat_llm.requests[0], ensure_ascii=False)
+    for llm in (aom_llm, chat_llm):
+        [user] = llm.requests[0]["messages"]
+        assert any("recent-nudge-5521" in text for text in texts(user))
+        assert "recent-nudge-5521" not in llm.requests[0]["system"]
+
+
+def lookup_registry(seen: dict[str, dict], *, memory: ToolResult | None = None) -> ToolRegistry:
+    """schedule_list and memory_search stand-ins that record their arguments."""
+    def spec(name: str, result: ToolResult) -> ToolSpec:
+        async def handler(ctx, args: dict, *, conn=None) -> ToolResult:
+            seen[name] = args
+            return result
+        return ToolSpec(name, name, {"type": "object", "properties": {}}, handler)
+    found = memory or ToolResult(data={"memories": [{"text": "stored-fact-9917", "created_at": "2026-11-27T09:00:00.000+09:00"}]})
+    return ToolRegistry({
+        "schedule_list": spec("schedule_list", ToolResult(data={"schedules": [{"schedule_id": "s_1", "title": "alarm-title-3302"}]})),
+        "memory_search": spec("memory_search", found),
+    })
+
+
+async def test_turn_starts_with_alarms_memories_and_overheard_notes(pool: asyncpg.Pool, aom_schema) -> None:
+    # Given an alarm, a memory near the overheard line, and an earlier and the current overheard event.
+    await add_transcript(pool, "u_1", WHEN_START + timedelta(seconds=1), 3, "1", "overheard-line-6648")
+    await add_event(pool, "e_5000", "u_1", WHEN_START - timedelta(hours=3), 1, {"what": "earlier-note-1204"})
+    await add_event(pool, "e_5521", "u_1", WHEN_START, 0, {"what": "this-turn-note"})
+    seen: dict[str, dict] = {}
+    llm = ScriptedLLM([reply()])
+    # When an AOM turn runs.
+    await asyncio.wait_for(turn(pool, llm, [], lookup_registry(seen))(await start_turn(pool, SLIM_AOM)), BOUND)
+    # Then the first message already holds them as data, so the model needs no lookup round.
+    [user] = llm.requests[0]["messages"]
+    body = "\n".join(texts(user))
+    assert "alarm-title-3302" in body and "stored-fact-9917" in body and "earlier-note-1204" in body
+    assert "this-turn-note" not in body.split("Overheard earlier", 1)[1].split("```json", 1)[1].split("```", 1)[0]
+    assert "(Saturday)" in texts(user)[0]
+    # And the memory search was asked with what the turn is about: the note and the words just heard.
+    assert "12월 3일(목) 휴강" in seen["memory_search"]["query"] and "overheard-line-6648" in seen["memory_search"]["query"]
+    for mark in ("alarm-title-3302", "stored-fact-9917", "earlier-note-1204"):
+        assert mark not in llm.requests[0]["system"]
+
+
+async def test_failed_or_missing_lookups_are_left_out(pool: asyncpg.Pool, no_aom) -> None:
+    # Given a memory tool that is unavailable and no AOM tables.
+    seen: dict[str, dict] = {}
+    llm = ScriptedLLM([reply()])
+    registry = lookup_registry(seen, memory=ToolResult(is_error=True, text="memory_unavailable: no key"))
+    # When a chat turn runs, it still reaches the model with what could be read.
+    assert await asyncio.wait_for(turn(pool, llm, [], registry)(await start_turn(pool, CHAT)), BOUND) == "silent"
+    [user] = llm.requests[0]["messages"]
+    body = "\n".join(texts(user))
+    assert "alarm-title-3302" in body and seen["memory_search"]["query"] == CHAT["text"]
+    assert "Memories that may relate" not in body and "Overheard earlier" not in body
 
 
 async def test_step_limit_is_error(pool: asyncpg.Pool) -> None:
