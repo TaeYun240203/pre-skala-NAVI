@@ -1,0 +1,149 @@
+import hashlib
+import secrets
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql, sqlite
+
+tables = sa.MetaData(schema="account")
+users = sa.Table(
+    "users",
+    tables,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column(
+        "user_id",
+        sa.String,
+        sa.Computed("'u_' || CAST(id AS TEXT)", persisted=True),
+        unique=True,
+    ),
+    sa.Column("google_sub", sa.String, unique=True),
+    sa.Column("email", sa.String),
+    sa.Column("name", sa.String, nullable=False),
+    sa.Column("picture", sa.String),
+    sa.Column("plan", sa.String, nullable=False, server_default="free"),
+    sa.Column("age", sa.Integer),
+    sa.Column("phone", sa.String),
+    sa.Column("income", sa.String),
+    sa.Column(
+        "created_at",
+        sa.DateTime(timezone=True),
+        nullable=False,
+        server_default=sa.func.now(),
+    ),
+    sqlite_autoincrement=True,
+)
+sessions = sa.Table(
+    "sessions",
+    tables,
+    sa.Column("digest", sa.String(64), primary_key=True),
+    sa.Column("owner", sa.ForeignKey(users.c.id), nullable=False, index=True),
+    sa.Column("deadline", sa.DateTime(timezone=True), nullable=False),
+)
+permissions = sa.Table(
+    "permissions",
+    tables,
+    sa.Column("owner", sa.ForeignKey(users.c.id), primary_key=True),
+    sa.Column("service", sa.String, primary_key=True),
+    sa.Column("credential", sa.LargeBinary, nullable=False),
+)
+
+
+def public_account(row):
+    return {
+        **{
+            field: row[field]
+            for field in ("user_id", "name", "email", "plan", "picture")
+        },
+        "profile": {field: row[field] for field in ("age", "phone", "income")},
+    }
+
+
+def token_digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+class Store:
+    def __init__(self, url):
+        address = sa.make_url(url)
+        self.local = address.get_backend_name() == "sqlite"
+        if address.drivername in {"postgres", "postgresql"}:
+            address = address.set(drivername="postgresql+psycopg")
+        options = {"pool_pre_ping": True, "hide_parameters": True}
+        if self.local:
+            options["execution_options"] = {"schema_translate_map": {"account": None}}
+            if address.database in {None, "", ":memory:"}:
+                options.update(
+                    poolclass=sa.pool.StaticPool,
+                    connect_args={"check_same_thread": False},
+                )
+            else:
+                Path(address.database).parent.mkdir(parents=True, exist_ok=True)
+        self.engine = sa.create_engine(address, **options)
+        self.insert = sqlite.insert if self.local else postgresql.insert
+
+    def prepare(self):
+        with self.engine.begin() as conn:
+            if not self.local:
+                conn.execute(sa.text("SELECT pg_advisory_xact_lock(486171012)"))
+                if not conn.scalar(sa.text("SELECT to_regnamespace('account')")):
+                    conn.execute(sa.schema.CreateSchema("account"))
+            tables.create_all(conn)
+
+    def sign_in(self, name, subject=None, email=None, picture=None):
+        fields = {"name": name, "email": email, "picture": picture}
+        query = self.insert(users).values(google_sub=subject, **fields)
+        if subject:
+            query = query.on_conflict_do_update(
+                index_elements=[users.c.google_sub], set_=fields
+            )
+        now = datetime.now(UTC)
+        deadline = now + timedelta(days=7)
+        secret = secrets.token_urlsafe(36)
+        with self.engine.begin() as conn:
+            row = conn.execute(query.returning(users)).mappings().one()
+            conn.execute(
+                sessions.delete().where(
+                    sessions.c.owner == row["id"], sessions.c.deadline <= now
+                )
+            )
+            conn.execute(
+                sessions.insert().values(
+                    owner=row["id"], deadline=deadline, digest=token_digest(secret)
+                )
+            )
+        return {
+            "user": public_account(row),
+            "access_token": secret,
+            "expires_at": deadline.isoformat(timespec="milliseconds"),
+        }
+
+    def session_user(self, digest):
+        lookup = (
+            sa.select(users)
+            .join(sessions, sessions.c.owner == users.c.id)
+            .where(
+                sessions.c.digest == digest,
+                sessions.c.deadline > datetime.now(UTC),
+            )
+        )
+        with self.engine.connect() as conn:
+            return conn.execute(lookup).mappings().one_or_none()
+
+    def grant_map(self, owner):
+        with self.engine.connect() as conn:
+            return dict(
+                conn.execute(
+                    sa.select(permissions.c.service, permissions.c.credential).where(
+                        permissions.c.owner == owner
+                    )
+                ).all()
+            )
+
+    def forget(self, owner, credential):
+        with self.engine.begin() as conn:
+            conn.execute(
+                permissions.delete().where(
+                    permissions.c.owner == owner, permissions.c.credential == credential
+                )
+            )
