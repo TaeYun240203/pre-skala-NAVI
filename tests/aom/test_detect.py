@@ -356,13 +356,14 @@ def test_warm_without_key(monkeypatch):
     ("event", "todo", True, True),
     ("event", "person", True, False),
     ("event", "other", True, False),
-    ("state", "other", True, False),
+    ("state", "other", True, True),
+    ("state", "other", False, False),
     ("event", "todo", False, False),
 ])
 def test_gate(kind, category, call, called):
     out = detect.gate(change(call=call, kind=kind, category=category) | {"reason": "", "call": call})
     assert out["called"] is called
-    in_mvp = kind == "event" and category in detect.MVP_CATEGORIES
+    in_mvp = kind == "state" or category in detect.MVP_CATEGORIES
     assert out["reason"] == ("" if in_mvp else "MVP 기준 밖")
 
 
