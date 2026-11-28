@@ -25,7 +25,7 @@ xcrun devicectl device process launch --device "${CORE_DEVICE_ID}" com.agentica.
 
 ## 서버 설정
 
-`Local.example.xcconfig`의 기본값은 팀 공개 주소 `hack2026-team14.pre-skala.com`(HTTPS·WSS)입니다. 이 한 주소 아래에서 계정은 `/api/*`, 예약은 `/harness/v1/schedules`, AOM은 `/aom/v1/stream`, 채팅은 `/chat/v1/*`로 갈립니다. `SKALA_HOST`가 비어도 앱은 같은 공개 주소를 씁니다. `APP_TOKEN`은 `main`의 `k8s/deployment.yaml`에 있는 `AOM_WS_TOKEN`과 같은 값이고, AOM `start.token`과 채팅의 `X-App-Token`에 쓰입니다. 볼트와 워크스페이스는 아직 공개 주소에 없어 `VAULT_HOST`, `WORKSPACE_HOST`를 비워 두며, 비어 있으면 화면에 설정 없음이 표시됩니다.
+`Local.example.xcconfig`의 기본값은 팀 공개 주소 `hack2026-team14.pre-skala.com`(HTTPS·WSS)입니다. 이 한 주소 아래에서 계정은 `/api/*`, 예약은 `/harness/v1/schedules`, AOM은 `/aom/v1/stream`, 채팅은 `/chat/v1/*`로 갈립니다. `SKALA_HOST`가 비어도 앱은 같은 공개 주소를 씁니다. `APP_TOKEN`은 `main`의 `k8s/deployment.yaml`에 있는 `AOM_WS_TOKEN`과 같은 값이고, AOM `start.token`과 채팅의 `X-App-Token`에 쓰입니다. 볼트(`/vault/v1`)와 워크스페이스(`/workspace/v1`)도 같은 공개 주소에 있어 `VAULT_HOST`, `WORKSPACE_HOST`도 이 주소를 씁니다. 비우면 화면에 설정 없음이 표시됩니다.
 
 아래 가짜 상대로 시험할 때만 `Local.xcconfig`의 값을 바꿉니다. 프로토콜 없이 호스트와 포트만 넣습니다. 로컬 개발에서 `SKALA_SECURE = NO`면 HTTP와 WS를 쓰고, 나머지 값에서는 HTTPS와 WSS를 씁니다. 실기기는 `ipconfig getifaddr en0`로 확인한 Mac LAN 주소를 사용합니다. 시뮬레이터는 `127.0.0.1`을 사용합니다.
 
