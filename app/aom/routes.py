@@ -4,19 +4,29 @@ import hmac
 import json
 import logging
 import os
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Response, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Header, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from aom import db, stt
+from aom import db, detect, stt
 from aom.session import BYTES_PER_SECOND, device_time
 
 log = logging.getLogger("aom")
-router = APIRouter()
+_warm_task = None
+
+
+async def start_warm():
+    global _warm_task
+    _warm_task = asyncio.create_task(detect.warm())  # 뜨는 것을 막지 않는다
+
+
+# ponytail: on_startup는 Starlette 1.0에서 빠진다. 고정 버전이라 그대로, 올리면 main.py lifespan과 맞출 것
+router = APIRouter(on_startup=[start_warm])
 
 START_TIMEOUT_S = 5
 IDLE_TIMEOUT_S = 60  # 음성도 메시지도 없을 때. pong 검사는 uvicorn ping(20초)이 한다
@@ -29,7 +39,12 @@ FRAME_MIN, FRAME_MAX = BYTES_PER_SECOND // 50, BYTES_PER_SECOND // 2  # 0.02~0.5
 
 # 관리자 비밀번호의 SHA-256 hex. 비어 있으면 관리자 입구는 모두 거절한다 (현장 결정 Q3)
 ADMIN_PASSWORD_SHA256 = "9679874d44e15ba701cae9ed2f8c5111a3a59b00b3cc6fd83dfcb4323f9480d1"
-CONFIG_KEYS = ("SONIOX_API_KEY",)
+CONFIG_KEYS = ("SONIOX_API_KEY", "OPENAI_API_KEY")
+
+
+def token_ok(token) -> bool:
+    expected = os.environ.get("AOM_WS_TOKEN")
+    return bool(expected) and isinstance(token, str) and hmac.compare_digest(token.encode(), expected.encode())
 
 
 @router.get("/aom/health")
@@ -73,6 +88,7 @@ class Session:
     device_id: str
     started_at: datetime
     stt: object  # stt.SonioxStream 또는 시험용 가짜
+    detector: detect.Detector
 
 
 def parse_time(value) -> datetime:
@@ -115,9 +131,7 @@ async def open_session(ws: WebSocket) -> Session:
     except (TypeError, ValueError, AttributeError):
         raise Close(1008, "bad_start", "첫 메시지가 start가 아니거나 필수 칸이 없다")
 
-    expected = os.environ.get("AOM_WS_TOKEN")
-    token = msg["token"]
-    if not expected or not isinstance(token, str) or not hmac.compare_digest(token.encode(), expected.encode()):
+    if not token_ok(msg["token"]):
         raise Close(1008, "unauthorized", "token이 맞지 않는다")
 
     audio = msg["audio"]
@@ -142,8 +156,15 @@ async def open_session(ws: WebSocket) -> Session:
             log.exception("sessions 종료 저장 실패 (session %s)", session_id)
         raise Close(1011, "internal", "STT를 열지 못했다")
 
+    async def send_state(change):
+        if change["kind"] == "state":
+            await ws.send_json({"type": "state", "at": iso(change["when_end"]), "summary": change["current_state"]})
+
+    user_name = msg.get("user_name") if isinstance(msg.get("user_name"), str) else None  # Q8
     await ws.send_json({"type": "ready", "session_id": str(session_id)})
-    return Session(session_id, msg["user_id"], msg["device_id"], started_at, stream)
+    return Session(
+        session_id, msg["user_id"], msg["device_id"], started_at, stream, detect.Detector(user_name, send_state)
+    )
 
 
 async def save_location(s: Session, msg: dict) -> None:
@@ -157,6 +178,8 @@ async def save_location(s: Session, msg: dict) -> None:
         await db.insert_location(s.user_id, s.session_id, at, lat, lng, accuracy_m, speed_mps)
     except Exception:
         log.exception("locations 저장 실패")  # 흐름은 이어 간다 (A-8 6.5)
+    if s.detector.moved(at, lat, lng):
+        s.detector.poke()
 
 
 async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
@@ -176,6 +199,9 @@ async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
                 await ws.send_json({"type": "transcript", "text": sentence.text, "start": iso(start), "end": iso(end)})
             except Exception:
                 log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
+        if detect.passes(sentence.text):  # 저장은 거르개와 무관하게 위에서 했다 (A-8 2.4)
+            s.detector.add(start, end, sentence.speaker, sentence.text)
+            s.detector.poke()
 
 
 async def close(ws: WebSocket, c: Close) -> None:
@@ -240,6 +266,7 @@ async def stream(ws: WebSocket):
         except Exception:
             log.exception("STT 마무리 실패 (session %s)", s.session_id)
             reader.cancel()
+        await s.detector.drain(detect.LLM_TIMEOUT_S + 1)
         try:
             await db.end_session(
                 s.session_id, device_time(s.started_at, nbytes), ending.end_reason if ending else "error"
@@ -249,3 +276,43 @@ async def stream(ws: WebSocket):
 
     if ending:
         await close(ws, ending)
+
+
+class InjectSentence(BaseModel):
+    speaker: str | None = None
+    text: str
+    start: datetime
+    end: datetime
+
+
+class InjectLocation(BaseModel):
+    at: datetime
+    lat: float
+    lng: float
+
+
+class InjectIn(BaseModel):
+    user_id: str
+    user_name: str | None = None
+    location: InjectLocation | None = None
+    sentences: list[InjectSentence]
+
+
+@router.post("/aom/v1/inject")
+async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
+    """STT를 건너뛰고 전사문을 ④에 바로 넣는다. 문장마다 한 회차씩 돌려 나온 변화를 돌려준다 (A-8 8.2, Q7)."""
+    if not token_ok(x_aom_token):
+        return JSONResponse({"detail": "unauthorized"}, status_code=401)
+    d = detect.Detector(body.user_name)
+    if body.location:
+        d.moved(body.location.at, body.location.lat, body.location.lng)
+    changes = []
+    for i, s in enumerate(body.sentences, 1):
+        if not detect.passes(s.text):
+            continue
+        d.add(s.start, s.end, s.speaker, s.text)
+        t = time.perf_counter()
+        change = await d.round()
+        if change:
+            changes.append(change | {"after": i, "ms": round((time.perf_counter() - t) * 1000)})
+    return {"changes": changes, "failures": d.failures}

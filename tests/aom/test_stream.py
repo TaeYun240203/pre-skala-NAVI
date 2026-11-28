@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from aom import routes, stt
+from aom import detect, routes, stt
 from aom.stt import STT_NAME, Sentence, SttError
 from main import app
 
@@ -60,6 +60,30 @@ def fake_stt(monkeypatch):
 
     monkeypatch.setattr(stt, "open_stt", open_fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def fake_ask(monkeypatch):
+    """detect.ask 대신. replies가 비면 변화 없음."""
+
+    class Fake:
+        def __init__(self):
+            self.replies, self.inputs = [], []
+
+        async def __call__(self, user_input):
+            self.inputs.append(user_input)
+            return self.replies.pop(0) if self.replies else no_change()
+
+    fake = Fake()
+    monkeypatch.setattr(detect, "ask", fake)
+    return fake
+
+
+def no_change(**over):
+    out = {k: "" for k in detect.SCHEMA["properties"]}
+    out.update(call=False, kind="none", category="other", evidence=[])
+    out.update(over)
+    return out
 
 
 @pytest.fixture
@@ -316,3 +340,52 @@ def test_stt_failure_midstream_internal(client, fake_stt, query):
         ws.send_bytes(bytes(FRAME))
         expect_close(ws, 1011, "internal")
     assert session_row(query, sid)[1] == "error"
+
+
+def test_short_sentence_saved_not_detected(client, fake_stt, fake_ask, query):
+    fake_stt.on_finish = [Sentence("네.", 0, 300, "1")]
+    with client.websocket_connect(URL) as ws:
+        sid = open_session(ws)
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json()["text"] == "네."
+        expect_close(ws, 1000)
+    assert query("select text from aom.transcripts where session_id = %s", sid) == [("네.",)]
+    assert fake_ask.inputs == []
+
+
+def test_state_sent(client, fake_stt, fake_ask):
+    fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
+    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws)
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json()["type"] == "transcript"
+        assert ws.receive_json() == {"type": "state", "at": "2026-11-28T12:40:00.900+09:00", "summary": "강의를 듣는 중"}
+        expect_close(ws, 1000)
+
+
+def test_user_name_in_input(client, fake_stt, fake_ask):
+    fake_stt.on_finish = [Sentence("내일 회의 있어요", 0, 900, "1")]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws, user_name="김민수")
+        ws.send_json({"type": "stop"})
+        ws.receive_json()
+        expect_close(ws, 1000)
+    assert "김민수" in fake_ask.inputs[0]
+
+
+def test_location_move_detects(client, fake_stt, fake_ask):
+    fake_stt.emit = [(FRAME, Sentence("이제 출발하자", 0, 900, "1"))]
+    fake_ask.replies = [no_change(kind="state", current_state="출발 준비", evidence=[1])]
+    loc = {"type": "location", "at": "2026-11-28T12:40:00.000+09:00", "lat": 37.5665, "lng": 126.978}
+    with client.websocket_connect(URL) as ws:
+        open_session(ws)
+        ws.send_json(loc)  # 첫 위치는 기준점
+        ws.send_bytes(bytes(FRAME))
+        assert ws.receive_json()["type"] == "transcript"
+        assert ws.receive_json()["type"] == "state"  # 1회차가 끝났다
+        ws.send_json(loc | {"at": "2026-11-28T12:41:00.000+09:00", "lat": 37.5685})  # 약 220m
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    assert len(fake_ask.inputs) == 2
+    assert "37.5685" in fake_ask.inputs[1]

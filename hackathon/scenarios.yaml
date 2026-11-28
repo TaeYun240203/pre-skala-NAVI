@@ -25,6 +25,13 @@ scenarios:
     expect_status: 200
     expect_contains: ok
 
+  - name: AOM 전사문 주입은 토큰 없으면 401
+    method: POST
+    path: /aom/v1/inject
+    headers: { Content-Type: application/json }
+    body: { user_id: "u_check", sentences: [] }
+    expect_status: 401
+
   - name: API 문서
     method: GET
     path: /openapi.json
