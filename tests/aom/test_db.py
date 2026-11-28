@@ -70,10 +70,31 @@ def test_event_roundtrip(query):
         ({"save": 12, "trigger": 30}, "sent", "t_8812")]
 
 
+@pytest.mark.parametrize("category", ["interest", "care"])
+def test_event_new_category_roundtrip(query, category):
+    sid = new_session()
+    eid = run(db.insert_event("u_1", sid, event(category=category), {}))
+    assert query("select category from aom.events where event_id = %s", eid) == [(category,)]
+
+
 def test_event_check_prompt_len(db_url):
     sid = new_session()
     with pytest.raises(psycopg.errors.CheckViolation):
         run(db.insert_event("u_1", sid, event(prompt="가" * 2001), {}))
+
+
+def test_existing_category_constraint_upgrades(db_url, query):
+    sid = new_session()
+    original = run(db.insert_event("u_1", sid, event(), {}))
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute("ALTER TABLE aom.events DROP CONSTRAINT events_category_check")
+        conn.execute("ALTER TABLE aom.events ADD CONSTRAINT events_category_check "
+                     "CHECK (category IN ('schedule', 'promise', 'person', 'todo', 'other'))")
+    db._schema_ready = False
+    run(db.ping())
+    eid = run(db.insert_event("u_1", sid, event(category="care"), {}))
+    assert query("select event_id, category from aom.events order by event_id") == [
+        (original, "schedule"), (eid, "care")]
 
 
 def test_load_context(db_url):

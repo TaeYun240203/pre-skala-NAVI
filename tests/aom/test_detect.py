@@ -59,7 +59,7 @@ def test_schema_first_key_call():
     props = detect.SCHEMA["properties"]
     assert list(props)[0] == "call"
     assert props["kind"]["enum"] == ["none", "state", "event"]
-    assert props["category"]["enum"] == ["schedule", "promise", "person", "todo", "other"]
+    assert props["category"]["enum"] == ["schedule", "promise", "person", "todo", "interest", "care", "other"]
     assert detect.SCHEMA["required"] == list(props)
     assert detect.SCHEMA["additionalProperties"] is False
 
@@ -265,6 +265,10 @@ def test_warm_without_key(monkeypatch):
     ("event", "schedule", True, False, True),
     ("event", "promise", True, False, True),
     ("event", "todo", True, False, True),
+    ("event", "interest", True, False, True),
+    ("event", "care", True, False, True),
+    ("event", "interest", False, False, False),
+    ("event", "care", False, False, False),
     ("event", "person", True, False, False),
     ("event", "other", True, False, False),
     ("state", "other", True, False, False),

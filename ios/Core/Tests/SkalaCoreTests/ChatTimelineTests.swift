@@ -30,25 +30,33 @@ final class ChatTimelineTests: XCTestCase {
     }
 
     func testK03LatestAgentOpensButtons() {
-        XCTAssertEqual(withButtons().openButtonsMessageID, 1)
+        XCTAssertEqual(withButtons().openButtonsMessageIDs, [1])
     }
 
     func testK04TypedMessageKeepsButtonsOpen() {
         var timeline = withButtons()
         timeline.merge([message(2, role: "user")])
-        XCTAssertEqual(timeline.openButtonsMessageID, 1)
+        XCTAssertEqual(timeline.openButtonsMessageIDs, [1])
     }
 
-    func testK05NewAgentClosesOldButtons() {
+    func testK05NewAgentKeepsOldButtons() {
         var timeline = withButtons()
         timeline.merge([message(2)])
-        XCTAssertNil(timeline.openButtonsMessageID)
+        XCTAssertEqual(timeline.openButtonsMessageIDs, [1])
     }
 
     func testK06ButtonReplyClosesButtons() {
         var timeline = withButtons()
         timeline.merge([message(2, role: "user", replyTo: 1)])
-        XCTAssertNil(timeline.openButtonsMessageID)
+        XCTAssertTrue(timeline.openButtonsMessageIDs.isEmpty)
+    }
+
+    func testMultipleUnansweredProposalsStayOpen() {
+        var timeline = withButtons()
+        timeline.merge([message(2, buttons: ["예약 요청"]), message(3)])
+        XCTAssertEqual(timeline.openButtonsMessageIDs, [1, 2])
+        timeline.merge([message(4, role: "user", replyTo: 1)])
+        XCTAssertEqual(timeline.openButtonsMessageIDs, [2])
     }
 
     func testK30GapDetection() {

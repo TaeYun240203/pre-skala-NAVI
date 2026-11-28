@@ -71,10 +71,17 @@ def test_r8_button_survives_typed_message(client):
     assert send(client, "u_1", "네", "c2", reply_to=agent_id).status_code == 201
 
 
-def test_r9_newer_agent_message_kills_button(client):
+def test_r9_newer_agent_message_keeps_button(client):
     agent_id = say(client, "u_1", "취소할까요?", buttons=["네"])["structuredContent"]["id"]
     say(client, "u_1", "참고로 하나 더", kind="proactive")
-    assert send(client, "u_1", "네", "c1", reply_to=agent_id).status_code == 409
+    assert send(client, "u_1", "네", "c1", reply_to=agent_id).status_code == 201
+
+
+def test_button_must_reference_own_agent_message(client):
+    agent_id = say(client, "u_1", "취소할까요?", buttons=["네"])["structuredContent"]["id"]
+    assert send(client, "u_2", "네", "c1", reply_to=agent_id).status_code == 409
+    own_user = send(client, "u_2", "네", "c2").json()["message"]["id"]
+    assert send(client, "u_2", "네", "c3", reply_to=own_user).status_code == 409
 
 
 def test_r10_button_pressed_once(client):

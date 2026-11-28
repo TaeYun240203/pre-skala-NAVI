@@ -640,14 +640,13 @@ final class FuzzTests: XCTestCase {
             }
             let detail = tag(name, seed, String(describing: messages.map { "\($0.id):\($0.role):\($0.buttons):\($0.replyTo ?? 0)" }),
                              trace: trace)
-            let lastAgent = messages.reversed().first { $0.role == "agent" }
-            let expected = lastAgent.flatMap { agent in
-                agent.buttons.isEmpty || messages.contains { $0.role == "user" && $0.replyTo == agent.id }
-                    ? nil : agent.id
-            }
+            let expected = Set(messages.filter { agent in
+                agent.role == "agent" && !agent.buttons.isEmpty &&
+                    !messages.contains { $0.role == "user" && $0.replyTo == agent.id }
+            }.map(\.id))
             var timeline = ChatTimeline()
             timeline.merge(messages.shuffled(using: &random))
-            XCTAssertEqual(timeline.openButtonsMessageID, expected, detail)
+            XCTAssertEqual(timeline.openButtonsMessageIDs, expected, detail)
         }
     }
 

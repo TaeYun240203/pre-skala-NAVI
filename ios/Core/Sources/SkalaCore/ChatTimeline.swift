@@ -22,11 +22,10 @@ public struct ChatTimeline {
         !messages.isEmpty && id > maxID && id != maxID + 1
     }
 
-    public var openButtonsMessageID: Int? {
-        guard let lastAgent = messages.last(where: { $0.role == "agent" }),
-              !lastAgent.buttons.isEmpty,
-              !messages.contains(where: { $0.role == "user" && $0.replyTo == lastAgent.id })
-        else { return nil }
-        return lastAgent.id
+    public var openButtonsMessageIDs: Set<Int> {
+        let answered = Set(messages.filter { $0.role == "user" }.compactMap(\.replyTo))
+        return Set(messages.filter {
+            $0.role == "agent" && !$0.buttons.isEmpty && !answered.contains($0.id)
+        }.map(\.id))
     }
 }

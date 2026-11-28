@@ -100,13 +100,14 @@ def test_a10_users_separated(client):
     assert read_ids(client, "u_4") == []
 
 
-def test_a11_dead_button(client):
+def test_a11_older_unanswered_button(client):
     asked = mcp_call(client, "u_1", "send_chat", {"text": "취소할까요?", "buttons": ["네"]})
     mcp_call(client, "u_1", "send_chat", {"text": "하나 더 알려 드려요"})
     response = send(client, "u_1", "네", "c1", reply_to=asked["structuredContent"]["id"])
-    assert response.status_code == 409
-    assert isinstance(response.json()["detail"], str)
-    assert read_ids(client, "u_1") == [1, 2]
+    assert response.status_code == 201
+    assert response.json()["message"]["reply_to"] == asked["structuredContent"]["id"]
+    assert send(client, "u_1", "네", "c2", reply_to=asked["structuredContent"]["id"]).status_code == 409
+    assert read_ids(client, "u_1") == [1, 2, 3]
 
 
 def test_a12_health(client):

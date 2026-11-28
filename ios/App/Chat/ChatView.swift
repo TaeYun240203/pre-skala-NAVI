@@ -153,7 +153,7 @@ struct ChatView: View {
             }
             .frame(maxHeight: .infinity)
         } else {
-            let openReplies = store.timeline.openButtonsMessageID
+            let openReplies = store.timeline.openButtonsMessageIDs
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: Space.m) {
@@ -165,8 +165,8 @@ struct ChatView: View {
                         }
                         ForEach(store.timeline.messages, id: \.id) { message in
                             MessageRow(
-                                message: message, showsReplies: openReplies == message.id,
-                                isSending: store.isSending, onReply: store.press
+                                message: message, showsReplies: openReplies.contains(message.id),
+                                isSending: store.isSending, onReply: { store.press($0, replyTo: message.id) }
                             )
                             .id(message.id)
                         }

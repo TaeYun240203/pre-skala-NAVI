@@ -185,7 +185,7 @@ async def test_unicode_limits_and_test_message_routes() -> None:
 
 
 @pytest.mark.parametrize("new_agent", [False, True])
-async def test_buttons_follow_latest_agent_and_are_single_use(new_agent: bool) -> None:
+async def test_unanswered_buttons_survive_new_agent_and_are_single_use(new_agent: bool) -> None:
     # Given a button followed by a typed user message, optionally superseded by another agent message.
     async with serve_app(chat_mcp.create_app()) as url, connect(url + "/chat/mcp") as chat:
         await chat.call_tool("send_chat", {"text": "question", "buttons": ["yes"]})
@@ -193,16 +193,15 @@ async def test_buttons_follow_latest_agent_and_are_single_use(new_agent: bool) -
             await http.post("/_test/user_message", json={"user_id": "u_1", "text": "typed"})
             if new_agent:
                 await chat.call_tool("send_chat", {"text": "new"})
-            # When pressing the old button. Then only the still-current button can be consumed once.
+            # When pressing the old button, it can still be consumed exactly once.
             body = {"user_id": "u_1", "text": "yes", "source": "button", "reply_to": 1}
             response = await http.post("/_test/user_message", json=body)
-            assert response.status_code == (409 if new_agent else 200)
+            assert response.status_code == 200
             assert (await http.post("/_test/user_message", json=body)).status_code == 409
             history = (await chat.call_tool("read_chat", {})).structured_content["messages"]
-            assert len(history) == 3
-            if not new_agent:
-                assert history[-1]["source"] == "button" and history[-1]["reply_to"] == 1
-                assert "kind" not in history[-1] and "buttons" not in history[0]
+            assert len(history) == (4 if new_agent else 3)
+            assert history[-1]["source"] == "button" and history[-1]["reply_to"] == 1
+            assert "kind" not in history[-1] and "buttons" not in history[0]
 
 
 @pytest.mark.parametrize("token", [None, "Basic token-u_1", "Bearer wrong", "Bearer token-", "Bearer token-u_0", "Bearer token-u_01", "Bearer token-other"])

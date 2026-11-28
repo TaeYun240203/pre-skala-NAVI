@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS aom.events (
   user_id text NOT NULL,
   session_id uuid NOT NULL REFERENCES aom.sessions,
   kind text NOT NULL CHECK (kind IN ('state', 'event')),
-  category text NOT NULL CHECK (category IN ('schedule', 'promise', 'person', 'todo', 'other')),
+  category text NOT NULL CHECK (category IN ('schedule', 'promise', 'person', 'todo', 'interest', 'care', 'other')),
   when_start timestamptz NOT NULL,
   when_end timestamptz NOT NULL,
   context jsonb NOT NULL,
@@ -65,6 +65,9 @@ CREATE TABLE IF NOT EXISTS aom.events (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS events_user_when ON aom.events (user_id, when_start);
+ALTER TABLE aom.events DROP CONSTRAINT IF EXISTS events_category_check;
+ALTER TABLE aom.events ADD CONSTRAINT events_category_check
+  CHECK (category IN ('schedule', 'promise', 'person', 'todo', 'interest', 'care', 'other'));
 CREATE TABLE IF NOT EXISTS aom.config (
   key text PRIMARY KEY,
   value text NOT NULL,

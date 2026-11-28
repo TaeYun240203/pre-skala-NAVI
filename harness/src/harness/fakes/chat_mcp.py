@@ -110,11 +110,11 @@ def create_app(clock: Callable[[], datetime] = now) -> Starlette:
             return JSONResponse({"detail": "Invalid user message."}, status_code=422)
         history = messages.setdefault(args.user_id, [])
         if args.source == "button":
-            latest = next((message for message in reversed(history) if message.role == "agent"), None)
-            if (latest is None or latest.id != args.reply_to or args.text not in (latest.buttons or [])
-                    or (args.user_id, latest.id) in pressed):
+            proposal = next((message for message in history if message.role == "agent" and message.id == args.reply_to), None)
+            if (proposal is None or args.text not in (proposal.buttons or [])
+                    or (args.user_id, proposal.id) in pressed):
                 return JSONResponse({"detail": "Button is not active."}, status_code=409)
-            pressed.add((args.user_id, latest.id))
+            pressed.add((args.user_id, proposal.id))
         message = Message(
             id=len(history) + 1, role="user", text=args.text, source=args.source,
             reply_to=args.reply_to if args.source == "button" else None,

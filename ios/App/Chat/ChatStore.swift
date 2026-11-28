@@ -211,8 +211,9 @@ final class ChatStore {
         return true
     }
 
-    func press(_ text: String) {
-        guard canUseNetwork, !isSending, let id = timeline.openButtonsMessageID else { return }
+    func press(_ text: String, replyTo id: Int) {
+        guard canUseNetwork, !isSending, timeline.openButtonsMessageIDs.contains(id),
+              timeline.messages.contains(where: { $0.id == id && $0.buttons.contains(text) }) else { return }
         beginSend(PendingSend(text: text, clientId: UUID().uuidString.lowercased(), replyTo: id))
     }
 

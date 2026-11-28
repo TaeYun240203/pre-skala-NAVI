@@ -32,6 +32,10 @@ DB를 볼륨까지 지우려면 `docker compose down -v`를 씁니다.
 
 ## 시험과 린트
 
+버튼 응답의 `reply_to`는 같은 유저의 agent 메시지를 가리키고, `text`는 그 메시지의 버튼 중 하나여야 합니다.
+그 메시지에 이미 유저 응답이 있으면 `409 button_dead`입니다. 새 agent 메시지나 선제 알림이 도착해도
+이전의 미응답 버튼은 유효합니다. 앱도 미응답 제안 각각의 버튼과 원래 메시지 ID를 유지합니다.
+
 ```sh
 uv run pytest        # 시험 70개. 시작할 때 chat.messages를 비우니 공유 서버를 쓰는 중에는 돌리지 않습니다
 uv run ruff check

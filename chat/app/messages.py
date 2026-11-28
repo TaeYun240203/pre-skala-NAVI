@@ -63,14 +63,13 @@ async def _find_by_key(conn, user_id: str, key: str) -> dict | None:
 
 async def _check_button(conn, user_id: str, reply_to: int, text: str) -> None:
     cur = await conn.execute(
-        "SELECT id, buttons FROM chat.messages WHERE user_id = %s AND role = 'agent' "
-        "ORDER BY id DESC LIMIT 1",
-        (user_id,),
+        "SELECT id, buttons FROM chat.messages WHERE user_id = %s AND role = 'agent' AND id = %s",
+        (user_id, reply_to),
     )
-    latest = await cur.fetchone()
-    if latest is None or latest["id"] != reply_to:
-        raise RuleError("button_dead", "가장 최근 메시지의 버튼만 누를 수 있다")
-    if text not in latest["buttons"]:
+    proposal = await cur.fetchone()
+    if proposal is None:
+        raise RuleError("button_dead", "그 유저의 비서 메시지가 아니다")
+    if text not in proposal["buttons"]:
         raise RuleError("button_dead", "그 메시지에 없는 버튼이다")
     cur = await conn.execute(
         "SELECT 1 FROM chat.messages WHERE user_id = %s AND role = 'user' AND reply_to = %s",

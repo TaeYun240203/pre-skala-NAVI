@@ -39,6 +39,11 @@ AOM이 건드린 공용 파일(이것뿐): `app/main.py`(import 1줄 + `include_
 
 ## 시험
 
+사건 category는 `schedule`, `promise`, `person`, `todo`, `interest`, `care`, `other`다.
+`interest`는 유저가 관심 있는 상장사·주식·금융 정보, `care`는 유저나 돌보는 가족의 현재 진료 필요다.
+MVP 개입 대상은 `schedule`·`promise`·`todo`·`interest`·`care`이며 질문은 category와 무관하게 통과한다.
+기존 DB도 첫 연결 때 `events_category_check`를 갱신한다. 별도 migration 파일은 없다.
+
 ```
 DATABASE_URL=postgresql://postgres:pg@localhost:55432/postgres pytest
 python tools/aom/fake_harness.py --port 9000        # 가짜 하네스
@@ -46,3 +51,35 @@ python tools/aom/eval_call.py tools/aom/scenes_call.json --split dev --url http:
 ```
 
 알려진 문제와 남은 일은 `docs/aom/plan.md` 6단계 절 끝.
+
+### 관심 종목·가족 진료 평가 (캠퍼스)
+
+서버의 AOM 모델 키가 설정되어 있어야 한다. 클라이언트에는 `AOM_WS_TOKEN`을 환경변수로 넣는다.
+새 대본은 dev/test 각각 interest 양성 6개·care 양성 6개·종류별 음성 3개다(전체 36개).
+
+```sh
+uv run --with httpx python tools/aom/eval_call.py tools/aom/scenes_interest_care.json --split dev --repeat 3 --min-recall 0.9 --max-false-call 0.1 --url https://hack2026-team14.pre-skala.com --out interest-care-dev.json
+uv run --with httpx python tools/aom/eval_call.py tools/aom/scenes_interest_care.json --split test --repeat 3 --min-recall 0.9 --max-false-call 0.1 --url https://hack2026-team14.pre-skala.com --out interest-care-test.json
+```
+
+category가 있는 정답은 category까지 맞아야 TP다. 장면별 hit rate는 양성이면 모든 정답을 찾은 회차,
+음성이면 호출이 없던 회차의 비율이다. 오호출률은 음성 장면 회차 중 한 번이라도 부른 회차의 비율이다.
+기존 지표와 함께 마지막에 문턱 기준 PASS/FAIL을 출력하고 실패 시 종료 코드 1을 돌려준다.
+
+### 배포판 실제 모델 왕복 확인
+
+`tools/live_check.py`는 health의 `llm` 설정만 믿지 않는다. 채팅 WS의 `ready`를 먼저 받은 뒤
+고유 확인번호를 묻는 전사문을 주입하고, 그 번호가 든 새 agent 메시지를 최대 90초 안에 받아야 PASS다.
+토큰이나 메시지 본문은 출력하지 않는다. 환경변수가 없으면 SKIP, 통신·인증·응답 실패는 FAIL이다.
+
+전용 시험 계정의 로그인 access_token을 `CHAT_ACCESS_TOKEN`, 같은 계정의 `u_<번호>`를
+`LIVE_CHECK_USER_ID`, AOM 시험 토큰을 `AOM_WS_TOKEN`에 넣는다. chat에 `APP_TOKEN`을 설정했다면
+같은 값도 환경변수에 넣는다. 웹소켓은 `Authorization: Bearer ...`와 선택적 `X-App-Token`으로 인증한다.
+`X-User-Id`만 보내는 방식은 계정 backend를 끈 로컬의 `--local-auth`에서만 쓴다.
+
+```sh
+uv run tools/live_check.py --base https://hack2026-team14.pre-skala.com --timeout 90
+```
+
+캠퍼스 밖에서는 접근이 막힌다. `/harness/health`가 공개 인그레스에서 열리지 않은 배포라면
+세 서비스 경로가 모두 닿는 시험용 base URL을 쓴다. health 200이 아니면 검사는 우회하지 않고 FAIL이다.
