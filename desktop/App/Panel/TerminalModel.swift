@@ -83,7 +83,9 @@ final class TerminalModel {
                 ticket = value
                 drive { $0.ticketReceived(attempt) }
             case .stop(let reason):
-                drive { $0.ticketFailed(reason == .unauthorized ? .unauthorized : .notFound, attempt: attempt) }
+                drive { $0.ticketFailed(ScreenCause(reason), attempt: attempt) }
+            case .starting:
+                drive { $0.ticketFailed(.starting, attempt: attempt) }
             case .retry:
                 drive { $0.ticketFailed(.ticket, attempt: attempt) }
             }

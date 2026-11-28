@@ -10,6 +10,7 @@ final class LoginStore {
     private(set) var name: String?
     let deviceId: String
     var backend: BackendAPI!
+    var onSignedIn: (() -> Void)?
 
     var isSignedIn: Bool { userId != nil && accessToken != nil }
 
@@ -35,6 +36,7 @@ final class LoginStore {
         defaults.set(response.user.userId, forKey: "userId")
         defaults.set(response.accessToken, forKey: "accessToken")
         defaults.set(response.user.name, forKey: "name")
+        onSignedIn?()
     }
 
     func clear() {

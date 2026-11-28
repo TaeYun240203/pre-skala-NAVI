@@ -58,6 +58,19 @@ final class AppModel {
         }
         live.endLeftovers()
         http.onUnauthorized = { [weak self] in self?.handleUnauthorized() }
+        login.onSignedIn = { [weak self] in self?.requestSeat() }
+        if ShotState.current == nil { requestSeat() }
+    }
+
+    func requestSeat() {
+        guard login.isSignedIn, !signingOut, let workspaceAPI else { return }
+        Task {
+            let outcome = await workspaceAPI.requestSeat()
+            switch outcome {
+            case .created, .replaced: break
+            default: print("[workspace] seat request failed: \(outcome)")
+            }
+        }
     }
 
     func start() async {
@@ -77,6 +90,7 @@ final class AppModel {
 
     func sceneBecameActive() {
         notifier.isForeground = true
+        requestSeat()
         if started, !signingOut {
             listening.ensureRunning()
             chatStore.refreshNow()

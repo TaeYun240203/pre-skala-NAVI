@@ -14,10 +14,21 @@ struct WorkspaceAPI {
             let response = try await http.send("POST", to: base.appending(path: "tickets"),
                                                body: body, headers: .module)
             return TicketOutcome.from(status: response.status, body: response.data)
-        } catch let HTTPError.status(status, _) {
-            return TicketOutcome.from(status: status, body: Data())
+        } catch let HTTPError.status(status, detail) {
+            return TicketOutcome.from(status: status, detail: detail)
         } catch {
             return .retry
+        }
+    }
+
+    func requestSeat() async -> SeatOutcome {
+        do {
+            let response = try await http.send("POST", to: base.appending(path: "seat"), headers: .module)
+            return SeatOutcome.from(status: response.status, body: response.data)
+        } catch let HTTPError.status(status, detail) {
+            return SeatOutcome.from(status: status, detail: detail)
+        } catch {
+            return .failed(0)
         }
     }
 }

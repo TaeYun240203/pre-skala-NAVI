@@ -27,18 +27,87 @@ public enum TerminalIncoming: Equatable {
     }
 }
 
+public enum WorkspaceBusy: String, Equatable {
+    case starting = "workspace_starting"
+    case full = "workspace_full"
+    case unavailable = "workspace_unavailable"
+
+    public static func from(status: Int, detail: String?) -> WorkspaceBusy? {
+        guard status == 503, let detail else { return nil }
+        return WorkspaceBusy(rawValue: detail)
+    }
+
+    public static func from(status: Int, body: Data) -> WorkspaceBusy? {
+        from(status: status, detail: (try? SkalaJSON.decoder().decode(APIErrorBody.self, from: body))?.detail)
+    }
+}
+
+public enum SeatOutcome: Equatable {
+    case created, replaced, unauthorized, full, unavailable, failed(Int)
+
+    public static func from(status: Int, detail: String?) -> SeatOutcome {
+        if status == 401 { return .unauthorized }
+        switch WorkspaceBusy.from(status: status, detail: detail) {
+        case .full: return .full
+        case .unavailable: return .unavailable
+        case .starting, nil: return .failed(status)
+        }
+    }
+
+    public static func from(status: Int, body: Data) -> SeatOutcome {
+        guard (200...299).contains(status) else {
+            return from(status: status, detail: (try? SkalaJSON.decoder().decode(APIErrorBody.self, from: body))?.detail)
+        }
+        struct Reply: Decodable { let status: String }
+        switch (try? SkalaJSON.decoder().decode(Reply.self, from: body))?.status {
+        case "created": return .created
+        case "replaced": return .replaced
+        default: return .failed(status)
+        }
+    }
+}
+
+public struct StartingRetries: Equatable {
+    public static let delaySeconds = 2
+    public static let limit = 10
+    public private(set) var used = 0
+
+    public init() {}
+
+    public mutating func next() -> Int? {
+        guard used < Self.limit else { return nil }
+        used += 1
+        return Self.delaySeconds
+    }
+
+    public mutating func reset() { used = 0 }
+}
+
 public enum TicketStopReason: Equatable {
-    case unauthorized, notFound
+    case unauthorized, notFound, full
 }
 
 public enum TicketOutcome: Equatable {
     case ticket(String)
     case stop(TicketStopReason)
+    case starting
     case retry
 
     public static let maxTicketLength = 128
 
+    public static func from(status: Int, detail: String?) -> TicketOutcome {
+        switch WorkspaceBusy.from(status: status, detail: detail) {
+        case .starting: return .starting
+        case .full: return .stop(.full)
+        case .unavailable: return .retry
+        case nil: return from(status: status, body: Data())
+        }
+    }
+
     public static func from(status: Int, body: Data) -> TicketOutcome {
+        if let busy = WorkspaceBusy.from(status: status, body: body) {
+            return from(status: status, detail: busy.rawValue)
+        }
         switch status {
         case 401: return .stop(.unauthorized)
         case 404: return .stop(.notFound)

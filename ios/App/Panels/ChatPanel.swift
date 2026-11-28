@@ -11,12 +11,13 @@ enum ChatPanel: Hashable {
 
 @MainActor
 enum PanelState {
-    case notConfigured, connecting, connected, waiting, stopped
+    case notConfigured, connecting, starting, connected, waiting, stopped
 
     var status: String {
         switch self {
         case .notConfigured: return "설정 없음"
         case .connecting: return "붙는 중"
+        case .starting: return "준비 중"
         case .connected: return "연결됨 · 보기 전용"
         case .waiting: return "끊김 · 다시 붙는 중"
         case .stopped: return "멈춤"
@@ -26,7 +27,7 @@ enum PanelState {
     var dot: DotState {
         switch self {
         case .connected: return .connected
-        case .connecting: return .connecting
+        case .connecting, .starting: return .connecting
         default: return .notConnected
         }
     }
@@ -81,6 +82,8 @@ struct PanelScreenBox<Content: View>: View {
         switch state {
         case .connecting:
             ProgressView().accessibilityLabel("붙는 중")
+        case .starting:
+            ProgressView("준비 중").accessibilityLabel("준비 중")
         case .waiting:
             unavailable(
                 panel == .monitor ? "화면에 붙지 못했어요" : "터미널에 붙지 못했어요",
@@ -91,13 +94,19 @@ struct PanelScreenBox<Content: View>: View {
             unavailable(
                 panel == .monitor ? "화면을 열 수 없어요" : "터미널을 열 수 없어요",
                 symbol: "exclamationmark.triangle",
-                detail: stopReason == .unauthorized
-                    ? "로그인을 확인하지 못했어요. 다시 로그인한 뒤 시도해 주세요"
-                    : "이 계정의 워크스페이스가 없거나 꺼져 있어요",
+                detail: stopDetail,
                 button: "다시 시도", action: onRetry
             )
         case .notConfigured, .connected:
             EmptyView()
+        }
+    }
+
+    private var stopDetail: String {
+        switch stopReason {
+        case .unauthorized: return "로그인을 확인하지 못했어요. 다시 로그인한 뒤 시도해 주세요"
+        case .full: return "워크스페이스 자리가 모두 찼어요"
+        case .notFound, nil: return "이 계정의 워크스페이스가 없거나 꺼져 있어요"
         }
     }
 

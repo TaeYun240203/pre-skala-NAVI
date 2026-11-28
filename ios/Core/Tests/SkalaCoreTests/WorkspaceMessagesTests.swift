@@ -17,6 +17,23 @@ final class WorkspaceMessagesTests: XCTestCase {
         }
     }
 
+    func testWorkspaceBusyAnswers() {
+        func body(_ detail: String) -> Data { Data(#"{"detail":"\#(detail)"}"#.utf8) }
+        XCTAssertEqual(TicketOutcome.from(status: 503, body: body("workspace_starting")), .starting)
+        XCTAssertEqual(TicketOutcome.from(status: 503, body: body("workspace_full")), .stop(.full))
+        XCTAssertEqual(TicketOutcome.from(status: 503, body: body("workspace_unavailable")), .retry)
+        XCTAssertEqual(TicketOutcome.from(status: 503, detail: "workspace_starting"), .starting)
+        XCTAssertEqual(TicketOutcome.from(status: 503, detail: "HTTP 503"), .retry)
+        XCTAssertEqual(TicketOutcome.from(status: 404, detail: "workspace_starting"), .stop(.notFound))
+        XCTAssertEqual(SeatOutcome.from(status: 200, body: Data(#"{"status":"created"}"#.utf8)), .created)
+        XCTAssertEqual(SeatOutcome.from(status: 200, body: Data(#"{"status":"replaced"}"#.utf8)), .replaced)
+        XCTAssertEqual(SeatOutcome.from(status: 503, detail: "workspace_full"), .full)
+        XCTAssertEqual(SeatOutcome.from(status: 503, detail: "workspace_unavailable"), .unavailable)
+        XCTAssertEqual(SeatOutcome.from(status: 401, detail: "x"), .unauthorized)
+        var retries = StartingRetries()
+        XCTAssertEqual((0..<11).map { _ in retries.next() }, Array(repeating: 2, count: 10) + [nil])
+    }
+
     func testK44TerminalFrames() {
         let output = #"{"type":"output","data":"demo > ls\r\nDocuments  Downloads\r\n"}"#
         XCTAssertEqual(TerminalIncoming.parse(output), .output("demo > ls\r\nDocuments  Downloads\r\n"))

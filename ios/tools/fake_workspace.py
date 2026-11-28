@@ -29,6 +29,7 @@ BACKEND_ME = "http://127.0.0.1:8002/api/me"
 VNC_URL = "ws://127.0.0.1:7900/"
 TICKET_LIFETIME = 30
 TICKETS_PATH = "/workspace/v1/tickets"
+SEAT_PATH = "/workspace/v1/seat"
 PROMPT = "\x1b[32mmrskala ~ >\x1b[0m "
 INITIAL_OUTPUT = "\r\n".join((
     PROMPT + "ls ~/Documents",
@@ -86,6 +87,7 @@ class Ticket:
 
 
 tickets = {}
+seats = set()
 
 
 @app.exception_handler(RequestValidationError)
@@ -101,7 +103,21 @@ async def log_request(request, call_next):
         user_id = getattr(request.state, "user_id", "-")
         prefix = getattr(request.state, "ticket_prefix", "-")
         print(f"[workspace] ticket user={user_id} for={purpose} status={response.status_code} ticket={prefix}", flush=True)
+    if request.url.path == SEAT_PATH and request.method == "POST":
+        user_id = getattr(request.state, "user_id", "-")
+        seat = getattr(request.state, "seat", "-")
+        print(f"[workspace] seat user={user_id} status={response.status_code} seat={seat}", flush=True)
     return response
+
+
+@app.post(SEAT_PATH)
+async def request_seat(request: Request, user_id: Annotated[str, Depends(authorize)]):
+    if FAIL in ("full", "unavailable"):
+        raise HTTPException(503, f"workspace_{FAIL}")
+    status = "replaced" if user_id in seats else "created"
+    seats.add(user_id)
+    request.state.seat = status
+    return {"status": status}
 
 
 @app.post(TICKETS_PATH)
@@ -111,6 +127,8 @@ async def issue_ticket(request: Request, body: TicketRequest, user_id: Annotated
         raise HTTPException(401, "로그인을 확인해 주세요.")
     if FAIL == "404":
         raise HTTPException(404, "워크스페이스를 찾을 수 없어요.")
+    if FAIL in ("starting", "full", "unavailable"):
+        raise HTTPException(503, f"workspace_{FAIL}")
 
     now = time.monotonic()
     for key in [key for key, ticket in tickets.items() if ticket.deadline <= now]:

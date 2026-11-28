@@ -110,6 +110,21 @@ final class ScreenMachineTests: XCTestCase {
         XCTAssertEqual(machine.state, .connecting)
     }
 
+    func testStartingRetriesEveryTwoSecondsTenTimes() {
+        var machine = connecting()
+        for attempt in 1...10 {
+            XCTAssertEqual(machine.ticketFailed(.starting, attempt: attempt), [.unload, .scheduleRetry(seconds: 2, attempt: attempt)])
+            XCTAssertEqual(machine.lastCause, .starting)
+            _ = machine.retry(attempt)
+        }
+        XCTAssertEqual(machine.ticketFailed(.starting, attempt: 11), [.unload, .scheduleRetry(seconds: 1, attempt: 11)])
+        XCTAssertEqual(machine.lastCause, .ticket)
+        machine = connecting()
+        XCTAssertEqual(machine.ticketFailed(.full, attempt: 1), [.unload])
+        XCTAssertEqual(machine.state, .stopped)
+        XCTAssertEqual(machine.lastCause, .full)
+    }
+
     func testC32StoppedRetryResetsDelay() {
         var machine = connecting()
         for (attempt, delay) in [(1, 1), (2, 2), (3, 4)] {

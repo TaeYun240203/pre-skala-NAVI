@@ -65,6 +65,7 @@ final class AppModel {
         login.backend = backend
         chat = ChatStore(api: chatAPI)
         http.onUnauthorized = { [weak self] in self?.handleUnauthorized() }
+        login.onSignedIn = { [weak self] in self?.requestSeat() }
         executor = ExecutorController(config: config, anchor: { [weak self] in self?.chat.timeline.maxID ?? 0 },
                                       signedIn: { [weak self] in self?.login.isSignedIn == true })
     }
@@ -83,7 +84,19 @@ final class AppModel {
     }
 
     func appBecameActive() {
+        requestSeat()
         if !isPreview && login.isSignedIn && started && !signingOut { chat.refreshNow() }
+    }
+
+    func requestSeat() {
+        guard !isPreview, !signingOut, login.isSignedIn, config.workspaceSeatURL != nil else { return }
+        Task { [workspace] in
+            let outcome = await workspace.requestSeat()
+            switch outcome {
+            case .created, .replaced: break
+            default: log("workspace", "seat request failed: \(outcome)")
+            }
+        }
     }
 
     func pressPanel(_ tab: PanelTab) { changePanel { $0.press(tab) } }
