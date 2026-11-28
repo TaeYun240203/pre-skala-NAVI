@@ -334,3 +334,15 @@ def test_carried_from_db_values(asked):
     assert "schedule: 12월 3일 휴강 (부름)" in text
     run_input = d.recent[-1]
     assert run_input[1:] == ("person", "민지 소개", False) and c["called"] is False
+
+
+def test_same_call_not_repeated(asked):
+    """30분 안에 category·what이 똑같은 일을 이미 불렀으면 서버가 막는다 (A-2 4절)."""
+    d = Detector(None, recent=[(T0 - timedelta(minutes=40), "todo", "오래된 일", True)])
+    d.add(T0, T0 + timedelta(seconds=1), "1", "16시 회의로 바뀌었어요")
+    same = dict(call=True, kind="event", category="schedule", what="11월 27일(금) 16시 회의", prompt="메모")
+    asked.replies = [change(**same), change(**same), change(**same | {"category": "todo", "what": "오래된 일"})]
+    assert run(d.round())["called"] is True
+    second = run(d.round())
+    assert (second["called"], second["reason"], second["prompt"]) == (False, detect.ALREADY_CALLED, "")
+    assert run(d.round())["called"] is True  # 30분 지난 일은 다시 부를 수 있다
