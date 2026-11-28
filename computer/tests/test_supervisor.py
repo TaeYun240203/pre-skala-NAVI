@@ -219,6 +219,37 @@ async def test_replace_after_display_died_rebuilds_seat():
     assert ("release", 1, "u_7") in host.events
 
 
+class SlowDisplayStopHost(FakeHost):
+    def __init__(self):
+        super().__init__()
+        self.display_term = asyncio.Event()
+
+    async def spawn(self, argv, env, user):
+        process = await super().spawn(argv, env, user)
+        if argv[0] != supervisor.EXECUTOR:
+            def terminate():
+                process.signals.append("term")
+                self.display_term.set()
+            process.terminate = terminate
+        return process
+
+
+async def test_provision_during_teardown_leaves_no_orphan_executor():
+    host = SlowDisplayStopHost()
+    sup = make(host)
+    sup.stop_grace = 0.2
+    assert (await post(sup, "u_1"))[0] == 201
+    host.executors()[0].exit(1)
+    await asyncio.wait_for(host.display_term.wait(), 2)
+    response = await asyncio.wait_for(post(sup, "u_1", token="access-2"), 5)
+    await asyncio.wait_for(host.released.wait(), 2)
+    alive = [process for process in host.executors() if process.returncode is None]
+    assert [process.env["ACCESS_TOKEN"] for process in alive] == ["access-2"]
+    assert 1 in sup.seats, "live executor without a registered seat"
+    assert sup.seats[1].executor is alive[0] and sup.seats[1].closing is None
+    assert response == (201, {"seat": 1, "status": "created"})
+
+
 async def test_sixth_user_gets_workspace_full():
     host = FakeHost()
     sup = make(host)
@@ -353,6 +384,91 @@ async def test_display_crash_fails_fast():
     host.crash_on_probe = True
     sup.ready_timeout = 30
     assert await asyncio.wait_for(post(sup, "u_7"), 2) == (500, {"detail": "seat_start_failed"})
+    assert sup.seats == {}
+
+
+async def test_unexpected_start_error_frees_seat_and_stops_processes():
+    class BrokenVncHost(FakeHost):
+        async def spawn(self, argv, env, user):
+            if argv[0] == "x11vnc":
+                raise KeyError("xdisplay")
+            return await super().spawn(argv, env, user)
+
+    host = BrokenVncHost()
+    sup = make(host)
+    assert await post(sup, "u_7") == (500, {"detail": "seat_start_failed"})
+    assert [process.argv[0] for process in host.spawned] == ["Xvfb", "openbox"]
+    assert all(process.returncode is not None for process in host.spawned)
+    assert host.events[-1] == ("release", 1, "u_7")
+    assert sup.seats == {}
+
+
+async def test_release_removes_seat_files_from_shared_tmp(tmp_path, monkeypatch):
+    class RecordingHost(supervisor.Host):
+        def __init__(self):
+            self.commands = []
+
+        async def run(self, argv, **options):
+            self.commands.append(argv)
+            return 0
+
+    monkeypatch.setattr(supervisor, "HOME_DIR", tmp_path / "home")
+    monkeypatch.setattr(supervisor, "RUN_DIR", tmp_path / "run")
+    monkeypatch.setattr(supervisor, "_clear_display", lambda number: None)
+    host = RecordingHost()
+    await host.release(3, "u_7")
+    assert ["pkill", "-KILL", "-u", "2003,3003"] in host.commands
+    assert host.commands[-1] == [
+        "find", "/tmp", "/var/tmp", "/dev/shm", "-xdev", "-mindepth", "1",
+        "(", "-user", "2003", "-o", "-user", "3003", ")", "-delete",
+    ]
+
+
+async def test_slow_display_of_one_user_does_not_block_another():
+    class GatedHost(FakeHost):
+        def __init__(self):
+            super().__init__()
+            self.waiting = asyncio.Event()
+            self.gate = asyncio.Event()
+
+        async def display_ready(self, number):
+            if number == 1:
+                self.waiting.set()
+                await self.gate.wait()
+            return True
+
+    host = GatedHost()
+    sup = make(host)
+    slow = asyncio.create_task(post(sup, "u_1"))
+    await asyncio.wait_for(host.waiting.wait(), 2)
+    assert await asyncio.wait_for(post(sup, "u_2"), 2) == (201, {"seat": 2, "status": "created"})
+    assert not slow.done()
+    host.gate.set()
+    assert await asyncio.wait_for(slow, 2) == (201, {"seat": 1, "status": "created"})
+
+
+async def test_delete_during_start_stops_everything_started():
+    class GatedHost(FakeHost):
+        def __init__(self):
+            super().__init__()
+            self.waiting = asyncio.Event()
+            self.gate = asyncio.Event()
+
+        async def vnc_ready(self, number):
+            self.waiting.set()
+            await self.gate.wait()
+            return True
+
+    host = GatedHost()
+    sup = make(host)
+    starting = asyncio.create_task(post(sup, "u_1"))
+    await asyncio.wait_for(host.waiting.wait(), 2)
+    deleting = asyncio.create_task(sup.handle("DELETE", "/seats/u_1", auth(), b""))
+    host.gate.set()
+    assert await asyncio.wait_for(starting, 2) == (201, {"seat": 1, "status": "created"})
+    assert await asyncio.wait_for(deleting, 2) == (200, {"seat": 1, "status": "deleted"})
+    assert len(host.executors()) == 1
+    assert all(process.returncode is not None for process in host.spawned)
     assert sup.seats == {}
 
 
