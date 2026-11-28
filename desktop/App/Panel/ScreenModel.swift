@@ -3,8 +3,18 @@ import Foundation
 import Observation
 import SkalaCore
 
+extension ScreenCause {
+    init(_ reason: TicketStopReason) {
+        switch reason {
+        case .unauthorized: self = .unauthorized
+        case .notFound: self = .notFound
+        case .full: self = .full
+        }
+    }
+}
+
 enum PanelDisplay: Equatable {
-    case hidden, notConfigured, connecting, connected, waiting, stopped(ScreenCause)
+    case hidden, notConfigured, connecting, starting, connected, waiting, stopped(ScreenCause)
 
     init(configured: Bool, machine: ScreenMachine) {
         guard configured else {
@@ -13,9 +23,9 @@ enum PanelDisplay: Equatable {
         }
         switch machine.state {
         case .idle: self = .hidden
-        case .connecting: self = .connecting
+        case .connecting: self = machine.startingRetries > 0 ? .starting : .connecting
         case .connected: self = .connected
-        case .waiting: self = .waiting
+        case .waiting: self = machine.lastCause == .starting ? .starting : .waiting
         case .stopped: self = machine.lastCause.map(Self.stopped) ?? .hidden
         }
     }
@@ -118,7 +128,9 @@ final class ScreenModel {
                 ticket = value
                 drive { $0.ticketReceived(attempt) }
             case .stop(let reason):
-                drive { $0.ticketFailed(reason == .unauthorized ? .unauthorized : .notFound, attempt: attempt) }
+                drive { $0.ticketFailed(ScreenCause(reason), attempt: attempt) }
+            case .starting:
+                drive { $0.ticketFailed(.starting, attempt: attempt) }
             case .retry:
                 drive { $0.ticketFailed(.ticket, attempt: attempt) }
             }

@@ -9,6 +9,7 @@ struct AppConfig {
     let harnessBase: URL
     let vaultBase: URL?
     let workspaceTicketsURL: URL?
+    let workspaceSeatURL: URL?
     let workspaceScreenURL: URL?
     let workspaceTerminalURL: URL?
     let chatSocketURL: URL
@@ -40,6 +41,7 @@ struct AppConfig {
         harnessBase = harness ?? fallback
         vaultBase = vault?.appending(path: "vault/v1")
         workspaceTicketsURL = workspace?.appending(path: "workspace/v1/tickets")
+        workspaceSeatURL = workspace?.appending(path: "workspace/v1/seat")
         workspaceScreenURL = workspaceSocket?.appending(path: "workspace/v1/screen")
         workspaceTerminalURL = workspaceSocket?.appending(path: "workspace/v1/terminal")
 

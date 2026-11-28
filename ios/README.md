@@ -109,6 +109,8 @@ xcrun xcresulttool get test-results summary --path results/monkey-1.xcresult
 
 `WORKSPACE_HOST`에 워크스페이스 호스트와 포트를 넣습니다. 비어 있으면 두 패널에 설정 없음이 표시됩니다. 시뮬레이터에서는 빌드 명령에 `WORKSPACE_HOST=127.0.0.1:8004`를 추가합니다. 화면이나 터미널을 열 때마다 각각 새 연결 표를 받습니다.
 
+로그인에 성공한 직후와, 저장된 로그인으로 앱이 시작되거나 다시 앞으로 올 때 앱은 `POST /workspace/v1/seat`로 워크스페이스 자리를 청합니다. 결과를 기다리지 않고, 실패하면 로그 한 줄만 남깁니다. 표를 청했을 때 `503 workspace_starting`이 오면 패널에 준비 중을 띄우고 2초마다 다시 청합니다. 열 번이 넘으면 보통의 다시 붙기 간격으로 돌아갑니다. `503 workspace_full`이면 "워크스페이스 자리가 모두 찼어요"를 띄우고 멈추며, `503 workspace_unavailable`은 붙지 못했을 때와 같은 안내로 다시 시도합니다. 가짜 워크스페이스는 `FAKE_WORKSPACE_FAIL`에 `starting`, `full`, `unavailable`을 넣으면 그 응답을 냅니다(`full`, `unavailable`은 자리 요청에도 같은 `503`).
+
 공유 환경에서는 오케스트레이터가 7900번의 `skala-vnc`를, 도구 담당이 8004번의 가짜 워크스페이스를 유지합니다. 별도 시험 환경에서는 다음 순서로 시작합니다.
 
 ```sh

@@ -24,7 +24,7 @@ public enum ScreenEvent: Equatable {
 }
 
 public enum ScreenCause: String, CaseIterable {
-    case disconnect, timeout, credentials, security, load, ticket, unauthorized, notFound
+    case disconnect, timeout, credentials, security, load, ticket, unauthorized, notFound, starting, full
 }
 
 public enum ScreenState {
@@ -37,7 +37,10 @@ public enum ScreenAction: Equatable {
 
 public struct ScreenMachine {
     private static let delays = [1, 2, 4, 8, 16, 30]
+    public static let startingDelay = 2
+    public static let startingLimit = 10
     private var delayIndex = 0
+    public private(set) var startingRetries = 0
     public private(set) var state: ScreenState = .idle
     public private(set) var attempt = 0
     public private(set) var lastCause: ScreenCause?
@@ -55,6 +58,7 @@ public struct ScreenMachine {
         state = .idle
         attempt += 1
         delayIndex = 0
+        startingRetries = 0
         lastCause = nil
         hasTicket = false
         return [.unload]
@@ -69,12 +73,18 @@ public struct ScreenMachine {
     public mutating func ticketFailed(_ cause: ScreenCause, attempt: Int) -> [ScreenAction] {
         guard attempt == self.attempt, state == .connecting, !hasTicket else { return [] }
         switch cause {
-        case .unauthorized, .notFound:
+        case .unauthorized, .notFound, .full:
             lastCause = cause
             state = .stopped
             return [.unload]
         case .ticket:
             return wait(cause)
+        case .starting:
+            guard startingRetries < Self.startingLimit else { return wait(.ticket) }
+            startingRetries += 1
+            state = .waiting
+            lastCause = cause
+            return [.unload, .scheduleRetry(seconds: Self.startingDelay, attempt: attempt)]
         default:
             return []
         }
@@ -87,6 +97,7 @@ public struct ScreenMachine {
             if state == .connecting, hasTicket {
                 state = .connected
                 delayIndex = 0
+                startingRetries = 0
             }
             return []
         case .disconnect: return wait(.disconnect)
@@ -108,7 +119,10 @@ public struct ScreenMachine {
 
     public mutating func retry(_ attempt: Int) -> [ScreenAction] {
         guard attempt == self.attempt, state == .waiting || state == .stopped else { return [] }
-        if state == .stopped { delayIndex = 0 }
+        if state == .stopped {
+            delayIndex = 0
+            startingRetries = 0
+        }
         return begin()
     }
 

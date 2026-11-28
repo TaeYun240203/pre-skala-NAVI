@@ -9,6 +9,7 @@ final class PanelLink {
     private let panel: ChatPanel
     private let api: WorkspaceAPI?
     private var backoff = Backoff()
+    private var starting = StartingRetries()
     private var task: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
     private(set) var isDisposed = false
@@ -35,6 +36,7 @@ final class PanelLink {
         deadline = nil
         state = .connected
         backoff.reset()
+        starting.reset()
     }
 
     func lost(attempt: Int) {
@@ -55,6 +57,7 @@ final class PanelLink {
         guard !isDisposed, state == .stopped else { return }
         stopReason = nil
         backoff.reset()
+        starting.reset()
         requestTicket()
     }
 
@@ -69,7 +72,7 @@ final class PanelLink {
 
     private func requestTicket() {
         guard let api, !isDisposed else { return }
-        state = .connecting
+        if state != .starting { state = .connecting }
         let target = panel == .monitor ? "screen" : "terminal"
         task = Task { [weak self] in
             let outcome = await api.ticket(for: target)
@@ -82,6 +85,7 @@ final class PanelLink {
                     self.scheduleRetry()
                     return
                 }
+                self.state = .connecting
                 self.attempt += 1
                 self.socketURL = address
                 let attempt = self.attempt
@@ -92,6 +96,16 @@ final class PanelLink {
             case let .stop(reason):
                 self.stopReason = reason
                 self.state = .stopped
+            case .starting:
+                guard let delay = self.starting.next() else {
+                    self.scheduleRetry()
+                    return
+                }
+                self.state = .starting
+                self.task = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    self?.requestTicket()
+                }
             case .retry:
                 self.scheduleRetry()
             }

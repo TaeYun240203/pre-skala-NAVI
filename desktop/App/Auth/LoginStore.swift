@@ -11,6 +11,7 @@ final class LoginStore {
     var errorText: String?
     private(set) var isSigningIn = false
     var backend: BackendAPI?
+    var onSignedIn: (() -> Void)?
 
     var isSignedIn: Bool { userId != nil && accessToken != nil }
 
@@ -36,6 +37,7 @@ final class LoginStore {
             self.name = user.name
             userId = user.userId
             accessToken = response.accessToken
+            onSignedIn?()
         } catch let error as HTTPError {
             switch error {
             case .status(_, let detail): errorText = detail
