@@ -17,6 +17,10 @@ spec:
       labels:
         app: harness
     spec:
+      volumes:
+        - name: late-route-code
+          configMap:
+            name: harness-late-route-e76183f
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -26,6 +30,15 @@ spec:
       containers:
         - name: harness
           image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:1ab6882cae3261e9420f0321587122c395b715e7432bada9757f4b5dca132503
+          # GitHub Actions가 결제 문제로 멈춰 e76183f 코드를 ConfigMap으로 덮는다. CI가 다시 이미지를 만들면 템플릿에서 새로 생겨 사라진다
+          volumeMounts:
+            - { name: late-route-code, mountPath: /opt/harness/src/harness/adapters/maps.py, subPath: maps.py, readOnly: true }
+            - { name: late-route-code, mountPath: /opt/harness/src/harness/app.py, subPath: app.py, readOnly: true }
+            - { name: late-route-code, mountPath: /opt/harness/src/harness/config.py, subPath: config.py, readOnly: true }
+            - { name: late-route-code, mountPath: /opt/harness/src/harness/turn.py, subPath: turn.py, readOnly: true }
+            - { name: late-route-code, mountPath: /opt/harness/src/harness/store.py, subPath: store.py, readOnly: true }
+            - { name: late-route-code, mountPath: /opt/harness/src/harness/schedule_api.py, subPath: schedule_api.py, readOnly: true }
+            - { name: late-route-code, mountPath: /opt/harness/src/harness/migrations/005_routes.sql, subPath: 005_routes.sql, readOnly: true }
           ports:
             - name: http
               containerPort: 8000
