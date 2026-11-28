@@ -1,3 +1,4 @@
+import asyncio
 import io
 import time
 import uuid
@@ -8,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from aom import routes
+from aom import routes, stt
+from aom.stt import STT_NAME, Sentence, SttError
 from main import app
 
 URL = "/aom/v1/stream"
@@ -18,6 +20,46 @@ FRAME = 3200  # 0.1초
 @pytest.fixture(autouse=True)
 def token(monkeypatch):
     monkeypatch.setenv("AOM_WS_TOKEN", "test-token")
+
+
+class FakeStt:
+    """Soniox 대신. emit은 (받은 바이트 수, 문장), on_finish는 finish 때 나올 문장."""
+
+    def __init__(self):
+        self.audio = bytearray()
+        self.emit = []
+        self.on_finish = []
+        self.fail = False
+        self.queue = asyncio.Queue()
+
+    async def send(self, data):
+        if self.fail:
+            raise SttError("끊김")
+        self.audio += data
+        while self.emit and self.emit[0][0] <= len(self.audio):
+            await self.queue.put(self.emit.pop(0)[1])
+
+    async def finish(self):
+        for s in self.on_finish:
+            await self.queue.put(s)
+        await self.queue.put(None)
+
+    async def sentences(self):
+        if self.fail:
+            raise SttError("끊김")
+        while (s := await self.queue.get()) is not None:
+            yield s
+
+
+@pytest.fixture(autouse=True)
+def fake_stt(monkeypatch):
+    fake = FakeStt()
+
+    async def open_fake():
+        return fake
+
+    monkeypatch.setattr(stt, "open_stt", open_fake)
+    return fake
 
 
 @pytest.fixture
@@ -202,3 +244,75 @@ def test_unknown_start_fields_ignored(client):
         open_session(ws, user_name="김민수")
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
+
+
+def test_audio_forwarded_to_stt(client, fake_stt):
+    pcm = silent_wav_pcm(1)
+    with client.websocket_connect(URL) as ws:
+        open_session(ws)
+        for i in range(0, len(pcm), FRAME):
+            ws.send_bytes(pcm[i : i + FRAME])
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    assert bytes(fake_stt.audio) == pcm
+
+
+def test_transcript_sent_and_saved(client, fake_stt, query):
+    fake_stt.emit = [(FRAME, Sentence("내일 회의 있어요", 500, 1500, "1"))]
+    with client.websocket_connect(URL) as ws:
+        sid = open_session(ws)
+        ws.send_bytes(bytes(FRAME))
+        assert ws.receive_json() == {
+            "type": "transcript",
+            "text": "내일 회의 있어요",
+            "start": "2026-11-28T12:40:00.500+09:00",
+            "end": "2026-11-28T12:40:01.500+09:00",
+        }
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    rows = query(
+        'select t.text, t.speaker, t.stt, t.device_id, t.start - s.started_at, t."end" - s.started_at'
+        " from aom.transcripts t join aom.sessions s using (session_id) where session_id = %s",
+        sid,
+    )
+    assert rows == [("내일 회의 있어요", "1", STT_NAME, "iphone-1", timedelta(seconds=0.5), timedelta(seconds=1.5))]
+
+
+def test_empty_sentence_saved_not_sent(client, fake_stt, query):
+    fake_stt.on_finish = [Sentence("", 0, 100, None), Sentence("네", 200, 300, "1")]
+    with client.websocket_connect(URL) as ws:
+        sid = open_session(ws)
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json()["text"] == "네"
+        expect_close(ws, 1000)
+    assert query("select text from aom.transcripts where session_id = %s order by id", sid) == [("",), ("네",)]
+
+
+def test_last_sentence_before_close(client, fake_stt):
+    fake_stt.on_finish = [Sentence("마지막 말", 0, 900, "1")]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws)
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json()["text"] == "마지막 말"
+        expect_close(ws, 1000)
+
+
+def test_stt_open_fails_internal(client, query, monkeypatch):
+    async def broken():
+        raise SttError("키 없음")
+
+    monkeypatch.setattr(stt, "open_stt", broken)
+    msg = start_msg()
+    with client.websocket_connect(URL) as ws:
+        ws.send_json(msg)
+        expect_close(ws, 1011, "internal")
+    assert session_row(query, msg["session_id"])[1] == "error"
+
+
+def test_stt_failure_midstream_internal(client, fake_stt, query):
+    with client.websocket_connect(URL) as ws:
+        sid = open_session(ws)
+        fake_stt.fail = True
+        ws.send_bytes(bytes(FRAME))
+        expect_close(ws, 1011, "internal")
+    assert session_row(query, sid)[1] == "error"

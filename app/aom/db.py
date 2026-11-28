@@ -27,6 +27,19 @@ CREATE TABLE IF NOT EXISTS aom.locations (
   speed_mps double precision
 );
 CREATE INDEX IF NOT EXISTS locations_user_at ON aom.locations (user_id, at);
+CREATE TABLE IF NOT EXISTS aom.transcripts (
+  id bigserial PRIMARY KEY,
+  user_id text NOT NULL,
+  session_id uuid NOT NULL REFERENCES aom.sessions,
+  device_id text NOT NULL,
+  start timestamptz NOT NULL,
+  "end" timestamptz NOT NULL,
+  speaker text,
+  text text NOT NULL,
+  stt text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS transcripts_user_start ON aom.transcripts (user_id, start);
 CREATE TABLE IF NOT EXISTS aom.config (
   key text PRIMARY KEY,
   value text NOT NULL,
@@ -104,4 +117,22 @@ async def set_config(key: str, value: str) -> None:
             "INSERT INTO aom.config (key, value) VALUES (%s, %s)"
             " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
             (key, value),
+        )
+
+
+async def insert_transcript(
+    user_id: str,
+    session_id: UUID,
+    device_id: str,
+    start: datetime,
+    end: datetime,
+    speaker: str | None,
+    text: str,
+    stt: str,
+) -> None:
+    async with connect() as conn:
+        await conn.execute(
+            'INSERT INTO aom.transcripts (user_id, session_id, device_id, start, "end", speaker, text, stt)'
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (user_id, session_id, device_id, start, end, speaker, text, stt),
         )

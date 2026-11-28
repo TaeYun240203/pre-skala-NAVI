@@ -1,15 +1,18 @@
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
 import os
 import uuid
-from datetime import datetime, timezone
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
-from aom import db
+from aom import db, stt
 from aom.session import BYTES_PER_SECOND, device_time
 
 log = logging.getLogger("aom")
@@ -17,11 +20,16 @@ router = APIRouter()
 
 START_TIMEOUT_S = 5
 IDLE_TIMEOUT_S = 60  # 음성도 메시지도 없을 때. pong 검사는 uvicorn ping(20초)이 한다
+STT_DRAIN_S = 10  # 끝낼 때 STT 남은 문장을 기다리는 한도
 MAX_TEXT_BYTES = 4096
 MAX_BINARY_BYTES = 65536
 START_FIELDS = ("v", "token", "user_id", "device_id", "session_id", "started_at", "audio")
 AUDIO_V1 = {"encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1}
 FRAME_MIN, FRAME_MAX = BYTES_PER_SECOND // 50, BYTES_PER_SECOND // 2  # 0.02~0.5초
+
+# 관리자 비밀번호의 SHA-256 hex. 비어 있으면 관리자 입구는 모두 거절한다 (현장 결정 Q3)
+ADMIN_PASSWORD_SHA256 = ""
+CONFIG_KEYS = ("SONIOX_API_KEY",)
 
 
 @router.get("/aom/health")
@@ -34,6 +42,23 @@ async def health():
     return {"status": "ok"}
 
 
+class ConfigIn(BaseModel):
+    password: str
+    key: str
+    value: str
+
+
+@router.post("/aom/admin/config", status_code=204)
+async def admin_config(body: ConfigIn):
+    digest = hashlib.sha256(body.password.encode()).hexdigest()
+    if not ADMIN_PASSWORD_SHA256 or not hmac.compare_digest(digest, ADMIN_PASSWORD_SHA256):
+        return JSONResponse({"detail": "forbidden"}, status_code=403)
+    if body.key not in CONFIG_KEYS:
+        return JSONResponse({"detail": "unknown key"}, status_code=400)
+    await db.set_config(body.key, body.value)
+    return Response(status_code=204)
+
+
 class Close(Exception):
     """연결을 닫는다. error가 있으면 error 메시지를 먼저 보낸다."""
 
@@ -41,11 +66,24 @@ class Close(Exception):
         self.code, self.error, self.message, self.end_reason = code, error, message, end_reason
 
 
+@dataclass
+class Session:
+    session_id: uuid.UUID
+    user_id: str
+    device_id: str
+    started_at: datetime
+    stt: object  # stt.SonioxStream 또는 시험용 가짜
+
+
 def parse_time(value) -> datetime:
     t = datetime.fromisoformat(value)
     if t.tzinfo is None:
         raise ValueError("시간대 없음")
     return t
+
+
+def iso(t: datetime) -> str:
+    return t.isoformat(timespec="milliseconds")
 
 
 async def receive(ws: WebSocket, timeout: float):
@@ -62,8 +100,8 @@ async def receive(ws: WebSocket, timeout: float):
     return text, data
 
 
-async def open_session(ws: WebSocket):
-    """start를 검사하고 sessions에 넣은 뒤 ready를 보낸다. (session_id, user_id, started_at)"""
+async def open_session(ws: WebSocket) -> Session:
+    """start를 검사하고 sessions에 넣고 STT를 연 뒤 ready를 보낸다."""
     try:
         text, _ = await receive(ws, START_TIMEOUT_S)
     except TimeoutError:
@@ -94,11 +132,21 @@ async def open_session(ws: WebSocket):
         log.exception("sessions 저장 실패")
         raise Close(1011, "internal", "세션을 저장하지 못했다")
 
+    try:
+        stream = await stt.open_stt()
+    except Exception:
+        log.exception("STT 열기 실패 (session %s)", session_id)
+        try:
+            await db.end_session(session_id, started_at, "error")
+        except Exception:
+            log.exception("sessions 종료 저장 실패 (session %s)", session_id)
+        raise Close(1011, "internal", "STT를 열지 못했다")
+
     await ws.send_json({"type": "ready", "session_id": str(session_id)})
-    return session_id, msg["user_id"], started_at
+    return Session(session_id, msg["user_id"], msg["device_id"], started_at, stream)
 
 
-async def save_location(user_id, session_id, msg: dict) -> None:
+async def save_location(s: Session, msg: dict) -> None:
     try:
         at = parse_time(msg["at"])
         lat, lng = float(msg["lat"]), float(msg["lng"])
@@ -106,9 +154,28 @@ async def save_location(user_id, session_id, msg: dict) -> None:
     except (KeyError, TypeError, ValueError):
         raise Close(1003, "invalid_message", "location에 at·lat·lng가 없다")
     try:
-        await db.insert_location(user_id, session_id, at, lat, lng, accuracy_m, speed_mps)
+        await db.insert_location(s.user_id, s.session_id, at, lat, lng, accuracy_m, speed_mps)
     except Exception:
         log.exception("locations 저장 실패")  # 흐름은 이어 간다 (A-8 6.5)
+
+
+async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
+    """STT 확정 문장을 저장하고 앱에 보낸다. 단어 시각은 STT 스트림 시작 기준이다 (A-8 2.2)."""
+    base = device_time(s.started_at, stt_offset)
+    async for sentence in s.stt.sentences():
+        start = base + timedelta(milliseconds=sentence.start_ms)
+        end = base + timedelta(milliseconds=sentence.end_ms)
+        try:
+            await db.insert_transcript(
+                s.user_id, s.session_id, s.device_id, start, end, sentence.speaker, sentence.text, stt.STT_NAME
+            )
+        except Exception:
+            log.exception("transcripts 저장 실패")  # 흐름은 이어 간다 (A-8 6.5)
+        if sentence.text:
+            try:
+                await ws.send_json({"type": "transcript", "text": sentence.text, "start": iso(start), "end": iso(end)})
+            except Exception:
+                log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
 
 
 async def close(ws: WebSocket, c: Close) -> None:
@@ -121,7 +188,7 @@ async def close(ws: WebSocket, c: Close) -> None:
 async def stream(ws: WebSocket):
     await ws.accept()
     try:
-        session_id, user_id, started_at = await open_session(ws)
+        s = await open_session(ws)
     except Close as c:
         await close(ws, c)
         return
@@ -129,6 +196,7 @@ async def stream(ws: WebSocket):
         return
 
     nbytes = 0
+    reader = asyncio.create_task(read_transcripts(ws, s, stt_offset=nbytes))
     ending = None  # 닫을 Close. None이면 앱이 먼저 끊었다
     try:
         while True:
@@ -140,8 +208,10 @@ async def stream(ws: WebSocket):
                 break
             if data is not None:
                 if len(data) % 2 or not FRAME_MIN <= len(data) <= FRAME_MAX:
-                    log.warning("비정상 프레임 %d바이트 (session %s)", len(data), session_id)
+                    log.warning("비정상 프레임 %d바이트 (session %s)", len(data), s.session_id)
                 nbytes += len(data)
+                # ponytail: STT가 끊기면 세션을 닫는다. 1·2·4초 재연결(A-8 6.2)은 7단계 전에
+                await s.stt.send(data)
                 continue
             try:
                 msg = json.loads(text)
@@ -152,7 +222,7 @@ async def stream(ws: WebSocket):
                 ending = Close(1000, end_reason="stop")
                 break
             if kind == "location":
-                await save_location(user_id, session_id, msg)
+                await save_location(s, msg)
                 continue
             raise Close(1003, "invalid_message", "JSON이 아니거나 모르는 type이다")
     except Close as c:
@@ -160,16 +230,22 @@ async def stream(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     except Exception:
-        log.exception("세션 처리 오류 (session %s)", session_id)
+        log.exception("세션 처리 오류 (session %s)", s.session_id)
         ending = Close(1011, "internal", "AOM 쪽 오류")
     finally:
-        # 닫기 전에 저장한다: 앱이 닫힘을 받은 뒤엔 세션이 이미 끝나 있다
+        # 남은 음성을 확정시키고 마지막 문장까지 받은 뒤 (A-8 2.1 stop), 닫기 전에 세션을 저장한다
+        try:
+            await s.stt.finish()
+            await asyncio.wait_for(reader, STT_DRAIN_S)
+        except Exception:
+            log.exception("STT 마무리 실패 (session %s)", s.session_id)
+            reader.cancel()
         try:
             await db.end_session(
-                session_id, device_time(started_at, nbytes), ending.end_reason if ending else "error"
+                s.session_id, device_time(s.started_at, nbytes), ending.end_reason if ending else "error"
             )
         except Exception:
-            log.exception("sessions 종료 저장 실패 (session %s)", session_id)
+            log.exception("sessions 종료 저장 실패 (session %s)", s.session_id)
 
     if ending:
         await close(ws, ending)
