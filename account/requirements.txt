@@ -1,0 +1,9 @@
+fastapi==0.165.0
+uvicorn==0.54.0
+mcp==2.3.0
+google-auth==2.63.1
+requests==2.34.2
+cryptography==50.0.2
+SQLAlchemy==2.1.9
+psycopg[binary]==3.3.9
+python-dotenv==1.2.4

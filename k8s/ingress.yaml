@@ -15,6 +15,42 @@ spec:
               service:
                 name: harness
                 port: { number: 80 }
+          - path: /api/health
+            pathType: Exact
+            backend:
+              service:
+                name: account
+                port: { number: 80 }
+          - path: /api/auth/google
+            pathType: Exact
+            backend:
+              service:
+                name: account
+                port: { number: 80 }
+          - path: /api/auth/dev
+            pathType: Exact
+            backend:
+              service:
+                name: account
+                port: { number: 80 }
+          - path: /api/auth/logout
+            pathType: Exact
+            backend:
+              service:
+                name: account
+                port: { number: 80 }
+          - path: /api/me
+            pathType: Exact
+            backend:
+              service:
+                name: account
+                port: { number: 80 }
+          - path: /api/integrations
+            pathType: Prefix
+            backend:
+              service:
+                name: account
+                port: { number: 80 }
           - path: /
             pathType: Prefix
             backend:
