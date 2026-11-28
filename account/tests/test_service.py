@@ -41,10 +41,21 @@ def test_dev_login_disabled(monkeypatch, tmp_path):
     assert response.status_code == 404
 
 
-def test_session_isolation_and_logout(backend):
+def test_dev_login_same_name_is_same_user(backend):
     one, two = [
         backend.post("/api/auth/dev", json={"name": "동명이인"}).json()
         for _ in range(2)
+    ]
+    other = backend.post("/api/auth/dev", json={"name": "다른 이름"}).json()
+    assert one["user"]["user_id"] == two["user"]["user_id"]
+    assert one["access_token"] != two["access_token"]
+    assert other["user"]["user_id"] != one["user"]["user_id"]
+
+
+def test_session_isolation_and_logout(backend):
+    one, two = [
+        backend.post("/api/auth/dev", json={"name": name}).json()
+        for name in ("첫째", "둘째")
     ]
     first = {"Authorization": "Bearer " + one["access_token"]}
     second = {"Authorization": "Bearer " + two["access_token"]}

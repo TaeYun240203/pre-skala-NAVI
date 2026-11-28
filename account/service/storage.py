@@ -131,7 +131,21 @@ class Store:
         deadline = now + timedelta(days=7)
         secret = secrets.token_urlsafe(36)
         with self.engine.begin() as conn:
-            row = conn.execute(query.returning(users)).mappings().one()
+            row = None
+            if not subject:
+                # 개발 로그인은 같은 이름이면 같은 유저로 들어간다. 구글 로그인 전에 기기끼리 대화를 잇는 시연용
+                row = (
+                    conn.execute(
+                        sa.select(users)
+                        .where(users.c.google_sub.is_(None), users.c.name == name)
+                        .order_by(users.c.id)
+                        .limit(1)
+                    )
+                    .mappings()
+                    .first()
+                )
+            if row is None:
+                row = conn.execute(query.returning(users)).mappings().one()
             conn.execute(
                 sessions.delete().where(
                     sessions.c.owner == row["id"], sessions.c.deadline <= now
