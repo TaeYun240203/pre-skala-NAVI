@@ -1,13 +1,12 @@
 # Pre-SKALA 해커톤 team14 팀 가이드
 
-> 이 문서에는 키와 비밀번호가 없습니다. DB 비밀번호는 팀 Namespace 의 Secret 에 들어 있고, OpenAI API 키는 팀별 Discord 채널로 전달됩니다(10장). 포털에서 받은 kubeconfig 는 팀 안에서만 사용하고 GitHub 레포, 슬랙, 노트에 붙여 넣지 않습니다. 배포에는 AWS 키와 GitHub Secret 이 필요하지 않습니다.
+> 이 문서에는 키와 비밀번호가 없습니다. DB 비밀번호는 팀 Namespace 의 Secret 에 들어 있고, OpenAI API 키는 팀별 Discord 채널로 전달됩니다(10장). 운영진에게 받은 kubeconfig 는 팀 안에서만 사용하고 GitHub 레포, 슬랙, 노트에 붙여 넣지 않습니다. 배포에는 AWS 키와 GitHub Secret 이 필요하지 않습니다.
 
 ## 1. 우리 팀 환경
 
 | 항목 | 값 |
 | --- | --- |
 | 팀 | team14 (Namespace `psh-14`) |
-| 포털 | https://hack2026.pre-skala.com (Google 계정 로그인. 팀 가이드, kubeconfig) |
 | GitHub 레포 | https://github.com/pre-skala-hack2026/team14 (팀원 Write 권한, **11월 28일(토) 09:00 부터**) |
 | 서비스 주소 | https://hack2026-team14.pre-skala.com |
 | Kubernetes Namespace | `psh-14` (클러스터 `pre-skala`, 리전 `ap-northeast-2`) |
@@ -20,7 +19,7 @@
 | 공유 디스크 (EFS, RWX) | PVC `team-efs` (여러 Pod 가 동시에 마운트) |
 | 블록 디스크 (EBS, RWO) | PVC `team-data` 20Gi (40Gi 까지 확장 가능) |
 
-서비스 주소, 포털, 클러스터 API 는 **판교캠퍼스 네트워크에서만** 접속됩니다. 휴대폰 LTE·5G 나 집 인터넷에서는 403 이나 연결 시간 초과가 발생합니다.
+서비스 주소와 클러스터 API 는 **판교캠퍼스 네트워크에서만** 접속됩니다. 휴대폰 LTE·5G 나 집 인터넷에서는 403 이나 연결 시간 초과가 발생합니다.
 
 ## 2. 시작 전 준비
 
@@ -30,7 +29,6 @@
 | --- | --- | --- |
 | GitHub 계정 | 레포 clone·push, Actions 실행 결과 확인 | 운영진에게 알린 이메일로 GitHub 조직 `pre-skala-hack2026` 초대 메일이 발송됩니다. 메일의 **Join** 을 눌러 수락합니다 |
 | Discord | 팀별 채널에서 OpenAI API 키 수령, 운영진 공지 | 운영진이 안내한 서버에 들어가 우리 팀 채널을 확인합니다 |
-| Google 계정 | 포털 로그인 (팀 가이드, kubeconfig 받기) | 운영진에게 알린 Gmail 주소로 로그인합니다. 다른 주소로 로그인하면 “등록되지 않은 계정”으로 나옵니다 |
 
 ### 설치할 도구
 
@@ -49,19 +47,18 @@
 | 순서 | 할 일 (명령) | 보여야 하는 결과 | 다르면 확인할 것 |
 | --- | --- | --- | --- |
 | 1 | 초대 메일의 **Join** 수락 | https://github.com/pre-skala-hack2026/team14 이 열립니다 | 09:00 전이면 레포가 보이지 않습니다. 09:00 뒤에도 404 면 초대를 수락했는지 봅니다 |
-| 2 | 포털 https://hack2026.pre-skala.com 에 Google 계정으로 로그인 | 상단 메뉴에 **가이드** 가 보입니다 | “등록되지 않은 계정”이면 운영진에게 이메일 주소를 확인합니다 |
-| 3 | `git clone https://github.com/pre-skala-hack2026/team14.git` 후 `cd team14` | 폴더에 `app/`, `k8s/`, `Dockerfile` 이 있습니다 | `Repository not found` 면 1번을 다시 확인합니다 |
-| 4 | 포털 팀 가이드의 **kubeconfig 받기** 로 `psh-14.kubeconfig` 를 받습니다 | 파일이 내려 받아집니다 | 캠퍼스 네트워크인지 확인합니다 |
-| 5 | `export KUBECONFIG=$PWD/psh-14.kubeconfig` 후 `kubectl get pods` | `app-` 으로 시작하는 Pod 하나가 `1/1 Running` | `Unauthorized` 면 4번을 다시 합니다. 시간 초과면 캠퍼스 밖입니다 |
-| 6 | 팀 Discord 채널의 OpenAI API 키를 Secret 으로 등록 (10장 「클러스터에 등록」) | `kubectl get secret openai-credentials` 의 DATA 가 1 | `Forbidden` 이면 `KUBECONFIG` 가 우리 팀 파일인지 봅니다 |
-| 7 | `curl https://hack2026-team14.pre-skala.com/` | `{"team":"psh-14","message":"hello from hack2026-team14.pre-skala.com"}` | 403 이면 캠퍼스 밖입니다 |
-| 8 | `app/main.py` 의 `"message"` 문구를 바꾸고 commit·push | GitHub **Actions** 탭에 `build-and-deploy` 실행 항목이 추가됩니다 | push 가 `rejected` 면 `git pull --rebase` 뒤 다시 push 합니다 |
-| 9 | Actions 실행이 초록색이 될 때까지 기다립니다 (보통 1~2분) | 실행 항목과 모든 단계에 초록 체크가 표시됩니다 | 실패한 단계 이름으로 12장 문제 해결 표를 찾습니다 |
-| 10 | 1~2분 뒤 `curl https://hack2026-team14.pre-skala.com/` | 8번에서 바꾼 문구가 나옵니다 | `kubectl get pods` 로 새 Pod 가 `Running` 인지 봅니다 |
+| 2 | `git clone https://github.com/pre-skala-hack2026/team14.git` 후 `cd team14` | 폴더에 `app/`, `k8s/`, `Dockerfile` 이 있습니다 | `Repository not found` 면 1번을 다시 확인합니다 |
+| 3 | 운영진에게 받은 `psh-14.kubeconfig` 파일을 레포 밖 폴더에 둡니다 | 파일이 있습니다 | 파일이 없으면 운영진에게 요청합니다 |
+| 4 | `export KUBECONFIG=$PWD/psh-14.kubeconfig` 후 `kubectl get pods` | `app-` 으로 시작하는 Pod 하나가 `1/1 Running` | `Unauthorized` 면 8장의 갱신 명령을 실행하거나 운영진에게 새 파일을 요청합니다. 시간 초과면 캠퍼스 밖입니다 |
+| 5 | 팀 Discord 채널의 OpenAI API 키를 Secret 으로 등록 (10장 「클러스터에 등록」) | `kubectl get secret openai-credentials` 의 DATA 가 1 | `Forbidden` 이면 `KUBECONFIG` 가 우리 팀 파일인지 봅니다 |
+| 6 | `curl https://hack2026-team14.pre-skala.com/` | `{"team":"psh-14","message":"hello from hack2026-team14.pre-skala.com"}` | 403 이면 캠퍼스 밖입니다 |
+| 7 | `app/main.py` 의 `"message"` 문구를 바꾸고 commit·push | GitHub **Actions** 탭에 `build-and-deploy` 실행 항목이 추가됩니다 | push 가 `rejected` 면 `git pull --rebase` 뒤 다시 push 합니다 |
+| 8 | Actions 실행이 초록색이 될 때까지 기다립니다 (보통 1~2분) | 실행 항목과 모든 단계에 초록 체크가 표시됩니다 | 실패한 단계 이름으로 12장 문제 해결 표를 찾습니다 |
+| 9 | 1~2분 뒤 `curl https://hack2026-team14.pre-skala.com/` | 7번에서 바꾼 문구가 나옵니다 | `kubectl get pods` 로 새 Pod 가 `Running` 인지 봅니다 |
 
-Windows PowerShell 에서는 5번을 `$env:KUBECONFIG="$PWD\psh-14.kubeconfig"` 로 입력합니다.
+Windows PowerShell 에서는 4번을 `$env:KUBECONFIG="$PWD\psh-14.kubeconfig"` 로 입력합니다.
 
-8번 명령은 다음과 같습니다.
+7번 명령은 다음과 같습니다.
 
 ```bash
 git add app/main.py
@@ -205,10 +202,14 @@ kubectl get deploy app -o jsonpath='{.spec.template.spec.containers[0].image}'  
 
 ## 8. 내 PC 에서 클러스터 조회
 
-클러스터 API 는 **판교캠퍼스 네트워크에서만** 접속됩니다. kubeconfig 의 Token 은 **24시간마다 만료**되고 매일 06시와 18시에 새로 발급됩니다. 포털 팀 가이드의 **kubeconfig 받기** 는 항상 최신 Token 을 줍니다. `Unauthorized` 가 나오면 다시 받습니다.
+클러스터 API 는 **판교캠퍼스 네트워크에서만** 접속됩니다. kubeconfig 의 Token 은 **24시간마다 만료**됩니다. 클러스터가 매일 06시와 18시에 새 Token 을 담은 kubeconfig 를 팀 Namespace 의 Secret `team-kubeconfig` 에 넣어 두므로, 지금 파일이 만료되기 전에 아래 명령으로 새 파일을 받습니다. 이미 만료돼 `Unauthorized` 가 나오면 운영진에게 새 파일을 요청합니다.
 
 ```bash
-export KUBECONFIG=$PWD/psh-14.kubeconfig    # 포털에서 받은 최신 파일
+kubectl get secret team-kubeconfig -o jsonpath='{.data.kubeconfig}' | base64 -d > psh-14.kubeconfig.new && mv psh-14.kubeconfig.new psh-14.kubeconfig
+```
+
+```bash
+export KUBECONFIG=$PWD/psh-14.kubeconfig    # 운영진에게 받거나 위 명령으로 갱신한 파일
 kubectl get pods                           # 기본 Namespace 가 psh-14 로 설정돼 있다
 kubectl logs deploy/app -f                 # 앱 로그를 계속 출력 (Ctrl+C 로 종료)
 kubectl describe pod <Pod 이름>            # Pod 가 실행되지 않는 이유는 맨 아래 Events 에 나온다
@@ -394,7 +395,7 @@ volumes:
 | Actions 는 초록인데 Pod 가 그대로 | 2분 기다린 뒤 `kubectl get deploy app -o jsonpath='{.spec.template.spec.containers[0].image}'` 로 실행 중인 이미지를 봅니다. 그래도 옛 이미지면 운영진에게 알립니다 (Argo CD 동기화 확인) |
 | `kubectl` 로 바꾼 설정이 되돌아감 | 레포의 `k8s/` 가 기준이라 정상입니다. `k8s/` 를 수정해 push 합니다 |
 | `k8s/` 를 수정했는데 반영되지 않음 | 하위 폴더에 넣었거나, Kustomize·Helm 파일이나 Secret 을 레포에 넣었는지 확인합니다 (6장) |
-| `kubectl` 이 `Unauthorized` | Token 만료(24시간). 포털 팀 가이드에서 kubeconfig 를 다시 받습니다 |
+| `kubectl` 이 `Unauthorized` | Token 만료(24시간). 운영진에게 새 kubeconfig 파일을 요청합니다. 만료 전이면 8장의 갱신 명령으로 받습니다 |
 | `kubectl` 연결 시간 초과, 브라우저 403 | 캠퍼스 밖 네트워크입니다. 클러스터와 서비스 주소는 판교캠퍼스에서만 접속됩니다 |
 | 새 Pod 가 실행되지 않음 | `kubectl get pods`, `kubectl describe pod <이름>`, `kubectl logs <이름>` 순서로 봅니다 |
 | Pod `ImagePullBackOff` | 이미지 태그 오타이거나, 이미지가 arm64 로 빌 드됐습니다 (`--platform linux/amd64`) |
