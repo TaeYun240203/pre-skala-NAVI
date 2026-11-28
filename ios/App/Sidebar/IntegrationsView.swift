@@ -75,7 +75,7 @@ struct IntegrationsView: View {
             .disabled(ShotState.current == nil && (changing || (!on && !model.login.googleEnabled)))
     }
 
-    /// 그 서비스의 읽기 권한을 더해 구글 창을 띄우고, 받은 serverAuthCode를 백엔드에 넘긴다.
+    /// 그 서비스의 읽기·쓰기 권한을 더해 구글 창을 띄우고, 받은 serverAuthCode를 백엔드에 넘긴다.
     private func connectGoogle(_ service: String) async {
         guard ShotState.current == nil, !changing,
               let root = UIApplication.shared.connectedScenes
@@ -85,7 +85,7 @@ struct IntegrationsView: View {
         do {
             let result = try await GIDSignIn.sharedInstance.signIn(
                 withPresenting: root, hint: nil,
-                additionalScopes: ["https://www.googleapis.com/auth/\(service).readonly"])
+                additionalScopes: Self.googleScopes(for: service))
             guard let code = result.serverAuthCode else {
                 failure = "바꾸지 못했어요. 다시 해 주세요"
                 return
@@ -96,6 +96,14 @@ struct IntegrationsView: View {
             return
         } catch {
             failure = (error as? HTTPError)?.text(or: "바꾸지 못했어요. 다시 해 주세요") ?? "바꾸지 못했어요. 다시 해 주세요"
+        }
+    }
+
+    private static func googleScopes(for service: String) -> [String] {
+        switch service {
+        case "calendar": ["https://www.googleapis.com/auth/calendar.events"]
+        case "gmail": ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"]
+        default: []
         }
     }
 
