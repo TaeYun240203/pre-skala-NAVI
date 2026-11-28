@@ -20,7 +20,7 @@ spec:
       containers:
         - name: app
           # GitHub Actions 가 push 마다 ECR 이미지 주소로 바꿔 커밋한다 (이 줄 형식을 유지)
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14:app-18177d2
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14:app-53bc18a
           ports:
             - containerPort: 8080
           env:
