@@ -1,4 +1,5 @@
 import asyncio
+import os
 import sys
 from contextlib import suppress
 from urllib.parse import urlencode
@@ -11,6 +12,12 @@ VNC_HOST = "127.0.0.1"
 VNC_PORT = 5900
 _streams = set()
 _stopping = False
+
+
+def _open_vnc():
+    if socket_path := os.environ.get("VNC_SOCKET"):
+        return asyncio.open_unix_connection(socket_path)
+    return asyncio.open_connection(VNC_HOST, int(os.environ.get("VNC_PORT", VNC_PORT)))
 
 
 async def _forward(ws, reader, writer):
@@ -46,7 +53,7 @@ async def open_stream(server_url, token, id):
         url = wire.ws_url(server_url, "/computer/v1/stream?" + query)
         async with connect(url, additional_headers={"Authorization": f"Bearer {token}"}) as ws:
             cause = "vnc"
-            reader, writer = await asyncio.wait_for(asyncio.open_connection(VNC_HOST, VNC_PORT), 10)
+            reader, writer = await asyncio.wait_for(_open_vnc(), 10)
             cause = "closed"
             print(f"[stream] open id={id}", file=sys.stderr)
             try:

@@ -217,3 +217,18 @@ async def test_r9_workspace_runs_as_skala_in_order(monkeypatch):
         assert (await _next(results))["id"] == "c_1"
         assert (await _next(results))["id"] == "c_2"
         assert calls == [("echo 첫째", "skala", 0), ("echo 둘째", "skala", 1)]
+
+
+async def test_shell_runs_as_seat_user(monkeypatch):
+    calls = []
+
+    async def run_shell(command, timeout_s, as_user):
+        calls.append(as_user)
+        return {"exit_code": 0, "stdout": "", "stderr": "", "timed_out": False, "truncated": False, "duration_ms": 0}
+
+    monkeypatch.setenv("SEAT_USER", "seat4")
+    monkeypatch.setattr(runner, "run_shell", run_shell)
+    async with _running("workspace") as (worker, results):
+        worker.submit(_request(command="id -un"))
+        assert (await _next(results))["id"] == "c_1"
+        assert calls == ["seat4"]

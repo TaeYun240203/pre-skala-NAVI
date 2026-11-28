@@ -1,4 +1,6 @@
 import asyncio
+import os
+import tempfile
 from urllib.parse import parse_qs, urlsplit
 
 import bridge
@@ -63,3 +65,44 @@ async def test_x2_vnc_eof_closes_websocket_normally(monkeypatch):
         url = f"http://127.0.0.1:{relay_server.sockets[0].getsockname()[1]}"
         await asyncio.wait_for(bridge.open_stream(url, "fake", "st_9"), 3)
         assert await asyncio.wait_for(closed.get(), 3) == 1000
+
+
+async def _echo(reader, writer):
+    try:
+        while chunk := await reader.read(65_536):
+            writer.write(chunk)
+            await writer.drain()
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+async def _roundtrip(frame):
+    echoed = asyncio.Queue()
+
+    async def relay(ws):
+        await ws.send(frame)
+        await echoed.put(await ws.recv())
+        await ws.close()
+
+    async with serve(relay, "127.0.0.1", 0) as relay_server:
+        url = f"http://127.0.0.1:{relay_server.sockets[0].getsockname()[1]}"
+        await asyncio.wait_for(bridge.open_stream(url, "fake", "st_echo"), 3)
+    return echoed.get_nowait()
+
+
+async def test_vnc_socket_takes_precedence(monkeypatch):
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "vnc.sock")
+        async with await asyncio.start_unix_server(_echo, path):
+            monkeypatch.setenv("VNC_SOCKET", path)
+            monkeypatch.setenv("VNC_PORT", "1")
+            assert await _roundtrip(b"unix-frame") == b"unix-frame"
+
+
+async def test_vnc_port_from_environment(monkeypatch):
+    monkeypatch.delenv("VNC_SOCKET", raising=False)
+    monkeypatch.setattr(bridge, "VNC_PORT", 1)
+    async with await asyncio.start_server(_echo, "127.0.0.1", 0) as vnc_server:
+        monkeypatch.setenv("VNC_PORT", str(vnc_server.sockets[0].getsockname()[1]))
+        assert await _roundtrip(b"tcp-frame") == b"tcp-frame"

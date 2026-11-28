@@ -6,6 +6,7 @@ import signal
 import sys
 from contextlib import suppress
 from time import monotonic
+from types import SimpleNamespace
 
 import pytest
 from shellrun import run_shell
@@ -134,3 +135,58 @@ async def test_s10_cancellation_kills_group(tmp_path):
         with pytest.raises(asyncio.CancelledError):
             await task
     await _exited(pid)
+
+
+_SECRETS = ("ACCESS_TOKEN", "OPENAI_API_KEY", "VAULT_URL", "WORKSPACE_PROVISION_TOKEN", "SERVER_URL")
+_BASH_ADDED = {"PWD", "SHLVL", "_", "OLDPWD", "__CF_USER_TEXT_ENCODING"}
+
+
+def _env_lines(stdout):
+    pairs = (line.split("=", 1) for line in stdout.splitlines() if "=" in line)
+    return {name: value for name, value in pairs if name not in _BASH_ADDED}
+
+
+def _seat_environment(monkeypatch, tmp_path):
+    for name in _SECRETS:
+        monkeypatch.setenv(name, "시험값")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    monkeypatch.setenv("DISPLAY", ":3")
+    monkeypatch.setenv("XAUTHORITY", "/root/.Xauthority")
+    monkeypatch.setenv("SEAT_XAUTHORITY", "/run/seats/3/Xauthority")
+    monkeypatch.setenv("SEAT_TMPDIR", str(tmp_path))
+    return {
+        "PATH": os.environ["PATH"], "LANG": "C.UTF-8", "DISPLAY": ":3",
+        "XAUTHORITY": "/run/seats/3/Xauthority", "TMPDIR": str(tmp_path),
+    }
+
+
+async def test_shell_env_has_no_tokens(monkeypatch, tmp_path):
+    expected = _seat_environment(monkeypatch, tmp_path)
+    for name in ("HOME", "USER", "LOGNAME"):
+        expected[name] = os.environ[name]
+    result = await run_shell("exec env", 5, None)
+    assert result["exit_code"] == 0
+    assert _env_lines(result["stdout"]) == expected
+
+
+async def test_shell_env_for_seat_user_is_allowlist(monkeypatch, tmp_path):
+    import pwd
+
+    import shellrun
+
+    expected = _seat_environment(monkeypatch, tmp_path)
+    mine = pwd.getpwuid(os.getuid())
+    account = SimpleNamespace(pw_uid=mine.pw_uid, pw_gid=mine.pw_gid, pw_dir=str(tmp_path))
+    monkeypatch.setattr(shellrun.pwd, "getpwnam", lambda name: account)
+    launched = []
+    spawn = shellrun.asyncio.create_subprocess_exec
+
+    async def spawn_as_me(*args, user, group, extra_groups, **kwargs):
+        launched.append((user, group, extra_groups))
+        return await spawn(*args, **kwargs)
+
+    monkeypatch.setattr(shellrun.asyncio, "create_subprocess_exec", spawn_as_me)
+    result = await run_shell("exec env", 5, "seat3")
+    assert result["exit_code"] == 0
+    assert launched == [(mine.pw_uid, mine.pw_gid, [])]
+    assert _env_lines(result["stdout"]) == {**expected, "HOME": str(tmp_path), "USER": "seat3", "LOGNAME": "seat3"}
