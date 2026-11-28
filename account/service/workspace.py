@@ -11,6 +11,27 @@ KST = ZoneInfo("Asia/Seoul")
 MAIL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 
 
+def timestamp(point):
+    if "date" in point:
+        return point["date"]
+    instant = datetime.fromisoformat(point["dateTime"])
+    if instant.tzinfo is None:
+        instant = instant.replace(tzinfo=ZoneInfo(point.get("timeZone", KST.key)))
+    return instant.astimezone(KST).isoformat(timespec="milliseconds")
+
+
+def event_result(entry):
+    return {
+        "id": entry["id"],
+        "title": entry.get("summary", ""),
+        "location": entry.get("location"),
+        "start": timestamp(entry["start"]),
+        "end": timestamp(entry["end"]),
+        "all_day": "date" in entry["start"],
+        "by_skala": entry.get("extendedProperties", {}).get("private", {}).get("skala") == "1",
+    }
+
+
 def calendar(token, ahead, back, limit):
     now = datetime.now(KST)
     today = datetime.combine(now.date(), time.min, KST)
@@ -27,25 +48,10 @@ def calendar(token, ahead, back, limit):
         },
     )
 
-    def timestamp(point):
-        if "date" in point:
-            return point["date"]
-        instant = datetime.fromisoformat(point["dateTime"])
-        if instant.tzinfo is None:
-            instant = instant.replace(tzinfo=ZoneInfo(point.get("timeZone", KST.key)))
-        return instant.astimezone(KST).isoformat(timespec="milliseconds")
-
     return {
         "now": now.isoformat(timespec="milliseconds"),
         "events": [
-            {
-                "id": entry["id"],
-                "title": entry.get("summary", ""),
-                "location": entry.get("location"),
-                "start": timestamp(entry["start"]),
-                "end": timestamp(entry["end"]),
-                "all_day": "date" in entry["start"],
-            }
+            event_result(entry)
             for entry in page.get("items", [])
             if entry.get("start") and entry.get("end")
         ],
