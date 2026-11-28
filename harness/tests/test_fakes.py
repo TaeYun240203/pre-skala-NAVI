@@ -226,9 +226,12 @@ async def test_backend_fixtures_and_identity(user: str) -> None:
         async with httpx2.AsyncClient(base_url=url, timeout=5) as http:
             me = (await http.get("/api/me", headers={"Authorization": f"Bearer token-{user}"})).json()
     # Then schemas hide user identity and fixtures retain the documented fields.
-    assert {t.name for t in tools} == {"calendar_list_events", "gmail_search", "gmail_read", "profile_get"}
+    assert {t.name for t in tools} == {
+        "calendar_list_events", "gmail_search", "gmail_read", "profile_get",
+        "calendar_create_event", "calendar_update_event", "calendar_delete_event", "gmail_create_draft", "gmail_send_draft",
+    }
     assert all("user_id" not in t.input_schema["properties"] for t in tools)
-    assert set(calendar.structured_content["events"][0]) == {"id", "title", "start", "end", "all_day", "location"}
+    assert set(calendar.structured_content["events"][0]) == {"id", "title", "start", "end", "all_day", "location", "by_skala"}
     assert calendar.structured_content["events"][0]["id"] == f"event-{user}-1"
     assert set(mail) == {"id", "from", "subject", "date", "snippet", "unread"}
     assert 0 < len(body.structured_content["body"]) <= 6000

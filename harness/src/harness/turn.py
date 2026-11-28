@@ -44,6 +44,7 @@ from harness import store
 from harness.adapters import aom
 from harness.adapters.llm import LLM, LLMReply, ToolCall
 from harness.adapters.mcp import McpServer, McpUnavailable, ToolResult
+from harness.backend_tools import WRITE_TOOLS
 from harness.config import Settings
 from harness.domain import KST, AomTrigger, ChatTrigger, TurnContext, format_time
 from harness.tools import ToolRegistry, ToolSpec
@@ -68,7 +69,12 @@ Rules:
 - Vault placeholders ({{vault:...}}) are resolved only by the vault tools; never put them into arguments of any other tool.
 - Times use +09:00. Resolve relative dates against the current time you are given.
 - Before a proactive message, check the recent proactive messages and do not say the same thing twice.
-- When you are done, reply without tool calls."""
+- When you are done, reply without tool calls.
+- For Google Calendar and Gmail use the calendar_* and gmail_* tools. Never open calendar.google.com or mail.google.com with computer or browse tools.
+- If a calendar or gmail tool answers reconnect_required, tell the user to turn that service off and on again in the app's integrations screen. Do not fall back to computer or browse tools.
+- Use computer and browse tools only for services that have no dedicated tool.
+- To send mail: create a draft, show its recipients, subject and body with send_chat and buttons, and call gmail_send_draft only in a later turn after the user agrees.
+- When you add or change a calendar event on your own (not asked in chat), send_chat what you did with an undo button."""
 
 Outcome = Literal["replied", "silent"]
 
@@ -175,6 +181,7 @@ class TurnBudget:
 @dataclasses.dataclass
 class TurnState:
     sends: int = 0
+    writes: int = 0
     delivered: bool = False
     delivery_error: str | None = None
     tool_calls: list[dict] = dataclasses.field(default_factory=list)
@@ -209,6 +216,24 @@ def wrap_send_chat(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState, default
         return result
 
     return dataclasses.replace(spec, handler=handler, visible_args=SEND_CHAT_VISIBLE)
+
+
+def wrap_backend_write(spec: ToolSpec, state: TurnState) -> ToolSpec:
+    """Keep approval and replay keys under harness control, scoped to this turn."""
+    properties = frozenset(spec.json_schema.get("properties", {}))
+    hidden = {"dedupe_key", "approved_at"}
+
+    async def handler(ctx: TurnContext, args: dict, *, conn: Any = None) -> ToolResult:
+        state.writes += 1
+        call = {key: value for key, value in args.items() if key not in hidden}
+        if "dedupe_key" in properties:
+            call["dedupe_key"] = f"{ctx.anchor_trigger_id}-w{state.writes}"
+        anchor = anchor_body(ctx)
+        if "approved_at" in properties and isinstance(anchor, ChatTrigger):
+            call["approved_at"] = format_time(anchor.at)
+        return await spec.handler(ctx, call)
+
+    return dataclasses.replace(spec, handler=handler, visible_args=properties - hidden)
 
 
 def make_run_turn(
@@ -291,6 +316,9 @@ def make_run_turn(
         if (spec := turn_tools.get(SEND_CHAT)) is not None:
             default_kind = "reply" if isinstance(anchor_body(ctx), ChatTrigger) else "proactive"
             turn_tools.replace(wrap_send_chat(spec, pool, state, default_kind))
+        for spec in turn_tools.specs.values():
+            if spec.server == "backend" and spec.name in WRITE_TOOLS:
+                turn_tools.replace(wrap_backend_write(spec, state))
         return await loop(ctx, turn_tools, state, budget)
 
     async def run_turn(ctx: TurnContext) -> Outcome:

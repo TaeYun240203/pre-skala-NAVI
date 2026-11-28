@@ -19,7 +19,7 @@ cd account
 2. 같은 프로젝트에서 iOS OAuth 클라이언트와 서버용 웹 애플리케이션 OAuth 클라이언트를 만듭니다. iOS 클라이언트에는 팀 앱의 실제 Bundle ID를 입력합니다.
 3. 이 폴더의 `.env`에 OAuth 클라이언트 정보를 입력합니다. iOS 클라이언트 ID는 `GOOGLE_IOS_CLIENT_ID`, 서버 클라이언트 ID는 `GOOGLE_SERVER_CLIENT_ID`, 서버 클라이언트의 비밀값은 `GOOGLE_CLIENT_SECRET`에 넣습니다. `ENCRYPTION_KEY`는 Google 갱신 토큰을 암호화하는 키입니다. 하네스와 백엔드는 `INTERNAL_TOKEN`으로 내부 호출을 인증합니다.
 4. 앱의 Google Sign-In 설정에 같은 iOS 클라이언트 ID와 서버 클라이언트 ID를 지정합니다. 앱이 로그인에서 받은 ID 토큰을 `POST /api/auth/google`에 `{"id_token":"..."}`로 보냅니다. 이후 앱은 응답의 `access_token`을 `Authorization: Bearer <access_token>`에 붙입니다.
-5. Gmail·캘린더까지 연결할 때는 같은 프로젝트에서 Gmail API와 Google Calendar API를 켭니다. 각 서비스의 읽기 범위는 `https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/calendar.readonly`입니다. 앱이 사용자 동의 후 받은 `serverAuthCode`를 연동 API의 `code`로 보냅니다. iOS 전용 서버 인증 코드의 기본 `GOOGLE_REDIRECT_URI`는 빈 값입니다.
+5. Gmail·캘린더까지 연결할 때는 같은 프로젝트에서 Gmail API와 Google Calendar API를 켭니다. 캘린더는 `https://www.googleapis.com/auth/calendar.events`, Gmail은 `https://www.googleapis.com/auth/gmail.readonly`와 `https://www.googleapis.com/auth/gmail.compose` 범위에 동의합니다. Google 동의 화면에도 이 범위를 등록합니다. 앱이 사용자 동의 후 받은 `serverAuthCode`를 연동 API의 `code`로 보냅니다. iOS 전용 서버 인증 코드의 기본 `GOOGLE_REDIRECT_URI`는 빈 값입니다. 기존 읽기 전용 연결은 그대로 읽을 수 있고, 쓰기 권한이 없으면 앱의 연동 화면에서 해당 서비스를 껐다가 다시 켭니다.
 6. 설정을 저장한 뒤 서버를 재시작합니다. 실기기 로그인 성공 여부는 앱에서 테스트 사용자 계정으로 로그인한 뒤 `GET /api/me`의 이메일로 확인합니다.
 
 [Google iOS 백엔드 인증](https://developers.google.com/identity/sign-in/ios/backend-auth) · [iOS 서버 인증 코드 교환](https://developers.google.com/identity/sign-in/ios/offline-access)
@@ -40,12 +40,16 @@ cd account
 | `GET /api/integrations/slack/callback` | Slack 동의·거절 결과를 앱으로 302 리디렉션 |
 | `POST /api/integrations/slack` | `{"code":"...","state":"..."}`으로 Slack 연결 |
 | `POST /api/integrations/slack/disconnect` | Slack 토큰을 폐기하고 연결을 해제 |
-| `POST /mcp` | 하네스에서 프로필·일정·메일·Slack 공개 채널 읽기 |
+| `POST /mcp` | 하네스에서 프로필·일정·메일·Slack 공개 채널 읽기, 일정 생성·수정·삭제와 메일 초안 작성·승인 후 발송 |
 | `GET /health` | DB 연결 확인. `/api/health`로도 호출 가능 |
 
 Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버를 실행한 뒤 `POST /api/auth/dev`에 `{"name":"테스터"}`를 보냅니다. 이 경로는 호출할 때마다 독립된 개발 계정을 생성합니다.
 
-하네스는 내부 주소 `http://account/mcp`로 요청하며 매번 `X-Internal-Token`과 `X-User-Id`를 넣습니다. 도구는 `profile_get`, `calendar_list_events`, `gmail_search`, `gmail_read`, `slack_list_channels`, `slack_read_channel`입니다. 도구 실행 오류는 `isError: true`와 `코드: 설명` 형식의 텍스트를 반환합니다.
+하네스는 내부 주소 `http://account/mcp`로 요청하며 매번 `X-Internal-Token`과 `X-User-Id`를 넣습니다. 읽기 도구는 `profile_get`, `calendar_list_events`, `gmail_search`, `gmail_read`, `slack_list_channels`, `slack_read_channel`이며, 쓰기 도구는 `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`, `gmail_create_draft`, `gmail_send_draft`입니다. 일정 조회 결과의 `by_skala`는 도구가 만든 일정인지 표시합니다. 도구 실행 오류는 `isError: true`와 `코드: 설명` 형식의 텍스트를 반환합니다.
+
+사용자가 만든 일정을 수정·삭제하거나 초안을 발송하려면 채팅 승인 시각 `approved_at`이 필요합니다. 초안은 이 사용자의 도구로 만들었고 승인 메시지보다 먼저 생성되어야 합니다. 하네스가 `approved_at`과 중복 방지 키 `dedupe_key`를 넣으며 모델에는 노출하지 않습니다. 일정 생성은 키로 정한 Google 이벤트 ID를 사용하고, 초안 작성·발송은 `account.google_writes` 기록을 조회해 재실행을 막습니다. 초안은 키가 없어도 기록합니다. 이미 처리한 요청은 `duplicate: true`를 반환합니다.
+
+쓰기 권한 부족은 연결을 지우지 않고 `reconnect_required`로 알립니다. 이때 앱의 연동 화면에서 해당 서비스를 껐다가 다시 켜야 합니다. 승인이 없거나 초안이 승인 이후에 만들어졌으면 `needs_approval`, 다른 사용자의 초안이면 `not_owned`, 수정할 일정이 없으면 `not_found`, 잘못된 날짜·시간이면 `bad_argument`를 반환합니다. 삭제할 일정이 이미 없으면 성공으로 처리합니다. 토큰은 서버에서만 사용하며 도구 결과에 넣지 않습니다.
 
 ## Slack 연동
 
@@ -87,7 +91,7 @@ Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `ch
 
 공개 Ingress는 `/api/health`, `/api/auth/google`, `/api/auth/logout`, `/api/auth/dev`, `/api/me`, `/api/integrations`와 그 하위 경로를 계정 서비스로 보냅니다. 개발용 로그인이 꺼져 있으면 유효한 이름으로 `POST /api/auth/dev`를 호출해도 `404`를 반환합니다. `/mcp`는 클러스터 내부 Service에서 제공하며 공개 주소에서는 `404`입니다.
 
-iPhone에서 테스트 계정으로 로그인합니다. `GET /api/me`의 `user_id`를 확인하고 Gmail·캘린더의 읽기 권한에 동의합니다. 하네스가 내부 `/mcp`에서 해당 `user_id`의 메일과 일정을 읽을 수 있는지 확인합니다.
+iPhone에서 테스트 계정으로 로그인합니다. `GET /api/me`의 `user_id`를 확인하고 Gmail·캘린더의 읽기·쓰기 권한에 동의합니다. 하네스가 내부 `/mcp`에서 해당 `user_id`의 메일과 일정을 읽고 일정을 만들 수 있는지, 초안은 사용자가 승인한 이후에만 발송되는지 확인합니다.
 
 ## 로컬 검증
 

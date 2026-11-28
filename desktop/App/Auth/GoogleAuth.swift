@@ -27,13 +27,21 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         return token
     }
 
-    /// 그 서비스(calendar, gmail)의 읽기 권한을 받고, 서버가 바꿀 일회용 코드를 돌려준다.
+    /// 그 서비스(calendar, gmail)의 읽기·쓰기 권한을 받고, 서버가 바꿀 일회용 코드를 돌려준다.
     func serverCode(for service: String) async throws -> String {
         guard !Self.serverClientID.isEmpty else { throw Failure() }
-        let body = try await authorize(scopes: ["https://www.googleapis.com/auth/\(service).readonly"],
+        let body = try await authorize(scopes: Self.googleScopes(for: service),
                                        audience: Self.serverClientID)
         guard let code = body["server_code"] as? String else { throw Failure() }
         return code
+    }
+
+    private static func googleScopes(for service: String) -> [String] {
+        switch service {
+        case "calendar": ["https://www.googleapis.com/auth/calendar.events"]
+        case "gmail": ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"]
+        default: []
+        }
     }
 
     private func authorize(scopes: [String], audience: String? = nil) async throws -> [String: Any] {

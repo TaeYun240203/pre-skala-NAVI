@@ -14,9 +14,13 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from . import workspace
-from .google_access import GoogleFailure
+from .calendar_writes import CalendarWrites
+from .gmail_writes import GmailWrites
+from .google_access import GoogleFailure, ReconnectRequired
+from .google_writes import WriteFailure, WriteLedger
 from .slack_access import SlackFailure
 from .storage import users
+from .write_tools import register_write_tools
 
 ToolResult = Annotated[CallToolResult, dict[str, Any]]
 
@@ -101,6 +105,22 @@ def harness(store, google, slack, internal_key):
             return tool_result(reader(user["id"], *args))
         except SlackFailure as exc:
             return tool_error("slack_error", str(exc))
+
+    def write(ctx, operation, args) -> CallToolResult:
+        user = find_user(ctx)
+        if user is None:
+            return tool_error("user_not_found", "사용자를 찾을 수 없습니다.")
+        try:
+            return tool_result(operation(user["id"], args))
+        except ReconnectRequired as exc:
+            return tool_error("reconnect_required", str(exc))
+        except WriteFailure as exc:
+            return tool_error(exc.code, str(exc))
+        except GoogleFailure as exc:
+            return tool_error("google_error", str(exc))
+
+    ledger = WriteLedger(store)
+    register_write_tools(server, write, CalendarWrites(google, ledger), GmailWrites(google, ledger))
 
     @server.tool(annotations=read_only)
     async def profile_get(ctx: Context) -> ToolResult:

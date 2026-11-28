@@ -2,6 +2,7 @@
 
 import argparse
 import hmac
+import json
 import re
 from typing import Annotated
 
@@ -14,7 +15,7 @@ from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from harness.fakes.mcp_results import failure, success
 
@@ -45,9 +46,12 @@ class InternalEndpoint:
 
 
 def create_app(*, internal_token: str = "", calendar_disconnected: bool = False) -> Starlette:
-    """Create four account-compatible tools with deterministic fixtures per user."""
+    """Create account-compatible tools with deterministic fixtures per user."""
     server = MCPServer("fake-backend")
     read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
+    write = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
+    destructive = ToolAnnotations(readOnlyHint=False, destructiveHint=True)
+    calls: list[dict] = []
 
     @server.tool(annotations=read_only)
     async def profile_get(ctx: Context) -> ToolResult:
@@ -67,7 +71,7 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
         return success({"now": "2026-11-28T09:10:00.000+09:00", "events": [{
             "id": f"event-{ctx.headers['x-user-id']}-1", "title": "Team meeting",
             "start": "2026-11-28T10:30:00.000+09:00", "end": "2026-11-28T12:00:00.000+09:00",
-            "all_day": False, "location": "Room 301",
+            "all_day": False, "location": "Room 301", "by_skala": False,
         }]})
 
     @server.tool(annotations=read_only)
@@ -97,6 +101,87 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
             "body": "The meeting is confirmed.",
         })
 
+    @server.tool(annotations=write)
+    async def calendar_create_event(
+        ctx: Context, title: Annotated[str, Field(min_length=1, max_length=200)], start: str, end: str,
+        all_day: bool = False, location: Annotated[str | None, Field(max_length=500)] = None,
+        description: Annotated[str | None, Field(max_length=4000)] = None,
+        dedupe_key: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_.:-]{1,200}$")] = None,
+    ) -> ToolResult:
+        return success({
+            "id": f"event-{ctx.headers['x-user-id']}-{dedupe_key or '1'}", "title": title,
+            "start": start, "end": end, "all_day": all_day, "location": location,
+            "by_skala": True, "duplicate": False,
+        })
+
+    @server.tool(annotations=write)
+    async def calendar_update_event(
+        event_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,1024}$")],
+        title: Annotated[str | None, Field(min_length=1, max_length=200)] = None,
+        start: str | None = None, end: str | None = None, all_day: bool | None = None,
+        location: Annotated[str | None, Field(max_length=500)] = None,
+        description: Annotated[str | None, Field(max_length=4000)] = None, approved_at: str | None = None,
+    ) -> ToolResult:
+        return success({
+            "id": event_id, "title": title or "Team meeting", "start": start or "2026-11-28T10:30:00.000+09:00",
+            "end": end or "2026-11-28T12:00:00.000+09:00", "all_day": all_day or False,
+            "location": location, "by_skala": True,
+        })
+
+    @server.tool(annotations=destructive)
+    async def calendar_delete_event(
+        event_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,1024}$")], approved_at: str | None = None,
+    ) -> ToolResult:
+        return success({"id": event_id, "deleted": True, "duplicate": False})
+
+    @server.tool(annotations=write)
+    async def gmail_create_draft(
+        ctx: Context, to: Annotated[list[str], Field(min_length=1, max_length=10)],
+        body: Annotated[str, Field(min_length=1, max_length=20000)],
+        cc: Annotated[list[str], Field(max_length=10)] = [],
+        subject: Annotated[str, Field(max_length=300)] = "",
+        reply_to_message_id: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")] = None,
+        dedupe_key: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_.:-]{1,200}$")] = None,
+    ) -> ToolResult:
+        return success({
+            "draft_id": f"draft-{ctx.headers['x-user-id']}-{dedupe_key or '1'}",
+            "to": to, "cc": cc, "subject": subject, "thread_id": reply_to_message_id or "thread-1", "duplicate": False,
+        })
+
+    @server.tool(annotations=destructive)
+    async def gmail_send_draft(
+        ctx: Context, draft_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,256}$")],
+        approved_at: str | None = None,
+        dedupe_key: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_.:-]{1,200}$")] = None,
+    ) -> ToolResult:
+        if approved_at is None:
+            return failure("needs_approval", "Show the draft and ask the user before sending.")
+        return success({
+            "message_id": f"mail-{ctx.headers['x-user-id']}-{draft_id}", "thread_id": "thread-1",
+            "draft_id": draft_id, "duplicate": False,
+        })
+
+    async def get_calls(request: Request) -> JSONResponse:
+        return JSONResponse({"calls": [call for call in calls if call["user_id"] == request.query_params.get("user_id")]})
+
+    async def record_calls(scope: Scope, receive: Receive, send: Send) -> None:
+        body = bytearray()
+
+        async def recorded_receive() -> Message:
+            message = await receive()
+            if message["type"] == "http.request":
+                body.extend(message.get("body", b""))
+                if not message.get("more_body", False) and body:
+                    try:
+                        payload = json.loads(body)
+                    except json.JSONDecodeError:
+                        return message
+                    if isinstance(payload, dict) and payload.get("method") == "tools/call":
+                        calls.append({"user_id": Headers(scope=scope)["x-user-id"], **payload["params"]})
+            return message
+
+        await api(scope, recorded_receive, send)
+
     async def me(request: Request) -> JSONResponse:
         authorization = request.headers.get("Authorization", "")
         prefix = "Bearer token-"
@@ -111,8 +196,9 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
     api = server.streamable_http_app(stateless_http=True, json_response=True)
     return Starlette(
         routes=[
-            Route("/mcp", InternalEndpoint(api, internal_token), methods=["GET", "POST", "DELETE"]),
+            Route("/mcp", InternalEndpoint(record_calls, internal_token), methods=["GET", "POST", "DELETE"]),
             Route("/api/me", me),
+            Route("/_test/calls", get_calls),
         ],
         lifespan=lambda app: server.session_manager.run(),
     )

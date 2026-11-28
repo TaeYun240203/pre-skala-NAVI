@@ -163,7 +163,10 @@ async def test_remote_tools_keep_server_names() -> None:
     async with backend_url() as url, backend_server(url, "t1").session("u_1") as session:
         registry = ToolRegistry()
         names = await registry.add_server(session)
-    assert sorted(names) == ["calendar_list_events", "gmail_read", "gmail_search", "profile_get"]
+    assert sorted(names) == [
+        "calendar_create_event", "calendar_delete_event", "calendar_list_events", "calendar_update_event",
+        "gmail_create_draft", "gmail_read", "gmail_search", "gmail_send_draft", "profile_get",
+    ]
     assert {tool["name"] for tool in registry.model_tools()} == set(names)
     calendar = registry.get("calendar_list_events")
     assert calendar.server == "backend" and calendar.journal is False
