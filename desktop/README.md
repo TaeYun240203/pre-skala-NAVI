@@ -1,6 +1,6 @@
 # NAVI desktop
 
-The macOS app brings the same chat to a Mac. It also displays a view-only workspace and terminal, and lets the user respond to approval requests from a local executor.
+The macOS app brings the same chat to a Mac. It supports workspace screen interaction, terminal input, and approval requests from a local executor. In an input-capable terminal, press Return to submit a command or Ctrl+C to interrupt it. Older executors still provide terminal output.
 
 ## Install on another Mac
 

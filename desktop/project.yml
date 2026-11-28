@@ -16,6 +16,7 @@ targets:
       - path: ../shared/NaviAvatar/NaviAvatarAssets
         type: folder
         buildPhase: resources
+      - path: ../shared/TerminalInput
       - path: App
         excludes:
           - Resources/web

@@ -11,6 +11,9 @@ final class TerminalModel {
     private var machine = ScreenMachine()
     private var buffer = TerminalBuffer()
     private var ticket: String?
+    private var interactive = false
+    private var inputReady = false
+    var canInput: Bool { interactive && inputReady && renderDisplay == nil && display == .connected }
     private var session: URLSession?
     private var socket: URLSessionWebSocketTask?
     private var ticketTask: Task<Void, Never>?
@@ -76,10 +79,11 @@ final class TerminalModel {
         buffer.reset()
         text = ""
         ticketTask = Task { [weak self, api] in
-            let outcome = await api.ticket(for: .terminal)
+            let grant = await api.ticket(purpose: "terminal_input")
             guard !Task.isCancelled, let self, attempt == self.attempt else { return }
-            switch outcome {
+            switch grant.outcome {
             case .ticket(let value):
+                interactive = grant.interactive
                 ticket = value
                 drive { $0.ticketReceived(attempt) }
             case .stop(let reason):
@@ -94,7 +98,9 @@ final class TerminalModel {
 
     private func open(_ attempt: Int) {
         guard let endpoint = config.workspaceTerminalURL, let ticket else { return }
-        let url = endpoint.appending(queryItems: [URLQueryItem(name: "ticket", value: ticket)])
+        var query = [URLQueryItem(name: "ticket", value: ticket)]
+        if interactive { query.append(URLQueryItem(name: "interactive", value: "1")) }
+        let url = endpoint.appending(queryItems: query)
         let delegate = TerminalSocketDelegate { [weak self] event in
             self?.drive { $0.handle(event, attempt: attempt) }
         }
@@ -124,8 +130,24 @@ final class TerminalModel {
         }
     }
 
+    func sendInput(_ data: String) -> Bool {
+        guard canInput, let connection = socket, let packet = TerminalInput.frame(data) else { return false }
+        let sentAttempt = attempt
+        connection.send(.string(packet)) { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                guard let self, self.socket === connection else { return }
+                self.drive { $0.handle(.disconnect(clean: false), attempt: sentAttempt) }
+            }
+        }
+        return true
+    }
+
     private func receive(_ text: String) {
         switch TerminalIncoming.parse(text) {
+        case .ready(let enabled):
+            inputReady = enabled
+            return
         case .output(let chunk): buffer.append(chunk)
         case .reset: buffer.reset()
         case .other: return
@@ -134,6 +156,8 @@ final class TerminalModel {
     }
 
     private func unload() {
+        inputReady = false
+        interactive = false
         ticketTask?.cancel()
         ticketTask = nil
         deadline?.cancel()

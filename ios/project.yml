@@ -17,6 +17,7 @@ targets:
       - path: ../shared/NaviAvatar/NaviAvatarAssets
         type: folder
         buildPhase: resources
+      - path: ../shared/TerminalInput
       - App
       - Shared
       - path: WebPanel
