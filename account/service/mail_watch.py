@@ -12,6 +12,7 @@ from .workspace import KST, MAIL
 
 log = logging.getLogger(__name__)
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
+RETRY_STATUSES = {401, 403, 408, 429}  # auth or throttling: keep the cursor and resend later
 EXCLUDED = {"SENT", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "SPAM", "TRASH"}
 
 
@@ -63,9 +64,14 @@ class MailWatch:
 
         messages = []
         for message_id in sorted(candidates):
-            mail = read_api(f"{MAIL}/{message_id}", access, {
-                "format": "metadata", "metadataHeaders": ["From", "Subject"],
-            })
+            try:
+                mail = read_api(f"{MAIL}/{message_id}", access, {
+                    "format": "metadata", "metadataHeaders": ["From", "Subject"],
+                })
+            except GoogleFailure as error:
+                if error.status != 404:
+                    raise
+                continue  # deleted between the history read and this read
             labels = set(mail.get("labelIds", []))
             if not {"INBOX", "UNREAD"} <= labels or EXCLUDED.intersection(labels):
                 continue
@@ -98,7 +104,7 @@ class MailWatch:
                 return
             if 200 <= response.status_code < 300:
                 sent += 1
-            elif 400 <= response.status_code < 500:
+            elif 400 <= response.status_code < 500 and response.status_code not in RETRY_STATUSES:
                 log.warning("mail trigger rejected owner=%s", owner)
             else:
                 log.warning("mail delivery failed owner=%s sent=%s", owner, sent)

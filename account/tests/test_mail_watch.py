@@ -58,7 +58,8 @@ def mailbox(google_backend, monkeypatch):
             return google_reply(state.pages[int(params.get("pageToken", "0"))], state.history_status)
         assert url.startswith(f"{MAIL}/")
         assert kwargs["params"] == {"format": "metadata", "metadataHeaders": ["From", "Subject"]}
-        return google_reply(state.messages[url.rsplit("/", 1)[1]])
+        found = state.messages.get(url.rsplit("/", 1)[1])
+        return google_reply(found or {"error": {"code": 404}}, 200 if found else 404)
 
     def post(url, **kwargs):
         state.posts.append((url, kwargs))
@@ -285,3 +286,26 @@ def test_malformed_message_does_not_stop_next_owner(mailbox, caplog):
     warnings = [record for record in caplog.records if record.name == "service.mail_watch"]
     assert [record.args for record in warnings] == [(mailbox.owner, "KeyError")]
     assert all(record.exc_info is None for record in warnings)
+
+
+def test_message_deleted_before_metadata_read_is_skipped(mailbox):
+    mailbox.watch.save_cursor(mailbox.owner, "100")
+    mailbox.pages[0]["history"][0]["messagesAdded"].append({"message": {"id": "gone"}})
+
+    mailbox.watch.cycle()
+
+    assert [post[1]["json"]["message_id"] for post in mailbox.posts] == ["m1"]
+    assert cursor(mailbox) == "200"
+
+
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_auth_or_throttle_rejection_keeps_cursor(mailbox, status):
+    mailbox.watch.save_cursor(mailbox.owner, "100")
+    mailbox.replies = [status, 202]
+
+    mailbox.watch.cycle()
+    assert cursor(mailbox) == "100"
+    mailbox.watch.cycle()
+
+    assert len(mailbox.posts) == 2
+    assert cursor(mailbox) == "200"
