@@ -8,7 +8,7 @@ struct LiveCardView: View {
             HStack(spacing: Space.m) {
                 CharacterBadge(placement: .card)
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text("지금 곁에 있어요").font(.headline)
+                    Text((state.mode ?? .idle).headline).font(.headline)
                     if !state.situation.isEmpty {
                         Text(state.situation)
                             .font(.subheadline)
@@ -18,7 +18,7 @@ struct LiveCardView: View {
                 }
                 Spacer(minLength: 0)
             }
-            LiveBars(bars: state.bars)
+            if state.mode == .microphone { LiveBars(bars: state.bars) }
         }
     }
 }

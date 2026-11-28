@@ -5,14 +5,13 @@ import SkalaCore
 @MainActor
 final class LiveActivityController {
     private typealias Card = Activity<MrSkalaActivityAttributes>
-    private static let liveUpdateInterval: Duration = .seconds(2)
+    private static let staleAfter: TimeInterval = 30
 
     private let listening: ListeningController
     private let capture: AudioCapture
     private var activity: Card?
     private var activeScene = true
-    private var previousState = ListeningState.off
-    private var situation = ""
+    private var started = false
     private var timer: Task<Void, Never>?
 
     init(listening: ListeningController, capture: AudioCapture) {
@@ -22,35 +21,57 @@ final class LiveActivityController {
 
     func endLeftovers() {
         let leftovers = Card.activities
-        for card in leftovers { finish(card, situation: "") }
+        Task {
+            for card in leftovers { await card.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
+    func start() {
+        started = true
+        listeningChanged()
+    }
+
+    func stop() {
+        started = false
+        let card = activity
+        activity = nil
+        timer?.cancel()
+        timer = nil
+        if let card { Task { await card.end(nil, dismissalPolicy: .immediate) } }
     }
 
     func listeningChanged() {
-        let existing = currentActivity()
-        let newSituation = LiveCardRules.situation(listening.stateSummary)
-        let situationChanged = newSituation != situation
-        situation = newSituation
-        if listening.state != previousState {
-            previousState = listening.state
-            if listening.state == .listening {
-                startIfNeeded()
-            } else {
-                end()
-            }
+        guard started else { return }
+        guard let card = currentActivity() else {
+            startIfNeeded()
+            return
         }
-        if situationChanged, let existing, activity?.id == existing.id {
-            let content = makeContent()
-            Task { await existing.update(content) }
-        }
+        let mode = currentMode
+        let situation = LiveCardRules.situation(listening.stateSummary)
+        guard card.content.state.mode != mode || card.content.state.situation != situation else { return }
+        let content = makeContent()
+        Task { await card.update(content) }
     }
 
     func sceneBecameActive() {
         activeScene = true
-        startIfNeeded()
+        if let card = currentActivity() {
+            let content = makeContent()
+            Task { await card.update(content) }
+        } else {
+            startIfNeeded()
+        }
     }
 
     func sceneLeftActive() {
         activeScene = false
+    }
+
+    private var currentMode: LiveCardRules.Mode {
+        .init(
+            recording: listening.isRecording,
+            locationEnabled: listening.locationWanted && listening.locationPermission == .granted
+        )
     }
 
     private func currentActivity() -> Card? {
@@ -65,17 +86,17 @@ final class LiveActivityController {
     }
 
     private func startIfNeeded() {
-        guard activeScene, listening.state == .listening, currentActivity() == nil,
+        guard started, activeScene, currentActivity() == nil,
               ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         do {
             activity = try Card.request(attributes: MrSkalaActivityAttributes(),
                                         content: makeContent(), pushType: nil)
             timer = Task { [weak self] in
                 while !Task.isCancelled {
-                    do { try await Task.sleep(for: Self.liveUpdateInterval) } catch { return }
-                    guard let self, self.listening.state == .listening,
-                          let activity = self.currentActivity() else { return }
-                    await activity.update(self.makeContent())
+                    let interval: Duration = self?.listening.isRecording == true ? .seconds(2) : .seconds(10)
+                    do { try await Task.sleep(for: interval) } catch { return }
+                    guard let self, let card = self.currentActivity() else { return }
+                    await card.update(self.makeContent())
                 }
             }
         } catch {
@@ -84,27 +105,15 @@ final class LiveActivityController {
     }
 
     private func makeContent() -> ActivityContent<MrSkalaActivityAttributes.ContentState> {
-        let bars = ShotState.current == .liveIsland
-            ? ShotFixture.liveBars : LiveCardRules.bars(from: capture.takePeaks())
-        return ActivityContent(state: .init(situation: situation, bars: bars),
-                               staleDate: nil, relevanceScore: 0)
-    }
-
-    private func end() {
-        let current = currentActivity()
-        activity = nil
-        timer?.cancel()
-        timer = nil
-        if let current { finish(current, situation: situation) }
-    }
-
-    private func finish(_ activity: Card, situation: String) {
-        let content = ActivityContent(
-            state: MrSkalaActivityAttributes.ContentState(
-                situation: situation, bars: Array(repeating: 0, count: LiveCardRules.barCount)
-            ),
-            staleDate: nil
+        let mode = currentMode
+        var bars: [Int] = []
+        if mode == .microphone {
+            bars = ShotState.current == .liveIsland
+                ? ShotFixture.liveBars : LiveCardRules.bars(from: capture.takePeaks())
+        }
+        return ActivityContent(
+            state: .init(mode: mode, situation: LiveCardRules.situation(listening.stateSummary), bars: bars),
+            staleDate: Date.now.addingTimeInterval(Self.staleAfter)
         )
-        Task { await activity.end(content, dismissalPolicy: .immediate) }
     }
 }

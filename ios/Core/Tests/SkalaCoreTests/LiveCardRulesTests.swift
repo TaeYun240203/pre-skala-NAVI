@@ -2,6 +2,14 @@ import SkalaCore
 import XCTest
 
 final class LiveCardRulesTests: XCTestCase {
+    func testHeadlineUsesRecordingBeforeLocation() {
+        typealias Mode = LiveCardRules.Mode
+        XCTAssertEqual(Mode(recording: true, locationEnabled: true).headline, "함께 듣고 있어요")
+        XCTAssertEqual(Mode(recording: true, locationEnabled: false).headline, "함께 듣고 있어요")
+        XCTAssertEqual(Mode(recording: false, locationEnabled: true).headline, "지금 곁에 있어요")
+        XCTAssertEqual(Mode(recording: false, locationEnabled: false).headline, "함께하고 싶어요")
+    }
+
     private func pcm(_ samples: [Int16]) -> Data {
         Data(samples.flatMap { sample -> [UInt8] in
             let bits = UInt16(bitPattern: sample)

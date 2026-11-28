@@ -24,12 +24,18 @@ final class ListeningController {
 
     private(set) var state = ListeningState.off
     private(set) var stateSummary: String?
-    private(set) var isRecording = false
+    private(set) var isRecording = false {
+        didSet { if isRecording != oldValue { onListeningChanged?() } }
+    }
     private(set) var rejection: String?
     private(set) var micWanted: Bool
-    private(set) var locationWanted: Bool
+    private(set) var locationWanted: Bool {
+        didSet { if locationWanted != oldValue { onListeningChanged?() } }
+    }
     private(set) var micPermission = PermissionState.notAsked
-    private(set) var locationPermission = PermissionState.notAsked
+    private(set) var locationPermission = PermissionState.notAsked {
+        didSet { if locationPermission != oldValue { onListeningChanged?() } }
+    }
     var onListeningChanged: (() -> Void)?
 
     private var started = false

@@ -76,6 +76,8 @@ targets:
       - App/Design/Tokens.swift
       - App/Design/CharacterBadge.swift
       - App/Assets.xcassets
+    dependencies:
+      - package: SkalaCore
     configFiles:
       Debug: Local.xcconfig
       Release: Local.xcconfig

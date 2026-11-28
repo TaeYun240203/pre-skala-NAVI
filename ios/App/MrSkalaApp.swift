@@ -35,7 +35,7 @@ struct MrSkalaApp: App {
             }
             .task(id: model.login.isSignedIn && model.login.signupProfileField == nil) {
                 if ShotState.current == .liveIsland {
-                    model.live.sceneBecameActive()
+                    model.live.start()
                 } else if ShotState.current == nil, model.login.isSignedIn, model.login.signupProfileField == nil {
                     await model.start()
                 }
