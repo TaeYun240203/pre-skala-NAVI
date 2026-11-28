@@ -4,7 +4,7 @@
 `computer_input`); its calls wait up to 745 s, above the relay's own 735 s + 1 s cancel.
 `VAULT_MCP_URL` adds the vault (`vault_sites`, `browse`); `browse` waits up to 625 s, above
 the vault's 610 s, other vault tools keep the default limit. Unset URLs add nothing. Both
-servers get the turn's `X-User-Id` on every request, the relay also `X-Internal-Token` when
+servers get the turn's `X-User-Id` on every request, and also `X-Internal-Token` when
 `INTERNAL_TOKEN` is set; their tools are never journaled.
 """
 
@@ -56,11 +56,13 @@ class OptionalServer(McpServer):
 
 def optional_servers(settings: Settings) -> list[McpServer]:
     servers: list[McpServer] = []
+    headers = {"X-Internal-Token": settings.internal_token} if settings.internal_token else {}
     if settings.computer_mcp_url:
-        headers = {"X-Internal-Token": settings.internal_token} if settings.internal_token else {}
         servers.append(OptionalServer(
             COMPUTER_SERVER, settings.computer_mcp_url, call_timeout_s=COMPUTER_CALL_TIMEOUT_S, extra_headers=headers,
         ))
     if settings.vault_mcp_url:
-        servers.append(OptionalServer(VAULT_SERVER, settings.vault_mcp_url, tool_timeouts={"browse": VAULT_BROWSE_TIMEOUT_S}))
+        servers.append(OptionalServer(
+            VAULT_SERVER, settings.vault_mcp_url, tool_timeouts={"browse": VAULT_BROWSE_TIMEOUT_S}, extra_headers=headers,
+        ))
     return servers
