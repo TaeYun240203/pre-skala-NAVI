@@ -29,6 +29,8 @@ def body(change: dict) -> dict:
     if change.get("location"):
         at, lat, lng = change["location"]
         out["location"] = {"lat": lat, "lng": lng, "at": iso(at)}
+        if change.get("address"):
+            out["location"]["address"] = change["address"]
     return out
 
 

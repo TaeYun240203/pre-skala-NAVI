@@ -35,6 +35,7 @@ AOM이 건드린 공용 파일(이것뿐): `app/main.py`(import 1줄 + `include_
 ## 환경변수
 
 `DATABASE_URL`(필수), `AOM_WS_TOKEN`(필수), `HARNESS_TRIGGER_URL`(선택), `INTERNAL_TOKEN`(하네스 트리거 헤더 `X-Internal-Token`, 클러스터에서는 Secret `account-env`), `SONIOX_API_KEY`·`OPENAI_API_KEY`(없으면 `aom.config`에서 읽음).
+`NCP_MAPS_KEY_ID`·`NCP_MAPS_KEY`(역지오코딩, 없으면 `aom.config`에서 읽음; 관리자 입구로 설정 가능).
 
 ## 시험
 

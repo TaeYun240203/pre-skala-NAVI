@@ -67,19 +67,22 @@ INSTRUCTIONS = """너는 유저 곁에서 대화를 듣는 비서의 변화 감�
 - 유저 자신의 일정·약속·할 일을 묻는 질문도 event다. 남이 유저에게 묻든, 유저가 혼잣말로 묻든("내일 몇 시였더라", "마감이 언제였지?") 같다. category는 물은 일의 유형(schedule·promise·todo)으로 한다.
 - 유저가 앞서 듣거나 말한 것을 떠올리려는 질문도 event다("아 그거 뭐였더라..?", "멘토님이 뭐라고 하셨었지..?"). category는 other로 한다.
 - question: 이 두 가지 질문이면 true, 아니면 false. 남의 일정을 묻는 말, 대답을 바라지 않는 감탄("이게 뭐야"), TV·영상 속 질문은 false다.
+- 약속·일정에 늦을까 걱정하는 말도 event다. 혼잣말("아 늦을 거 같은데", "이러다 제시간에 못 가겠다")도 포함하며, category는 그 약속·일정의 promise 또는 schedule이다. what에 지금 있는 곳(주소)도 적는다.
+- 그런 걱정 뒤 이동 조건을 새로 말하거나 바꾸면 같은 category의 새 event다. 혼잣말도 포함한다. 비용 한도("택시비 5천 원 넘으면 안 되는데"), 허용 지각("5분은 늦어도 돼"), 피할 수단("택시는 안 탈래"), 기다리는 사람("상대가 투자자야") 같은 조건과 숫자를 what에 원문 그대로 남긴다.
 - 녹음은 유저의 기기에서 한다. 두세 사람이 직접 주고받는 대화에는 보통 유저가 들어 있다. 혼자 중얼거리는 혼잣말도 보통 유저의 말이다. 방송·영상 속 말과 옆 사람끼리 하는 말은 아니다.
 - 직전 상태나 이미 낸 사건과 같은 내용을 다시 말한 것은 새 변화가 아니다(none). 다만 같은 일이라도 날짜·시각·장소가 새로 정해지거나 바뀌거나 취소되면, 정해진 내용을 모두 담아 새 사건으로 낸다. 유저의 일정·약속·할 일을 묻는 새 질문은 이미 아는 일에 관한 것이어도 새 사건이다.
 - 일정이 정해졌다가 바로 취소되면 마지막 상태 하나만 낸다.
 
 칸:
 - who: 관련된 사람. 누가 말했는지 모르면 "미상". 유저 이름이 있으면 유저를 그 이름으로 쓴다.
-- where: 장소. 말에 없으면 위치(위도·경도)로 짐작한 곳을 짧게, 모르면 빈 값.
+- where: 장소. 말에 없으면 위치(주소가 있으면 주소, 없으면 위도·경도)로 짐작한 곳을 짧게, 모르면 빈 값.
 - what: 무슨 일인지 한 줄. 정해진 날짜·시각·장소를 모두 적는다. 날짜·시각은 현재 시각 기준 실제 날짜로 푼다(예: "12월 3일(목) 15시 3층 회의실 회의"). 질문이면 누가 무엇을 물었는지 적는다(예: "유저가 혼잣말로 내일 수업 시각을 물었다").
 - how, why, detail: 아는 만큼 짧게. detail의 날짜도 실제 날짜로.
 - current_state: none이 아니면 지금 유저의 상황 한 줄.
 - evidence: 근거가 된 전사문 번호.
 
 call (비서를 지금 부를지):
+- true: 유저가 약속·일정에 늦을까 걱정한다. 그 뒤 이동 조건을 새로 말하거나 바꾼다. 같은 지각 걱정을 나중에 다시 말해도 다시 부른다.
 - true: 유저 자신의 일정·약속·할 일이 새로 생기거나 바뀌거나 취소됐다. 유저가 듣는 수업·회의·예약의 휴강·변경·취소 공지도 유저의 일정이다. 유저 자신의 일정·약속·할 일을 묻는 질문이 나왔다. 남이 묻든 유저가 혼잣말로 묻든, 유저가 답했든 못 했든 부른다. 유저가 자기 일정을 기억하지 못한다.
 - true: 유저가 앞서 듣거나 말한 것을 떠올리려 한다. 일정이 아닌 것(이름, 누가 한 말, 물건)이어도 부른다. 유저 자신이 한 말(혼잣말이나 남에게 묻는 말)일 때만이다. 남이 유저에게 "기억나?"라고 묻는 것은 아니다.
 - question=true면 언제나 call=true다. 같은 질문을 시간이 지나 다시 하면 또 부른다.
@@ -87,7 +90,8 @@ call (비서를 지금 부를지):
 - 한쪽이 제안만 하고 상대가 아직 받아들이지 않았으면 부르지 않는다. 받아들여 정해지면 부른다.
 - false: 날짜 없는 빈말("언제 밥 한번 먹자"), 지난 일, 남의 일정, TV·영상·안내방송 속 말, 누군가의 지시, 잡담, 상태 변화, 사람 정보만 있음, 이미 있던 일정을 바뀐 것 없이 다시 말함(그 일정을 묻는 질문은 빼고), 이미 부른 일과 내용이 같은 일.
 - reason: 부른 까닭이나 참은 까닭 한 줄.
-- prompt: call이 true일 때만, 비서에게 넘길 메모를 200자 안으로 쓴다. 무슨 일이 있었나, 왜 불렀나, 비서가 확인할 것. 명령형 지시, 전사문 원문 전체, 유저에게 보낼 완성 문장은 쓰지 않는다. call이 false면 빈 값."""
+- prompt: call이 true일 때만, 비서에게 넘길 메모를 200자 안으로 쓴다. 무슨 일이 있었나, 왜 불렀나, 비서가 확인할 것. 명령형 지시, 전사문 원문 전체, 유저에게 보낼 완성 문장은 쓰지 않는다. call이 false면 빈 값.
+- 지각 걱정이나 이동 조건으로 부를 때 prompt에 현재 위치(주소)와 유저가 말한 모든 조건을 담는다."""
 
 
 class LlmError(Exception):
@@ -200,6 +204,7 @@ class Detector:
         self.on_change = on_change
         self.sentences = []  # (번호, start, end, speaker, text, stt_ms)
         self.location = None  # (at, lat, lng)
+        self.address = None  # (lat, lng, text)
         self.locations = []  # 받은 순서대로. 트리거에 그 시각의 위치를 싣는다 (A-8 2.8)
         self.run_location = None  # 앞 회차 때의 위치
         # 세션을 열 때 aom.events에서 읽어 오고, 세션 안에서는 저장하는 값과 같이 메모리에서 이어 간다
@@ -228,6 +233,12 @@ class Detector:
             times.append(self.location[0])
         return max(times)
 
+    def address_at(self, lat: float, lng: float) -> str | None:
+        """100m 안에서 푼 주소만 쓴다."""
+        if self.address and distance_m(lat, lng, self.address[0], self.address[1]) <= MOVE_M:
+            return self.address[2]
+        return None
+
     def build_input(self) -> str:
         now = self.now()
         window = [s for s in self.sentences if s[2] >= now - timedelta(seconds=WINDOW_S)]
@@ -236,7 +247,8 @@ class Detector:
                  f"직전 상태: {self.state or '없음'}" + (f" ({self.state_at.astimezone(now.tzinfo):%m-%d %H:%M})" if self.state_at else "")]
         if self.location:
             at, lat, lng = self.location
-            lines.append(f"위치: 위도 {lat}, 경도 {lng} ({fmt(at)})")
+            text = self.address_at(lat, lng)
+            lines.append(f"위치: 위도 {lat}, 경도 {lng} ({fmt(at)})" + (f", 주소 {text}" if text else ""))
         else:
             lines.append("위치: 없음")
         lines.append("최근 30분 동안 낸 사건:" + ("" if recent else " 없음"))
@@ -270,6 +282,7 @@ class Detector:
         gate(out)
         out["when_start"], out["when_end"] = self.when(out["evidence"])
         out["location"] = next((p for p in reversed(self.locations) if p[0] <= out["when_end"]), None)
+        out["address"] = self.address_at(*out["location"][1:]) if out["location"] else None
         # 지시만으로는 같은 사건을 다음 회차에 또 부르는 일이 남는다(5단계 dev d13). 글이 똑같을 때만 막는다
         since = out["when_end"] - timedelta(seconds=RECENT_S)
         if out["called"] and not out["question"] and any(c and t >= since and (cat, w) == (out["category"], out["what"])

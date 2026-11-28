@@ -38,6 +38,9 @@ spec:
             - secretRef:
                 name: harness-env
                 optional: true
+            - secretRef:
+                name: maps-credentials
+                optional: true
             - configMapRef:
                 name: harness-config
                 optional: true

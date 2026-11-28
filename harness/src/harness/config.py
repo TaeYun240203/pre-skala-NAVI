@@ -26,6 +26,10 @@ class Settings(BaseModel):
     internal_token: str | None = None
     computer_mcp_url: str | None = None
     vault_mcp_url: str | None = None
+    # Route tools (harness.adapters.maps): NAVER Cloud Maps and ODsay transit.
+    ncp_maps_key_id: str | None = None
+    ncp_maps_key: str | None = None
+    odsay_api_key: str | None = None
     max_steps: int = Field(default=12, gt=0)
     turn_timeout_s: float = Field(default=120, gt=0)
     max_tokens: int = Field(default=4096, gt=0)
@@ -41,6 +45,7 @@ class Settings(BaseModel):
         for name in (
             "chat_mcp_url", "backend_mcp_url", "backend_url",
             "computer_mcp_url", "vault_mcp_url", "internal_token",
+            "ncp_maps_key_id", "ncp_maps_key", "odsay_api_key",
         ):
             if name.upper() in os.environ:
                 values[name] = os.environ[name.upper()]

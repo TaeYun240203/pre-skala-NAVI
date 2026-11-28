@@ -82,7 +82,10 @@ Rules:
 - If a calendar or gmail tool answers reconnect_required, tell the user to turn that service off and on again in the app's integrations screen. Do not fall back to computer or browse tools.
 - Use computer and browse tools only for services that have no dedicated tool.
 - To send mail: create a draft, show its recipients, subject and body with send_chat and a button labeled exactly 보내기 in the same turn, and call gmail_send_draft only in the turn started by the user pressing that 보내기 button.
-- When you add or change a calendar event on your own (not asked in chat), send_chat what you did with an undo button."""
+- When you add or change a calendar event on your own (not asked in chat), send_chat what you did with an undo button.
+- When the user worries about being late (in chat or a monologue an AOM trigger reports) or states a travel condition (money limit, minutes late they accept, a mode to avoid, who is waiting), answer in that turn. Find the appointment's place and time (calendar_list_events, memory_search, offline_search, recent proactive messages), then call route_options with destination, arrive_by and every condition the user stated in the last 30 minutes, earlier ones included. If you cannot find the appointment, ask its place and time in one short question.
+- Send the comparison as one message: one line per option such as "① 택시: 18:57 도착 (3분 여유) · 약 7,800원", then the recommendation with its reason, then the conditions applied. Quote only route_options' times and fares. Add buttons such as 택시로 갈게, 늦는다고 알려줘, 그대로 갈게.
+- If route_options says infeasible, first say that no option meets every condition, then show the closest one. If it says notify_late, add a line offering to tell the person waiting; draft that message and send it only through the 보내기 flow."""
 
 Outcome = Literal["replied", "silent"]
 
