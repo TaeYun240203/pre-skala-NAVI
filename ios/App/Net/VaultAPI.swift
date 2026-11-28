@@ -19,6 +19,12 @@ struct VaultAPI {
         return try http.decode(VaultItem.self, from: response)
     }
 
+    func saveProfile(_ field: SignupProfileField, value: String) async throws {
+        let url = base.appending(path: "profile").appending(component: field.rawValue)
+        let body = try SkalaJSON.encoder().encode(["value": value])
+        _ = try await http.send("PUT", to: url, body: body, headers: .module)
+    }
+
     func delete(_ id: String) async throws {
         _ = try await http.send("DELETE", to: endpoint.appending(component: id), headers: .module)
     }

@@ -62,6 +62,17 @@ async def put_item(
     return items.to_public(row)
 
 
+@router.put("/v1/profile/{field}", status_code=204)
+async def put_profile(
+    field: str, request: Request, user_id: Annotated[str, Depends(app_user)]
+) -> Response:
+    body = await _read_body(request)
+    await items.put_profile(
+        state.pool, state.settings.vault_key, user_id, field, body.get("value")
+    )
+    return Response(status_code=204)
+
+
 @router.delete("/v1/items/{id}", status_code=204)
 async def delete_item(id: str, user_id: Annotated[str, Depends(app_user)]) -> Response:
     await items.delete_item(state.pool, user_id, id)

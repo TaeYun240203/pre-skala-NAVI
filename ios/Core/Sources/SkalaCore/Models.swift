@@ -65,13 +65,6 @@ public struct SendMessageBody: Codable {
         self.clientId = clientId
         self.replyTo = replyTo
     }
-
-    public static func nationalityAnswer(_ input: String) -> Self? {
-        let nationality = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !nationality.isEmpty, nationality.unicodeScalars.count <= 80,
-              nationality.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else { return nil }
-        return Self(text: "유저는 \(nationality) 국적입니다.", clientId: "13eb2756-c40f-4397-84cc-4758503d0d71")
-    }
 }
 
 public struct LoginResponse: Codable {

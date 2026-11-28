@@ -168,12 +168,15 @@ resolve_request "$site" -w '\n%{http_code}\n' |
 | 메서드 | 경로 | 호출 주체 | 배포 시 접근 범위 |
 | --- | --- | --- | --- |
 | GET, PUT | `/vault/v1/items` | 앱 | 공개 |
+| PUT | `/vault/v1/profile/{field}` | 앱 | 공개 |
 | DELETE | `/vault/v1/items/{id}` | 앱 | 공개 |
 | POST | `/vault/v1/resolve` | 워크스페이스 브라우저 에이전트 | 공개 |
 | POST | `/vault/mcp` | 하네스 | 클러스터 내부 |
 | GET | `/vault/health` | 상태 검사 | 클러스터 내부 |
 | GET | `/api/me` | 볼트가 계정 서비스에 사용자 확인을 요청 | 클러스터 내부 (`http://account`) |
 | POST | `/computer/browse` | 볼트가 중계에 작업을 요청. main에 아직 없어 로컬에서는 가짜 중계 | 클러스터 내부 |
+
+가입 중 입력한 `nationality`, `name`, `age`, `phone`, `occupation`은 같은 사용자 인증으로 `PUT /vault/v1/profile/{field}`에 문자열 `value`를 보내 저장합니다. 나이는 0~130 사이의 정수 문자열입니다. 성공하면 `204`를 반환합니다. 사용자별로 각 필드를 한 항목으로 암호화해 보관합니다. 항목 목록에는 이름과 종류를 표시하고 값은 가립니다.
 
 ## 배포
 

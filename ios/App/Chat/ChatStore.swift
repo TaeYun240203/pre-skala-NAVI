@@ -226,15 +226,11 @@ final class ChatStore {
         errorText = nil
     }
 
-    func sendNationality(_ body: SendMessageBody) async throws {
+    func sendSignupAnswer(_ body: SendMessageBody) async throws {
         guard canUseNetwork else { throw CancellationError() }
-        do {
-            let sent = try await api.send(body)
-            guard canUseNetwork else { throw CancellationError() }
-            timeline.merge([sent])
-        } catch HTTPError.status(409, _) {
-            // This fixed ID is scoped to one user, so a conflict means an earlier answer reached chat.
-        }
+        let sent = try await api.send(body)
+        guard canUseNetwork else { throw CancellationError() }
+        timeline.merge([sent])
     }
 
     private func beginSend(_ message: PendingSend) {

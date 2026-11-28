@@ -125,20 +125,38 @@ final class MessagesCodingTests: XCTestCase {
         XCTAssertNil(schedules[1].nextAt)
     }
 
-    func testNewAccountSignalAndNationalityMessage() throws {
+    func testNewAccountSignal() throws {
         for isNewUser in [true, false] {
             let login = try decode(LoginResponse.self, """
             {"access_token":"demo","expires_at":"\(time)","is_new_user":\(isNewUser),"user":{"user_id":"u_1","name":"민지"}}
             """)
             XCTAssertEqual(login.isNewUser, isNewUser)
         }
-        let answer = try XCTUnwrap(SendMessageBody.nationalityAnswer(" 대한민국 "))
-        XCTAssertEqual(answer.text, "유저는 대한민국 국적입니다.")
-        XCTAssertNotNil(UUID(uuidString: answer.clientId))
-        XCTAssertEqual(SendMessageBody.nationalityAnswer("캐나다")?.clientId, answer.clientId)
-        XCTAssertNil(SendMessageBody.nationalityAnswer(" \n "))
-        XCTAssertNil(SendMessageBody.nationalityAnswer("대한민국\n캐나다"))
-        XCTAssertNil(SendMessageBody.nationalityAnswer(String(repeating: "가", count: 81)))
+    }
+
+    func testSignupProfileOrderValidationAndTriggerMessages() throws {
+        let fields = SignupProfileField.allCases
+        XCTAssertEqual(fields, [.nationality, .name, .age, .phone, .occupation])
+        XCTAssertEqual(fields.compactMap(\.next), Array(fields.dropFirst()))
+        let inputs = [" 대한민국 ", "김 나비", "027", "+82 10-0000-0000", "교사"]
+        let definitions = [
+            "유저는 대한민국 국적입니다.", "유저의 이름은 김 나비입니다.", "유저의 나이는 만 27세입니다.",
+            "유저의 전화번호는 +82 10-0000-0000입니다.", "유저의 직업은 교사입니다."
+        ]
+        var clientIds = Set<String>()
+        for (index, field) in fields.enumerated() {
+            let normalized = try XCTUnwrap(field.normalized(inputs[index]))
+            let answer = field.message(for: normalized)
+            XCTAssertEqual(answer.text, definitions[index])
+            XCTAssertLessThanOrEqual(answer.clientId.count, 64)
+            XCTAssertTrue(clientIds.insert(answer.clientId).inserted)
+            XCTAssertEqual(field.message(for: normalized).clientId, answer.clientId)
+            XCTAssertNil(field.normalized(" \n "))
+            XCTAssertNil(field.normalized("가\n나"))
+        }
+        XCTAssertNil(SignupProfileField.age.normalized("131"))
+        XCTAssertNil(SignupProfileField.age.normalized("+1"))
+        XCTAssertNil(SignupProfileField.nationality.normalized(String(repeating: "가", count: 81)))
     }
 
     func testSlackIntegrationAndCallback() throws {
