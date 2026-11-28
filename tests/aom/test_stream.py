@@ -81,8 +81,9 @@ def fake_ask(monkeypatch):
 
 
 def no_change(**over):
+    call = over.pop("call", False)  # 부를지는 verdict에서 나온다
     out = {k: "" for k in detect.SCHEMA["properties"]}
-    out.update(call=False, kind="none", category="other", evidence=[])
+    out.update(verdict="user_schedule" if call else "nothing_new", kind="none", category="other", evidence=[])
     out.update(over)
     return out
 

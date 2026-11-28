@@ -15,7 +15,9 @@ T0 = datetime(2026, 11, 28, 12, 40, tzinfo=KST)  # 토요일
 
 
 def change(**over):
-    out = {"call": False, "kind": "none", "category": "other", "what": "", "evidence": [], "prompt": ""}
+    call = over.pop("call", False)  # 부를지는 verdict에서 나온다
+    out = {"verdict": "user_schedule" if call else "nothing_new", "kind": "none", "category": "other", "what": "",
+           "evidence": [], "prompt": ""}
     out.update(over)
     return out
 
@@ -59,10 +61,11 @@ def test_passes_long(text):
     assert passes(text)
 
 
-def test_schema_first_key_call():
+def test_schema_first_key_verdict():
     props = detect.SCHEMA["properties"]
     # 판단에 쓰는 칸과 트리거에 실을 메모만. 나머지는 fill
-    assert list(props) == ["call", "kind", "category", "what", "evidence", "prompt"]
+    assert list(props) == ["verdict", "kind", "category", "what", "evidence", "prompt"]
+    assert props["verdict"]["enum"] == list(detect.CALL_VERDICTS) + list(detect.HOLD_VERDICTS)
     assert props["kind"]["enum"] == ["none", "state", "event"]
     assert props["category"]["enum"] == ["schedule", "promise", "person", "todo", "other"]
     assert detect.SCHEMA["required"] == list(props)
@@ -134,7 +137,8 @@ def test_round_none(asked):
     assert run(d.round()) is None
 
 
-@pytest.mark.parametrize("reply", [RuntimeError("타임아웃"), change(kind="event", category="birthday"), {"call": True}])
+@pytest.mark.parametrize("reply", [RuntimeError("타임아웃"), change(kind="event", category="birthday"), {"verdict": "user_todo"},
+                                   change(verdict="maybe")])
 def test_round_failure(asked, reply):
     d = Detector(None)
     d.add(T0, T0 + timedelta(seconds=1), "1", "그냥 잡담입니다")
@@ -277,7 +281,7 @@ def test_warm_without_key(monkeypatch):
     ("event", "todo", False, False),
 ])
 def test_gate(kind, category, call, called):
-    out = detect.gate(change(call=call, kind=kind, category=category) | {"reason": ""})
+    out = detect.gate(change(call=call, kind=kind, category=category) | {"reason": "", "call": call})
     assert out["called"] is called
     in_mvp = kind == "event" and category in detect.MVP_CATEGORIES
     assert out["reason"] == ("" if in_mvp else "MVP 기준 밖")
@@ -377,7 +381,7 @@ def test_ask_stops_at_none(monkeypatch):
 
     def handler(request):
         body = sse(
-            {"type": "response.output_text.delta", "delta": '{"call":false,"kind":"no'},
+            {"type": "response.output_text.delta", "delta": '{"verdict":"not_decided","kind":"no'},
             {"type": "response.output_text.delta", "delta": 'ne","category":"ot'},  # completed는 오지 않았다
         )
         return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
@@ -425,7 +429,7 @@ def fill_change():
 def test_fill(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     seen = {}
-    out = {"reason": "휴강 공지", "who": "교수", "where": "강의실", "how": "", "why": "", "detail": "",
+    out = {"who": "교수", "where": "강의실", "how": "", "why": "", "detail": "",
            "current_state": "강의를 듣는 중"}
 
     def handler(request):
@@ -445,7 +449,7 @@ def test_fill(monkeypatch):
     assert "service_tier" not in b  # 채우기는 급하지 않다. 보통 등급
     assert "비서를 불렀다" in b["input"]
     quiet = fill_change() | {"called": False, "reason": detect.OUT_OF_MVP}
-    run(detect.fill(quiet, "회차 입력"))  # 부르지 않은 사건도 채운다. 미리 정한 까닭은 그대로
+    run(detect.fill(quiet, "회차 입력"))  # 부르지 않은 사건도 채운다. 까닭은 판정에서 정해져 채우지 않는다
     assert "비서를 부르지 않았다" in seen["body"]["input"]
     assert (quiet["who"], quiet["reason"]) == ("교수", detect.OUT_OF_MVP)
 
