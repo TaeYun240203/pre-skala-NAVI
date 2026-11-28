@@ -130,6 +130,30 @@ async def recent_proactive(connection: asyncpg.Connection, user_id: str, *, now:
     )
 
 
+async def answered_message(connection: asyncpg.Connection, user_id: str, reply_to: int | None, *, now: datetime) -> asyncpg.Record | None:
+    """The message of ours a chat message answers: the one it replies to, else our last one in the 15 minutes before."""
+    if reply_to is not None:
+        return await connection.fetchrow("SELECT * FROM harness.outbox WHERE user_id=$1 AND message_id=$2", user_id, reply_to)
+    return await connection.fetchrow(
+        """SELECT * FROM harness.outbox WHERE user_id=$1 AND at <= $2 AND at >= $2 - interval '15 minutes'
+           ORDER BY at DESC, message_id DESC LIMIT 1""",
+        user_id, now,
+    )
+
+
+async def save_route(connection: asyncpg.Connection, user_id: str, at: datetime, route: dict) -> None:
+    await connection.execute(
+        """INSERT INTO harness.routes (user_id, at, route) VALUES ($1, $2, $3::jsonb)
+           ON CONFLICT (user_id) DO UPDATE SET at = EXCLUDED.at, route = EXCLUDED.route""",
+        user_id, at, json.dumps(route, ensure_ascii=False),
+    )
+
+
+async def latest_route(connection: asyncpg.Connection, user_id: str, *, since: datetime) -> dict | None:
+    route = await connection.fetchval("SELECT route FROM harness.routes WHERE user_id=$1 AND at >= $2", user_id, since)
+    return json.loads(route) if route is not None else None
+
+
 async def create_schedule(connection: asyncpg.Connection, user_id: str, title: str, task: str, repeat: str, next_at: datetime, *, created_from: int | None = None) -> asyncpg.Record:
     return await connection.fetchrow(
         """INSERT INTO harness.schedules (user_id,title,task,repeat,next_at,created_from)

@@ -286,3 +286,19 @@ async def test_me_request_headers(pool: asyncpg.Pool, internal_token: str | None
         "method": "GET", "authorization": ["Bearer token-u_1"],
         "x-internal-token": [internal_token] if internal_token else [], "x-user-id": [],
     }]
+
+
+async def test_latest_route_for_the_map(pool: asyncpg.Pool) -> None:
+    route = {"at": "2026-11-28T12:40:00.000+09:00", "recommended": "o1",
+             "options": [{"id": "o1", "label": "택시", "path": [[37.4979, 127.0276], [37.5088, 127.0631]]}]}
+    async with fake_backend() as url, harness(url) as (client, _):
+        none = await client.get("/harness/v1/route", headers=U1)
+        async with pool.acquire() as connection:
+            await store.save_route(connection, "u_1", NOW - timedelta(minutes=1), route)
+            await store.save_route(connection, "u_2", NOW - timedelta(hours=7), route)
+        mine = await client.get("/harness/v1/route", headers=U1)
+        stale = await client.get("/harness/v1/route", headers=U2)
+        anonymous = await client.get("/harness/v1/route")
+    for response, status in ((none, 404), (stale, 404), (anonymous, 401)):
+        assert_harness_error(response, status)
+    assert mine.status_code == 200 and mine.json() == route

@@ -6,6 +6,7 @@ import httpx
 import pytest
 from test_aom_tools import add_location, aom_schema, ctx  # noqa: F401  (aom_schema is a fixture)
 
+from harness import store
 from harness.adapters import maps
 from harness.config import Settings
 from harness.domain import KST
@@ -20,15 +21,26 @@ STATIONS = {"result": {"station": [
     {"stationName": "삼성", "x": 127.0631, "y": 37.5088, "laneName": "수도권 2호선"},
 ]}}
 TRANSIT = {"result": {"path": [
-    {"pathType": 1, "info": {"totalTime": 22, "payment": 1400, "busTransitCount": 0, "subwayTransitCount": 1, "totalWalk": 300},
-     "subPath": [{"trafficType": 3}, {"trafficType": 1, "lane": [{"name": "수도권 2호선"}], "startName": "강남", "endName": "삼성"}]},
-    {"pathType": 2, "info": {"totalTime": 35, "payment": 1500, "busTransitCount": 1, "subwayTransitCount": 0, "totalWalk": 200},
-     "subPath": [{"trafficType": 2, "lane": [{"busNo": "146"}], "startName": "강남역", "endName": "삼성역"}]},
+    {"pathType": 1, "info": {"totalTime": 12, "payment": 1400, "busTransitCount": 0, "subwayTransitCount": 1, "totalWalk": 300},
+     "subPath": [{"trafficType": 3, "sectionTime": 4},
+                 {"trafficType": 1, "lane": [{"name": "수도권 2호선"}], "startName": "강남", "endName": "삼성",
+                  "startID": 222, "endID": 219, "sectionTime": 5, "intervalTime": 6,
+                  "passStopList": {"stations": [{"x": 127.0276, "y": 37.498}, {"x": 127.0364, "y": 37.5006}, {"x": 127.0631, "y": 37.5088}]}},
+                 {"trafficType": 3, "sectionTime": 3}]},
+    {"pathType": 2, "info": {"totalTime": 17, "payment": 1500, "busTransitCount": 1, "subwayTransitCount": 0, "totalWalk": 200},
+     "subPath": [{"trafficType": 3, "sectionTime": 2},
+                 {"trafficType": 2, "lane": [{"busNo": "146", "busID": 100}], "startName": "강남역", "endName": "삼성역",
+                  "sectionTime": 14, "intervalTime": 12},
+                 {"trafficType": 3, "sectionTime": 1}]},
     {"pathType": 1, "info": {"totalTime": 30, "payment": 1400, "busTransitCount": 0, "subwayTransitCount": 2, "totalWalk": 100},
      "subPath": []},
 ]}}
+SCHEDULE = {"result": {"notificationCode": 0, "path": [{"info": {"departureTime": "18:41:00", "arrivalTime": "18:46:00"}}]}}
+BUS_LINE = {"result": {"busNo": "146", "busFirstTime": "04:00", "busLastTime": "22:40", "busInterval": "12", "bus_Interval_Sun": "10"}}
+QUOTA = {"error": [{"code": "429", "message": "Daily quota exceeded"}]}
 DRIVING = {"code": 0, "route": {"trafast": [{
     "summary": {"distance": 4300, "duration": 720000, "taxiFare": 7800},
+    "path": [[127.0276, 37.4979], [127.04, 37.5], [127.0631, 37.5088]],
     "section": [{"name": "테헤란로", "congestion": 3}, {"name": "영동대로", "congestion": 1}],
 }]}}
 
@@ -37,6 +49,7 @@ class FakeMaps:
     def __init__(self, **overrides) -> None:
         self.replies = {
             "/v1/api/searchStation": (200, STATIONS), "/v1/api/searchPubTransPathT": (200, TRANSIT),
+            "/v1/api/subwayPathSchedule": (200, SCHEDULE), "/v1/api/busLaneDetail": (200, BUS_LINE),
             "/map-direction/v1/driving": (200, DRIVING),
             "/map-geocode/v2/geocode": (200, {"addresses": [
                 {"roadAddress": "서울특별시 송파구 올림픽로 300 롯데월드타워", "x": "127.1025", "y": "37.5126"}]}),
@@ -52,11 +65,16 @@ class FakeMaps:
         return dict(next(r for r in self.requests if r.url.path == path).url.params)
 
 
-def registry_with(pool, fake: FakeMaps, keys: maps.Keys = KEYS) -> ToolRegistry:
+def registry_with(pool, fake: FakeMaps, keys: maps.Keys = KEYS, now: datetime = T0) -> ToolRegistry:
     registry = ToolRegistry()
-    handler = maps.make_route_options(pool, keys, lambda: T0, transport=httpx.MockTransport(fake))
+    handler = maps.make_route_options(pool, keys, lambda: now, transport=httpx.MockTransport(fake))
     registry.add(ToolSpec("route_options", "", maps.ROUTE_OPTIONS_SCHEMA, handler))
     return registry
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache():
+    maps.CACHE.clear()
 
 
 @pytest.fixture
@@ -95,13 +113,23 @@ async def test_from_gps_taxi_is_the_only_on_time_option(gangnam):
     taxi, subway, bus = result.data["options"]
     assert (taxi["minutes"], taxi["cost_won"], taxi["late_min"]) == (15, 7800, 0)
     assert taxi["arrive_at"] == "2026-11-29T18:45:00.000+09:00" and "테헤란로" in taxi["detail"]
-    assert (subway["late_min"], subway["cost_won"], bus["late_min"]) == (7, 1400, 20)
-    assert "수도권 2호선 강남→삼성" in subway["detail"] and "146번 버스" in bus["detail"]
+    assert (subway["minutes"], subway["late_min"], subway["cost_won"]) == (19, 4, 1400)  # walk 4, train 18:41-18:46, walk 3
+    assert (bus["minutes"], bus["late_min"]) == (22, 7)  # walk 2, half the Sunday headway, ride 14, walk 1
+    assert subway["detail"].startswith("수도권 2호선 강남 18:41 출발 → 삼성 18:46 도착")
+    assert bus["detail"].startswith("146번 버스 강남역→삼성역 (배차 10분, 평균 기다림 5분)")
+    assert fake.params("/v1/api/subwayPathSchedule") == {"SID": "222", "EID": "219", "MODE": "1", "DAY": "3", "TIME": "1834", "apiKey": "od"}
     assert picked(result) == "택시" and not result.data["notify_late"] and not result.data["infeasible"]
     assert fake.params("/map-direction/v1/driving") == {"start": "127.0276,37.4979", "goal": "127.0631,37.5088", "option": "trafast"}
     assert fake.params("/v1/api/searchStation")["stationName"] == "삼성"
     driving = next(r for r in fake.requests if r.url.path == "/map-direction/v1/driving")
     assert driving.headers["x-ncp-apigw-api-key-id"] == "id" and driving.headers["x-ncp-apigw-api-key"] == "key"
+    assert all("path" not in row for row in result.data["options"])  # lines go to the app, not to the model
+    async with gangnam.acquire() as connection:
+        saved = await store.latest_route(connection, "u_1", since=T0)
+    lines = {row["label"]: row["path"] for row in saved["options"]}
+    assert saved["recommended"] == result.data["recommended"] and saved["destination"]["lat"] == 37.5088
+    assert lines["택시"] == [[37.4979, 127.0276], [37.5, 127.04], [37.5088, 127.0631]]
+    assert lines["지하철"] == [[37.4979, 127.0276], [37.498, 127.0276], [37.5006, 127.0364], [37.5088, 127.0631], [37.5088, 127.0631]]
 
 
 async def test_conditions_move_the_recommendation(gangnam):
@@ -134,10 +162,27 @@ async def test_one_source_failing_keeps_the_others(gangnam):
     result = await options(registry_with(gangnam, FakeMaps(**{"/map-direction/v1/driving": (500, {})})))
     assert labels(result) == ["지하철", "버스"] and result.data["notify_late"]
     assert any(note.startswith("택시: MapsError") for note in result.data["notes"])
+    maps.CACHE.clear()
     nothing = FakeMaps(**{"/map-direction/v1/driving": (500, {}),
                           "/v1/api/searchPubTransPathT": (200, {"error": [{"code": "-99", "message": "검색결과가 없습니다."}]})})
     failed = await options(registry_with(gangnam, nothing))
     assert failed.is_error and failed.text.startswith("maps_unavailable")
+
+
+async def test_timetable_at_night_and_without_quota(gangnam):
+    night = T0.replace(hour=1, minute=30)
+    first_train = {"result": {"path": [{"info": {"departureTime": "05:31:00", "arrivalTime": "05:36:00"}}]}}
+    result = await registry_with(gangnam, FakeMaps(**{"/v1/api/subwayPathSchedule": (200, first_train)}), now=night).dispatch(
+        ctx(), "route_options", {"destination": "삼성역", "origin": "37.4979,127.0276"})
+    excluded = {row["label"]: row["excluded"] for row in result.data["options"]}
+    assert excluded["지하철"] == ["지금은 운행하지 않음 (첫차 05:31)"] and excluded["버스"] == ["지금은 운행하지 않음 (첫차 04:00)"]
+    assert picked(result) == "택시"
+    guessed = await options(registry_with(gangnam, FakeMaps(**{"/v1/api/subwayPathSchedule": (200, QUOTA)})))
+    subway = next(row for row in guessed.data["options"] if row["label"] == "지하철")
+    assert subway["minutes"] == 15 and "시간표를 못 받아" in subway["detail"]  # walk 4 + half headway 3 + ride 5 + walk 3
+    maps.CACHE.clear()
+    blocked = await options(registry_with(gangnam, FakeMaps(**{"/v1/api/searchPubTransPathT": (200, QUOTA)})))
+    assert labels(blocked) == ["택시"] and any("하루 호출 한도" in note for note in blocked.data["notes"])
 
 
 async def test_without_location_or_bad_arguments(aom_schema):  # noqa: F811

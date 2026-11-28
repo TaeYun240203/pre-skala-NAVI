@@ -11,8 +11,9 @@ NAVI의 두뇌 역할을 하는 독립 서비스다. 채팅 서버와 AOM이 보
 | 트리거 입구 (클러스터 안) | `http://harness/harness/v1/triggers` | 채팅 서버, AOM (AOM은 `HARNESS_TRIGGER_URL`에 이 값을 넣는다). `X-Internal-Token` 필요 |
 | 상태 확인 (클러스터 안) | `http://harness/harness/health` | 쿠버네티스 readiness probe |
 | 예약 API (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/schedules` | iPhone/Mac 앱 (`access_token`으로 유저 확인) |
+| 최근 경로 (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/route` | iPhone 앱 지도. 6시간 안의 마지막 `route_options` 비교와 수단마다의 선(`[위도, 경도]`). 없으면 `404`. 인증은 예약 API와 같다 |
 
-Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으로 넘긴다. 공용 인그레스에는 `/harness/v1/schedules` 경로만 연다. 트리거 입구를 공개 주소로 부르면 `404`가 돌아오는데, 공용 인그레스가 이 경로를 하네스로 넘기지 않아 스타터 앱이 답하기 때문이다. 하네스 자신도 계정 모듈과 같은 규칙으로 `X-Amz-Cf-Id` 헤더가 붙은 요청에는 `404`를 준다. 그 다음 트리거 입구는 `X-Internal-Token` 헤더가 정확히 하나이고 `INTERNAL_TOKEN`과 같은지 본다. 없거나, 틀리거나, 두 번 오거나, 하네스에 `INTERNAL_TOKEN`이 없으면 `401`과 `{"detail":"internal token required"}`를 주고 트리거를 남기지 않는다. 이 검사는 `X-User-Id` 검사보다 먼저다. 상태 확인은 이 헤더를 보지 않는다. 공용 인그레스가 이 경로를 열지 않을 뿐이고, 파드에 닿는 요청이면 누구에게나 정상일 때 `200`을 돌려준다. 예약 API가 인증에 실패하면 본문에 `"service": "harness"`를 함께 넣어, 공개 주소에서 확인할 때 nginx나 스타터 앱의 401과 구별되게 한다.
+Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으로 넘긴다. 공용 인그레스에는 `/harness/v1/schedules`와 `/harness/v1/route` 경로만 연다. 트리거 입구를 공개 주소로 부르면 `404`가 돌아오는데, 공용 인그레스가 이 경로를 하네스로 넘기지 않아 스타터 앱이 답하기 때문이다. 하네스 자신도 계정 모듈과 같은 규칙으로 `X-Amz-Cf-Id` 헤더가 붙은 요청에는 `404`를 준다. 그 다음 트리거 입구는 `X-Internal-Token` 헤더가 정확히 하나이고 `INTERNAL_TOKEN`과 같은지 본다. 없거나, 틀리거나, 두 번 오거나, 하네스에 `INTERNAL_TOKEN`이 없으면 `401`과 `{"detail":"internal token required"}`를 주고 트리거를 남기지 않는다. 이 검사는 `X-User-Id` 검사보다 먼저다. 상태 확인은 이 헤더를 보지 않는다. 공용 인그레스가 이 경로를 열지 않을 뿐이고, 파드에 닿는 요청이면 누구에게나 정상일 때 `200`을 돌려준다. 예약 API가 인증에 실패하면 본문에 `"service": "harness"`를 함께 넣어, 공개 주소에서 확인할 때 nginx나 스타터 앱의 401과 구별되게 한다.
 
 ## 환경변수
 

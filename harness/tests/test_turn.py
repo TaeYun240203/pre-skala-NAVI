@@ -212,6 +212,19 @@ async def test_recent_proactive_is_passed_for_aom(pool: asyncpg.Pool) -> None:
     assert "recent-nudge-5521" not in json.dumps(chat_llm.requests[0], ensure_ascii=False)
 
 
+async def test_chat_turn_sees_the_message_it_answers(pool: asyncpg.Pool) -> None:
+    async with pool.acquire() as connection:
+        await store.add_outbox(connection, "u_1", 7, "proactive", "t_0", "where-to-4410", NOW - timedelta(minutes=5))
+        await store.add_outbox(connection, "u_1", 6, "proactive", "t_0", "older-4411", NOW - timedelta(minutes=40))
+    typed, pressed = ScriptedLLM([reply()]), ScriptedLLM([reply()])
+    await asyncio.wait_for(turn(pool, typed, [])(await start_turn(pool, CHAT)), BOUND)
+    button = CHAT | {"message_id": 129, "source": "button", "reply_to": 6}
+    await asyncio.wait_for(turn(pool, pressed, [])(await start_turn(pool, button)), BOUND)
+    typed_text, pressed_text = json.dumps(typed.requests[0], ensure_ascii=False), json.dumps(pressed.requests[0], ensure_ascii=False)
+    assert "where-to-4410" in typed_text and "older-4411" not in typed_text
+    assert "older-4411" in pressed_text and "where-to-4410" not in pressed_text
+
+
 async def test_step_limit_is_error(pool: asyncpg.Pool) -> None:
     # Given a model that never stops calling tools, a two-step limit and an open chat session.
     ctx = await start_turn(pool)

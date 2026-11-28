@@ -1,4 +1,4 @@
-"""Public schedule API for the app, authenticated with the app's access_token (C §4)."""
+"""Public API for the app (schedules, latest route), authenticated with the app's access_token (C §4)."""
 
 import asyncio
 import json
@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
 from harness import store
+from harness.adapters.maps import ROUTE_KEEP
 from harness.domain import KST
 from harness.scheduler import next_occurrence, schedule_item
 
@@ -175,3 +176,17 @@ async def delete_schedule(request: Request, schedule_id: str, user_id: AppUser) 
     log.info("schedule deleted user_id=%s schedule_id=%s", user_id, schedule_id)
     _wake(request)
     return Response(status_code=204)
+
+
+@router.get("/harness/v1/route")
+async def latest_route(request: Request, user_id: AppUser) -> dict:
+    """The last route_options comparison of the past ROUTE_KEEP, with each option's line, for the app's map."""
+    try:
+        async with _pool(request).acquire(timeout=5) as connection:
+            route = await store.latest_route(connection, user_id, since=_now(request) - ROUTE_KEEP)
+    except DB_ERRORS as error:
+        log.warning("route read failed user_id=%s: %s", user_id, type(error).__name__)
+        raise ScheduleApiError(503, "Database unavailable") from error
+    if route is None:
+        raise ScheduleApiError(404, "No route")
+    return route
