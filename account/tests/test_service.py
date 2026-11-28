@@ -1,7 +1,9 @@
 import base64
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
+from threading import Barrier
 
 import pytest
 import requests
@@ -50,6 +52,30 @@ def test_dev_login_same_name_is_same_user(backend):
     assert one["user"]["user_id"] == two["user"]["user_id"]
     assert one["access_token"] != two["access_token"]
     assert other["user"]["user_id"] != one["user"]["user_id"]
+    assert [one["is_new_user"], two["is_new_user"], other["is_new_user"]] == [
+        True, False, True
+    ]
+
+
+@pytest.mark.parametrize("subject", [None, "google-1"])
+def test_concurrent_sign_in_reports_one_new_user(tmp_path, subject):
+    store = Store("sqlite:///" + str(tmp_path / "account.db"))
+    ready = Barrier(2)
+
+    def sign_in():
+        ready.wait(timeout=5)
+        return store.sign_in("Tester", subject=subject)
+
+    try:
+        store.prepare()
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(sign_in) for _ in range(2)]
+            one, two = [future.result() for future in futures]
+        assert one["user"]["user_id"] == two["user"]["user_id"]
+        assert one["access_token"] != two["access_token"]
+        assert sorted([one["is_new_user"], two["is_new_user"]]) == [False, True]
+    finally:
+        store.engine.dispose()
 
 
 def test_session_isolation_and_logout(backend):
@@ -113,7 +139,7 @@ def test_google_login_validates_token_audience(backend, monkeypatch):
 
     monkeypatch.setattr(requests.Session, "request", certs)
 
-    def login(audience):
+    def login(audience, name="Tester"):
         now = int(time.time())
         token = jwt.encode(
             crypt.RSASigner(key, key_id="local-key"),
@@ -123,7 +149,7 @@ def test_google_login_validates_token_audience(backend, monkeypatch):
                 "sub": "google-1",
                 "email": "test@example.org",
                 "email_verified": True,
-                "name": "Tester",
+                "name": name,
                 "iat": now - 5,
                 "exp": now + 240,
             },
@@ -133,10 +159,11 @@ def test_google_login_validates_token_audience(backend, monkeypatch):
     assert login("unregistered-client").status_code == 401
     accepted = login("test-server-client")
     assert accepted.status_code == 200
-    assert (
-        accepted.json()["user"]["user_id"]
-        == login("test-server-client").json()["user"]["user_id"]
-    )
+    assert accepted.json()["is_new_user"] is True
+    repeated = login("test-server-client", "Updated name").json()
+    assert repeated["is_new_user"] is False
+    assert repeated["user"]["user_id"] == accepted.json()["user"]["user_id"]
+    assert repeated["user"]["name"] == "Updated name"
 
 
 def test_connect_read_and_revoke(backend, monkeypatch):

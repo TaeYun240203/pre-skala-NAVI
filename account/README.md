@@ -43,7 +43,7 @@ cd account
 | `POST /mcp` | 하네스에서 프로필·일정·메일·Slack 공개 채널 읽기, 일정 생성·수정·삭제와 메일 초안 작성·승인 후 발송 |
 | `GET /health` | DB 연결 확인. `/api/health`로도 호출 가능 |
 
-Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버를 실행한 뒤 `POST /api/auth/dev`에 `{"name":"테스터"}`를 보냅니다. 이 경로는 호출할 때마다 독립된 개발 계정을 생성합니다.
+Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버를 실행한 뒤 `POST /api/auth/dev`에 `{"name":"테스터"}`를 보냅니다. 같은 이름으로 다시 로그인하면 기존 개발 계정을 사용합니다. 두 로그인 API의 응답 모두 이번 로그인에서 계정을 생성했을 때만 `is_new_user`가 `true`입니다.
 
 하네스는 내부 주소 `http://account/mcp`로 요청하며 매번 `X-Internal-Token`과 `X-User-Id`를 넣습니다. 읽기 도구는 `profile_get`, `calendar_list_events`, `gmail_search`, `gmail_read`, `slack_list_channels`, `slack_read_channel`이며, 쓰기 도구는 `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`, `gmail_create_draft`, `gmail_send_draft`입니다. 일정 조회 결과의 `by_skala`는 도구가 만든 일정인지 표시합니다. 도구 실행 오류는 `isError: true`와 `코드: 설명` 형식의 텍스트를 반환합니다.
 

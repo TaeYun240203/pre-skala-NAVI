@@ -10,6 +10,13 @@ _FIELDS = {
     "login": ("username", "password", "totp_seed"),
     "card": ("card_number", "card_expiry", "card_cvc", "card_holder"),
 }
+_ONBOARDING_FIELDS = {
+    "nationality": ("국적", 80),
+    "name": ("이름", 120),
+    "age": ("나이", 3),
+    "phone": ("전화번호", 32),
+    "occupation": ("직업", 120),
+}
 
 
 def _valid_text(value: str, max_length: int) -> bool:
@@ -85,6 +92,20 @@ async def put_item(
     values = body.get("values")
     fields = _check_values(kind, values)
     hint = values["card_number"][-4:] if kind == "card" else None
+    return await _put_item(pool, key, user_id, site, kind, label, values, fields, hint)
+
+
+async def _put_item(
+    pool: AsyncConnectionPool,
+    key: bytes,
+    user_id: str,
+    site: str,
+    kind: str,
+    label: str,
+    values: dict,
+    fields: list[str],
+    hint: str | None,
+) -> dict:
     sealed = secret.seal(key, user_id, kind, site, values)
 
     async with pool.connection() as conn:
@@ -120,10 +141,28 @@ async def delete_item(pool: AsyncConnectionPool, user_id: str, item_id: str) -> 
 def to_public(row: dict) -> dict:
     return {
         "id": db.item_ref(row["id"]),
-        "site": row["site"],
+        "site": "" if row["kind"] == "profile" else row["site"],
         "kind": row["kind"],
         "label": row["label"],
         "fields": row["fields"],
         "hint": row["hint"],
         "updated_at": format_at(row["updated_at"]),
     }
+
+
+async def put_profile(
+    pool: AsyncConnectionPool, key: bytes, user_id: str, field: str, value: object
+) -> None:
+    if field not in _ONBOARDING_FIELDS:
+        raise VaultError("bad_argument", 422, "지원하지 않는 프로필 항목입니다.")
+    label, max_length = _ONBOARDING_FIELDS[field]
+    if not isinstance(value, str) or not value.isprintable():
+        raise VaultError("bad_argument", 422, "프로필 값을 한 줄로 입력해 주세요.")
+    value = value.strip()
+    if not 1 <= len(value) <= max_length:
+        raise VaultError("bad_argument", 422, "프로필 값의 길이를 확인해 주세요.")
+    if field == "age":
+        if not re.fullmatch(r"[0-9]{1,3}", value) or int(value) > 130:
+            raise VaultError("bad_argument", 422, "나이는 0~130 사이의 정수로 입력해 주세요.")
+        value = str(int(value))
+    await _put_item(pool, key, user_id, field, "profile", label, {field: value}, [field], None)
