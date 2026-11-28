@@ -21,6 +21,11 @@ struct WorkspaceAPI {
         }
     }
 
+    func status() async -> ComputerStatus? {
+        guard let response = try? await http.send("GET", to: base.appending(path: "status"), headers: .module) else { return nil }
+        return try? http.decode(ComputerStatus.self, from: response)
+    }
+
     func requestSeat() async -> SeatOutcome {
         do {
             let response = try await http.send("POST", to: base.appending(path: "seat"), headers: .module)

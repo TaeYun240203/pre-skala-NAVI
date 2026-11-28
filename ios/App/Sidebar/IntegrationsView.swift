@@ -11,6 +11,7 @@ struct IntegrationsView: View {
     @State private var failure: String?
     @State private var confirmGoogleDisconnect = false
     @State private var confirmSlackDisconnect = false
+    @State private var computers: ComputerStatus?
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     var body: some View {
@@ -36,12 +37,14 @@ struct IntegrationsView: View {
 
                 let connected = ShotState.current == .integrationsConnected
                 Section {
-                    ComputerRow(name: "내 컴퓨터", link: connected ? .connected : .unavailable)
-                    ComputerRow(name: "클라우드 컴퓨터", link: connected ? .connected : .unavailable)
+                    ComputerRow(name: "내 컴퓨터", link: connected ? .connected : Self.link(computers?.local))
+                    ComputerRow(name: "클라우드 컴퓨터", link: connected ? .connected : Self.link(computers?.workspace),
+                                reconnect: reconnectCloud)
                 } header: {
                     Text("컴퓨터")
                 } footer: {
-                    Text(connected ? "끊으면 mr.skala가 그 컴퓨터를 쓰지 않아요." : "컴퓨터 연결은 아직 준비 중이에요.")
+                    Text(connected ? "끊으면 mr.skala가 그 컴퓨터를 쓰지 않아요."
+                         : "내 컴퓨터는 Mac 앱이 켜져 있으면 연결돼요. 클라우드 컴퓨터는 mr.skala가 브라우저와 명령을 쓰는 자리이고, 채팅의 화면·터미널 패널에서 볼 수 있어요.")
                 }
             }
         }
@@ -128,6 +131,20 @@ struct IntegrationsView: View {
             .accessibilityIdentifier(identifier)
     }
 
+    private static func link(_ target: ComputerStatus.Target?) -> ComputerLink {
+        guard let target else { return .unavailable }
+        return target.connected ? .connected : .disconnected
+    }
+
+    private func reconnectCloud() {
+        Task {
+            model.requestSeat()
+            // shortcut: 자리 요청은 결과를 기다리지 않는다. 3초 뒤 상태를 다시 읽는다
+            try? await Task.sleep(for: .seconds(3))
+            computers = await model.workspaceAPI?.status()
+        }
+    }
+
     private func load() async {
         if ShotState.current != nil {
             state = .loaded(ShotFixture.integrations)
@@ -137,6 +154,7 @@ struct IntegrationsView: View {
         do {
             let result = try await model.backendAPI.integrations()
             if !Task.isCancelled { state = .loaded(result) }
+            computers = await model.workspaceAPI?.status()
         } catch {
             if !Task.isCancelled { state = .failed }
         }
@@ -214,6 +232,7 @@ enum ComputerLink {
 struct ComputerRow: View {
     let name: String
     let link: ComputerLink
+    var reconnect: (() -> Void)?
 
     var body: some View {
         HStack(spacing: Space.s) {
@@ -224,10 +243,11 @@ struct ComputerRow: View {
                 Text(link.text).font(.subheadline).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            Button(link == .disconnected ? "잇기" : "끊기") {}
+            // 자리를 내려놓는 API가 없어 "끊기"는 막는다. 끊겼을 때만 "잇기"로 다시 요청한다(내 컴퓨터는 Mac에서 잇는다)
+            Button(link == .disconnected ? "잇기" : "끊기") { reconnect?() }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(link == .unavailable)
+                .disabled(link != .disconnected || reconnect == nil || ShotState.current != nil)
                 .accessibilityIdentifier(link == .disconnected ? "integrations.connect" : "integrations.disconnect")
         }
     }

@@ -174,3 +174,14 @@ def test_supervisor_401_forgets_remembered_token(client, supervisor, provisionin
     result = mcp_call(client, "u_1", "computer_shell", {"target": "workspace", "command": "ls"})
     assert result["isError"] is True
     assert len(supervisor.calls) == 1
+
+
+def test_status_reports_both_executors_for_the_signed_in_user(client):
+    def status(headers=HEADERS):
+        return client.get("/workspace/v1/status", headers=headers)
+
+    assert status().json() == {"local": {"connected": False}, "workspace": {"connected": False}}
+    state.hub.add(FakeConn(state.hub, target="local"))
+    state.hub.add(FakeConn(state.hub, user_id="u_2", target="workspace"))
+    assert status().json() == {"local": {"connected": True}, "workspace": {"connected": False}}
+    assert status({**HEADERS, "X-User-Id": "u_2"}).status_code == 401

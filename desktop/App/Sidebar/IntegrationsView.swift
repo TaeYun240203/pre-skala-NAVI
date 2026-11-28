@@ -12,6 +12,7 @@ struct IntegrationsView: View {
     @State private var error: String?
     @State private var confirmSlackDisconnect = false
     @State private var google = GoogleAuth()
+    @State private var computers: ComputerStatus?
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     init(model: AppModel, preview: PageLoad<IntegrationsResponse>? = nil) {
@@ -45,11 +46,19 @@ struct IntegrationsView: View {
                                 enabled: model.executor.isConnected || model.executor.canLaunch) {
                         if model.executor.isConnected { model.executor.hold() } else { model.executor.resume() }
                     }
-                    ComputerRow(name: "클라우드 컴퓨터", link: .unavailable, enabled: false) {}
+                    // 자리를 내려놓는 API가 없어 연결됨일 때 "끊기"는 막는다. 끊겼을 때만 "잇기"로 다시 요청한다
+                    ComputerRow(name: "클라우드 컴퓨터", link: cloudLink, enabled: cloudLink == .disconnected) {
+                        Task {
+                            model.requestSeat()
+                            // shortcut: 자리 요청은 결과를 기다리지 않는다. 3초 뒤 상태를 다시 읽는다
+                            try? await Task.sleep(for: .seconds(3))
+                            computers = await model.workspace.status()
+                        }
+                    }
                 } header: {
                     Text("컴퓨터")
                 } footer: {
-                    Text("끊으면 mr.skala가 이 Mac에서 명령을 실행하지 않아요. 클라우드 컴퓨터는 아직 준비 중이에요.")
+                    Text("끊으면 mr.skala가 이 Mac에서 명령을 실행하지 않아요. 클라우드 컴퓨터는 mr.skala가 브라우저와 명령을 쓰는 자리이고, 화면·터미널 패널에서 볼 수 있어요.")
                 }
             }
         }
@@ -172,12 +181,18 @@ struct IntegrationsView: View {
         }
     }
 
+    private var cloudLink: ComputerRow.Link {
+        guard let computers else { return .unavailable }
+        return computers.workspace.connected ? .connected : .disconnected
+    }
+
     private func load() async {
         guard preview == nil else { return }
         page = .loading
         error = nil
         do {
             page = .loaded(try await model.backend.integrations())
+            computers = await model.workspace.status()
         } catch is CancellationError {
             return
         } catch {

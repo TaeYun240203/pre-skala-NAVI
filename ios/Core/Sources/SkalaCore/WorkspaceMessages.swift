@@ -125,3 +125,13 @@ public enum TicketOutcome: Equatable {
         }
     }
 }
+
+/// GET /workspace/v1/status: 내 컴퓨터(local)와 클라우드 컴퓨터(workspace) 실행기가 중계에 붙어 있는지
+public struct ComputerStatus: Decodable, Equatable {
+    public struct Target: Decodable, Equatable {
+        public let connected: Bool
+    }
+
+    public let local: Target
+    public let workspace: Target
+}

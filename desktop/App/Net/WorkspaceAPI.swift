@@ -20,6 +20,12 @@ struct WorkspaceAPI {
         }
     }
 
+    func status() async -> ComputerStatus? {
+        guard let endpoint = config.workspaceSeatURL?.deletingLastPathComponent().appending(path: "status"),
+              let response = try? await client.send("GET", endpoint, headers: .module) else { return nil }
+        return try? client.decode(ComputerStatus.self, from: response)
+    }
+
     func requestSeat() async -> SeatOutcome {
         guard let endpoint = config.workspaceSeatURL else { return .unavailable }
         do {

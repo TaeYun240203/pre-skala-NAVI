@@ -143,6 +143,13 @@ async def request_seat(request: Request):
         raise HTTPException(503, exc.code) from exc
 
 
+@router.get("/workspace/v1/status")
+async def computer_status(request: Request):
+    """앱의 연동 화면이 내 컴퓨터(local)와 클라우드 컴퓨터(workspace) 실행기가 붙어 있는지 본다."""
+    user_id, _ = await _confirmed_user(request)
+    return {target: {"connected": value["connected"]} for target, value in state.hub.status(user_id).items()}
+
+
 @router.post("/workspace/v1/tickets")
 async def issue_ticket(request: Request):
     user_id, authorization = await _confirmed_user(request)
