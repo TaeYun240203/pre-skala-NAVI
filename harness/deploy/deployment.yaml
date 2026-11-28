@@ -72,10 +72,10 @@ spec:
             periodSeconds: 10
           resources:
             requests:
-              cpu: 250m
-              memory: 512Mi
+              cpu: 150m
+              memory: 384Mi
             limits:
-              cpu: 500m
+              cpu: 400m
               memory: 512Mi
           securityContext:
             allowPrivilegeEscalation: false
