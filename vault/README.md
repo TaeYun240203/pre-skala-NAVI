@@ -179,7 +179,9 @@ resolve_request "$site" -w '\n%{http_code}\n' |
 
 | 리소스 | 설정 |
 | --- | --- |
-| Secret `vault-db` | 볼트 전용 PostgreSQL 주소를 `DATABASE_URL`에 넣습니다. 볼트가 시작할 때 `vault` 스키마와 표를 만듭니다 |
+| StatefulSet·Service `vault-postgres` | `k8s/vault-postgres.yaml`. 볼트 전용 `postgres:17-alpine`을 UID 70으로 돌리고 데이터는 PVC `data-vault-postgres-0`(`hack-gp3`, 5Gi)에 둡니다. 사용자와 DB 이름은 `vault`입니다 |
+| Secret `vault-pg` | `POSTGRES_PASSWORD`. 없으면 `vault-postgres`가 시작하지 않습니다 |
+| Secret `vault-db` | 볼트 전용 PostgreSQL 주소를 `DATABASE_URL`에 넣습니다. 값은 `postgresql://vault:<vault-pg 비밀번호>@vault-postgres:5432/vault?sslmode=disable` 꼴입니다. 볼트가 시작할 때 `vault` 스키마와 표를 만듭니다 |
 | Secret `vault-env` | `VAULT_KEY`. 앱에 팀 토큰을 쓰기로 하면 `APP_TOKEN`도, 중계가 생기면 `COMPUTER_BROWSE_URL`도 넣습니다 |
 
 공개 Ingress에는 `/vault/v1`만 잇습니다. `/vault/mcp`와 `/vault/health`는 클러스터 안에서만 부릅니다. 하네스는 `VAULT_MCP_URL=http://vault/vault/mcp`로 붙입니다.
