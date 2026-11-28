@@ -21,7 +21,7 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 | 이름 | 기본값 | 뜻 |
 | --- | --- | --- |
 | `HARNESS_DATABASE_URL` | 없음 (없으면 `DATABASE_URL`) | Postgres 접속 주소. 둘 다 없으면 시작하지 않는다 |
-| `HARNESS_LLM_PROVIDER` | 키를 보고 고름 | `openai`, `anthropic`, `scripted`(로컬 시험용). 비워 두면 `OPENAI_API_KEY`가 있으면 `openai`, 없고 `ANTHROPIC_API_KEY`가 있으면 `anthropic`. 셋 다 없으면 시작하지 않는다 |
+| `HARNESS_LLM_PROVIDER` | 키를 보고 고름 | `openai`, `anthropic`, `scripted`(로컬 시험용), `none`(모델 없음). 비워 두면 `OPENAI_API_KEY`가 있으면 `openai`, 없고 `ANTHROPIC_API_KEY`가 있으면 `anthropic`, 둘 다 없으면 `none`이다. `none`이면 서비스는 뜨지만 모든 턴이 `error`로 끝난다. `openai`나 `anthropic`을 직접 골랐는데 그 키가 없거나, 목록에 없는 값을 넣으면 시작하지 않는다 |
 | `OPENAI_API_KEY` | 없음 | OpenAI 모델과 임베딩용 키 |
 | `ANTHROPIC_API_KEY` | 없음 | Claude로 바꿀 때 쓰는 키 |
 | `HARNESS_OPENAI_MODEL` | `gpt-6.1-sol` | OpenAI 공급자일 때 모델 |
@@ -51,7 +51,7 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 | `harness-env` | Secret | 선택 | 하네스 담당 | `ANTHROPIC_API_KEY` 등 하네스만 쓰는 비밀값 |
 | `harness-config` | ConfigMap | 선택 | 하네스 담당 | 모델 이름, 한도 같은 비밀이 아닌 값 |
 
-`BACKEND_MCP_URL`, `BACKEND_URL`, `CHAT_MCP_URL`, `HARNESS_PORT`는 템플릿의 `env`에 직접 적혀 있어 다른 것 없이도 뜬다. 쿠버네티스에서는 `env`가 `envFrom`보다 앞서므로, 이 네 값을 바꾸려면 `harness-config`가 아니라 템플릿을 고쳐야 한다. 모델 키가 하나도 없으면 컨테이너는 시작 단계에서 빠진 키 이름을 로그에 남기고 종료한다.
+`BACKEND_MCP_URL`, `BACKEND_URL`, `CHAT_MCP_URL`, `HARNESS_PORT`는 템플릿의 `env`에 직접 적혀 있어 다른 것 없이도 뜬다. 쿠버네티스에서는 `env`가 `envFrom`보다 앞서므로, 이 네 값을 바꾸려면 `harness-config`가 아니라 템플릿을 고쳐야 한다. 모델 키가 하나도 없어도 컨테이너는 뜬다. 시작할 때 빠진 키 이름을 WARNING 로그로 한 번 남기고, `/harness/health`는 `200`에 `"llm": "unconfigured"`를 돌려준다. 키가 있으면 이 값은 고른 공급자 이름(`openai`, `anthropic`, `scripted`)이다.
 
 ## 빌드와 배포
 
@@ -71,6 +71,7 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 - 공개 경로는 공용 인그레스에 `/harness/v1/schedules` 블록이 더해진 뒤에야 열린다. 공개 주소는 판교 캠퍼스 네트워크 밖에서는 확인할 수 없다.
 - 리소스 한도는 계정 모듈과 같은 CPU 500m, 메모리 512Mi다. 기억 기능이 메모리를 더 쓰면 올려야 한다.
 - `scripted` 공급자는 정해 둔 응답만 돌려주는 시험용이라 운영에서 쓰지 않는다.
+- 모델 키 없이 뜬 동안에도 트리거 접수, 예약 API, 예약 시계는 그대로 돈다. 다만 턴마다 모델을 부르는 순간 실패하므로 유저에게는 아무것도 보내지 않고, 턴은 `error`로 끝나며 `runs.error`에 `LLMNotConfigured: set OPENAI_API_KEY or ANTHROPIC_API_KEY`가 남는다. 채팅 MCP에 먼저 닿지 못하면 그 턴의 오류는 `McpUnavailable`로 남는다. 나중에 키를 넣고 다시 띄워도 이렇게 `error`로 끝난 트리거는 자동으로 다시 처리하지 않는다. 키를 넣은 뒤 새로 들어오는 트리거부터 답한다.
 - 턴이 재시작 뒤 다시 돌아도 하네스 도구(예약 만들기·취소, 기억 저장)는 기록해 둔 결과를 돌려주므로 한 번만 실행된다. 컴퓨터 도구와 보관함(vault) 도구는 이런 기록을 남기지 않으므로, 다시 도는 턴에서 한 번 더 실행될 수 있다.
 
 ## 계약과 다른 점

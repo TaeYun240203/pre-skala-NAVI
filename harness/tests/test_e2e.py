@@ -68,13 +68,13 @@ def script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[list[di
 
 
 @asynccontextmanager
-async def stack(*, internal_token: str = TOKEN, chat_down: bool = False) -> AsyncIterator[Stack]:
+async def stack(*, internal_token: str = TOKEN, chat_down: bool = False, provider: str = "scripted") -> AsyncIterator[Stack]:
     async with (
         serve_app(chat_mcp.create_app(), port=0) as chat_base,
         serve_app(backend.create_app(internal_token=TOKEN), port=0) as backend_base,
     ):
         settings = Settings(
-            database_url=URL, llm_provider="scripted",
+            database_url=URL, llm_provider=provider,
             chat_mcp_url="http://127.0.0.1:1/chat/mcp" if chat_down else chat_base + "/chat/mcp",
             backend_mcp_url=backend_base + "/mcp", internal_token=internal_token,
         )
@@ -220,3 +220,31 @@ async def test_chat_down_turn_is_error_and_health_stays_up(pool, script) -> None
     assert row["outcome"] == "error"
     assert row["error"].startswith("McpUnavailable")
     assert health.status_code == 200
+
+
+async def test_turn_without_llm_is_error_and_sends_nothing(pool, script) -> None:
+    # Given a harness started with no model provider and a reachable chat server.
+    async with stack(provider="none") as s:
+        await s.chat.post("/_test/user_message", json={"user_id": "u_1", "text": CHAT["text"]})
+        # When a chat trigger arrives.
+        response = await s.trigger("u_1", CHAT)
+        await s.settle("u_1")
+        messages = await s.messages("u_1")
+        health = await s.harness.get("/harness/health")
+    # Then it is admitted, the turn ends in error naming the missing keys, and nothing is sent.
+    assert response.status_code == 202
+    trigger_id = response.json()["trigger_id"]
+    row = await trigger_row(pool, trigger_id)
+    assert (row["outcome"], row["error"]) == ("error", "LLMNotConfigured: set OPENAI_API_KEY or ANTHROPIC_API_KEY")
+    assert agent(messages) == []
+    assert (health.status_code, health.json()) == (200, {"status": "ok", "llm": "unconfigured"})
+    # When the service restarts with a working model.
+    script([send("late answer"), STOP])
+    async with stack() as s:
+        await s.settle("u_1")
+        requests = s.app.state.llm.requests
+    # Then the failed trigger is not run again.
+    assert requests == []
+    assert (await trigger_row(pool, trigger_id))["outcome"] == "error"
+    async with pool.acquire() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness.runs") == 1

@@ -15,7 +15,7 @@ class Settings(BaseModel):
 
     port: int = Field(default=8000, ge=1, le=65535)
     database_url: str
-    llm_provider: Literal["openai", "anthropic", "scripted"]
+    llm_provider: Literal["openai", "anthropic", "scripted", "none"]
     openai_model: str = "gpt-6.1-sol"
     model: str = "claude-opus-5-5"
     embed_model: str = "text-embedding-3-small"
@@ -54,7 +54,6 @@ class Settings(BaseModel):
             elif os.environ.get("ANTHROPIC_API_KEY"):
                 values["llm_provider"] = "anthropic"
             else:
-                raise ConfigurationError(
-                    "Set HARNESS_LLM_PROVIDER or OPENAI_API_KEY or ANTHROPIC_API_KEY"
-                )
+                # No key yet (the Secret is optional): start, and fail each turn instead.
+                values["llm_provider"] = "none"
         return cls.model_validate(values)

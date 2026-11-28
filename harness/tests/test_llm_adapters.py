@@ -9,10 +9,12 @@ import openai
 import pytest
 
 from harness import store
-from harness.adapters.llm import AnthropicLLM, LLMReply, OpenAILLM, ToolCall
+from harness.adapters.llm import AnthropicLLM, LLMNotConfigured, LLMReply, OpenAILLM, ToolCall
 from harness.adapters.mcp import ToolResult
+from harness.app import create_app
 from harness.config import ConfigurationError, Settings
 from harness.domain import TRIGGER_BODY, TurnContext, source_key
+from harness.llm_factory import build_llm
 from harness.tools import ToolRegistry, ToolSpec
 from harness.turn import assistant_message, make_run_turn, reply_from_json, tool_message
 
@@ -188,10 +190,24 @@ def test_provider_auto_selects_openai_then_anthropic(clean_env: None, monkeypatc
     assert (settings.llm_provider, settings.openai_model, settings.model) == ("openai", "gpt-6.1-sol", "claude-opus-5-5")
 
 
-def test_no_key_fails_startup_with_reason(clean_env: None) -> None:
-    with pytest.raises(ConfigurationError) as error:
-        Settings.from_env()
-    assert "OPENAI_API_KEY" in str(error.value) and "ANTHROPIC_API_KEY" in str(error.value)
+async def test_no_key_starts_with_unconfigured_llm(clean_env: None) -> None:
+    settings = Settings.from_env()
+    llm = build_llm(settings)
+    assert settings.llm_provider == "none"
+    with pytest.raises(LLMNotConfigured) as error:
+        await llm.complete(SYSTEM, [USER], TOOLS)
+    assert str(error.value) == "set OPENAI_API_KEY or ANTHROPIC_API_KEY"
+
+
+@pytest.mark.parametrize(("provider", "key"), [("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")])
+async def test_explicit_provider_without_key_fails_startup(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch, provider: str, key: str,
+) -> None:
+    monkeypatch.setenv("HARNESS_LLM_PROVIDER", provider)
+    app = create_app()
+    with pytest.raises(ConfigurationError, match=key):
+        async with app.router.lifespan_context(app):
+            pass
     with pytest.raises(ConfigurationError, match="OPENAI_API_KEY"):
         OpenAILLM(SETTINGS)
     with pytest.raises(ConfigurationError, match="ANTHROPIC_API_KEY"):

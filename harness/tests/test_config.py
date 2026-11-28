@@ -30,8 +30,25 @@ def test_provider_anthropic(clean_env: None, monkeypatch: pytest.MonkeyPatch) ->
     assert Settings.from_env().llm_provider == "anthropic"
 
 
-def test_missing_provider_is_startup_error(clean_env: None) -> None:
-    with pytest.raises(ConfigurationError):
+def test_no_provider_and_no_key_selects_none(clean_env: None) -> None:
+    assert Settings.from_env().llm_provider == "none"
+
+
+def test_explicit_none_provider(clean_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HARNESS_LLM_PROVIDER", "none")
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    assert Settings.from_env().llm_provider == "none"
+
+
+def test_unknown_provider_is_startup_error(clean_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HARNESS_LLM_PROVIDER", "bogus")
+    with pytest.raises(ValidationError, match="llm_provider"):
+        Settings.from_env()
+
+
+def test_missing_database_is_startup_error(clean_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL")
+    with pytest.raises(ConfigurationError, match="DATABASE_URL"):
         Settings.from_env()
 
 
