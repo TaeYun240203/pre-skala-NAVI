@@ -30,13 +30,19 @@ struct NaviAvatar: View {
             WebView(renderer.page)
                 .webViewContentBackground(.hidden)
                 .opacity(renderer.ready ? 1 : 0)
-            if !renderer.ready { CharacterBadge(placement: .row) }
+            if !renderer.ready {
+                #if os(iOS)
+                CharacterBadge(placement: .hero)
+                #else
+                CharacterBadge(placement: .row)
+                #endif
+            }
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("나비, \(Self.labels[state] ?? "기본 대기")")
         .accessibilityIdentifier("chat.naviAvatar")
-        .task { await renderer.load() }
+        .task { await renderer.run() }
         .onChange(of: playback, initial: true) { _, value in renderer.update(value) }
     }
 
@@ -70,7 +76,20 @@ private final class AvatarRenderer: ObservableObject {
         Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "NaviAvatarAssets")
     }
 
-    func load() async {
+    func run() async {
+        await load()
+        while !Task.isCancelled {
+            do {
+                for try await _ in page.navigations {}
+                return
+            } catch WebPage.NavigationError.webContentProcessTerminated {
+                ready = false
+                if desired.visible { await load() }
+            } catch { return }
+        }
+    }
+
+    private func load() async {
         guard !loading, !ready, let html = Self.asset("index", "html"), let glb = Self.asset("navi-agent", "glb") else { return }
         loading = true
         defer { loading = false }
@@ -90,8 +109,11 @@ private final class AvatarRenderer: ObservableObject {
 
     func update(_ value: AvatarPlayback) {
         desired = value
-        guard ready else { return }
-        Task { await apply() }
+        if ready {
+            Task { await apply() }
+        } else if value.visible {
+            Task { await load() }
+        }
     }
 
     private func apply() async {
