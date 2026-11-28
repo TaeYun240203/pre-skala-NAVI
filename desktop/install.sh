@@ -31,6 +31,10 @@ ditto -x -k "$tmp/app.zip" "$tmp/unpacked"
 [ -d "$tmp/unpacked/mr.skala.app" ] || { echo "내려받은 묶음에 mr.skala.app이 없습니다."; exit 1; }
 
 osascript -e "quit app id \"$APP_ID\"" >/dev/null 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do  # 앞 앱이 다 꺼지기 전에 열면 LaunchServices가 -600으로 실패한다
+  pgrep -x MrSkalaDesktop >/dev/null || break
+  sleep 1
+done
 rm -rf "$dest/mr.skala.app"
 ditto "$tmp/unpacked/mr.skala.app" "$dest/mr.skala.app"
 xattr -dr com.apple.quarantine "$dest/mr.skala.app" 2>/dev/null || true
