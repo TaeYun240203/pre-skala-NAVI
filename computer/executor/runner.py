@@ -6,6 +6,7 @@ from collections import deque
 from functools import partial
 from time import monotonic
 
+import browse
 import scale
 import wire
 from shellrun import run_shell
@@ -108,7 +109,12 @@ class Runner:
     async def _execute(self, request):
         id, tool, args = request["id"], request["tool"], request["args"]
         try:
-            wire.check_args(tool, args)
+            wire.check_args(tool, args, self.target)
+            if tool == "browse":
+                reply = await browse.run(args)
+                if reply["ok"]:
+                    return wire.result_ok(id, reply["data"])
+                return wire.result_error(id, reply["error"], reply["message"])
             if tool != "shell" and self.screen is None:
                 raise wire.ArgProblem("unsupported", "이 환경에서는 화면을 사용할 수 없습니다.")
             if self.target == "local":
