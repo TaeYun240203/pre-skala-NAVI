@@ -182,5 +182,5 @@ def test_inject_track_only(monkeypatch, query):
     assert r.status_code == 200
     [c] = r.json()["changes"]
     assert (c["kind"], c["after"], c["what"], c["when_end"]) == ("state", 0, "탈것으로 이동 중", "2026-11-28T12:40:25+09:00")
-    assert len(inputs) == 1 and "이동: 탈것 속도로 이동 중" in inputs[0]
+    assert len(inputs) == 1 and "이동: [방금 바뀜] 탈것 속도로 이동 중" in inputs[0]
     assert query("select count(*) from aom.locations") == [(12,)]

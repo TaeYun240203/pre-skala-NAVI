@@ -388,7 +388,7 @@ def test_location_move_detects(client, fake_ask):
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
     assert len(fake_ask.inputs) == 1
-    assert "이동: 걷는 속도로 이동 중" in fake_ask.inputs[0]
+    assert "이동: [방금 바뀜] 걷는 속도로 이동 중" in fake_ask.inputs[0]
 
 
 def test_stream_saves_event(client, fake_stt, fake_ask, query):

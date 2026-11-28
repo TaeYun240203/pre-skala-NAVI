@@ -241,8 +241,9 @@ def test_movement_round_without_speech(asked):
     assert hits == [t - timedelta(seconds=5)]
     asked.replies = [change(kind="state", what="탈것으로 이동 중")]
     c = run(d.round())
-    assert "이동: 탈것 속도로 이동 중" in asked.inputs[0] and "한참 전에 한 말" not in asked.inputs[0]
+    assert "이동: [방금 바뀜] 탈것 속도로 이동 중" in asked.inputs[0] and "한참 전에 한 말" not in asked.inputs[0]
     assert c["when_start"] == c["when_end"] == t and c["location"][0] == t
+    assert "이동: [바뀐 것 없음] 탈것 속도로 이동 중" in d.build_input()  # 바뀌었다는 표시는 그 회차에만
 
 
 def test_location_only_when(asked):
