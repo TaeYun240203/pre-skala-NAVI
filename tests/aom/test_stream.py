@@ -200,7 +200,7 @@ def test_start_bad_fields(client, over):
 def test_start_timeout(client, monkeypatch):
     monkeypatch.setattr(routes, "START_TIMEOUT_S", 0.2)
     with client.websocket_connect(URL) as ws:
-        expect_close(ws, 1008, "bad_start")
+        expect_close(ws, 1008)  # error 없이 닫기만: 앱은 bad_start를 받으면 다시 붙지 않는다 (PR #7 앱 담당)
 
 
 def test_idle_timeout(client, query, monkeypatch):

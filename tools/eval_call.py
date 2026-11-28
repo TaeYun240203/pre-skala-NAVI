@@ -27,17 +27,17 @@ def wilson(k, n, z=1.96):
 
 
 def score(gold, calls):
-    """호출 하나를 낱말이 다 든 첫 정답에 맞춘다. 처음 맞으면 TP, 이미 맞은 정답이면 중복, 없으면 정답 밖."""
+    """호출 하나를 낱말이 다 든 정답 가운데 아직 못 찾은 첫 정답에 맞춘다(TP). 다 찾은 것뿐이면 중복, 없으면 정답 밖."""
     found, tags = [False] * len(gold), []
     for c in calls:
         text = " ".join(c[k] for k in ("what", "how", "why", "detail", "where"))
         hits = [i for i, g in enumerate(gold) if all(k in text for k in g["keys"])]
         if not hits:
             tags.append("정답밖")
-        elif found[hits[0]]:
+        elif all(found[i] for i in hits):
             tags.append("중복")
         else:
-            found[hits[0]] = True
+            found[next(i for i in hits if not found[i])] = True
             tags.append("TP")
     return found, tags
 

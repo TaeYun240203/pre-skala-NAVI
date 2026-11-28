@@ -126,7 +126,7 @@ async def open_session(ws: WebSocket) -> Session:
     try:
         text, _ = await receive(ws, START_TIMEOUT_S)
     except TimeoutError:
-        raise Close(1008, "bad_start", "5초 안에 start가 오지 않았다")
+        raise Close(1008)  # error 없이 닫는다. 앱은 bad_start면 다시 붙지 않고, 그냥 끊기면 다시 붙는다
     try:
         msg = json.loads(text)
         if msg.get("type") != "start" or any(f not in msg for f in START_FIELDS):
