@@ -71,8 +71,7 @@ struct ChatShell: View {
 
     @ViewBuilder private func sidebar(_ page: SidebarPage) -> some View {
         switch page {
-        case .settings: SettingsView(model: model)
-        case .proactive: ProactiveView(model: model)
+        case .settings: SettingsView()
         case .profile: ProfileView(model: model)
         case .vault: VaultView(model: model)
         case .integrations: IntegrationsView(model: model)

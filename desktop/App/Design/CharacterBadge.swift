@@ -2,11 +2,10 @@ import SwiftUI
 
 struct CharacterBadge: View {
     enum Placement {
-        case island, row, card, hero
+        case row, card, hero
 
         var diameter: CGFloat {
             switch self {
-            case .island: 24
             case .row: 32
             case .card: 44
             case .hero: 72

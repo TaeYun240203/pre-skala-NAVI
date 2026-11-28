@@ -2,14 +2,13 @@ import SwiftUI
 
 @MainActor
 enum SidebarPage: String, Hashable {
-    case settings, proactive, profile, vault, integrations, schedules, account
+    case settings, profile, vault, integrations, schedules, account
 
     static let drawerPages: [Self] = [.settings, .profile, .integrations, .schedules, .account]
 
     var title: String {
         switch self {
         case .settings: return "설정"
-        case .proactive: return "Intervention Level"
         case .profile: return "개인정보"
         case .vault: return "볼트"
         case .integrations: return "연동"
@@ -21,7 +20,6 @@ enum SidebarPage: String, Hashable {
     var symbol: String {
         switch self {
         case .settings: return "gearshape"
-        case .proactive: return ""
         case .profile: return "person.text.rectangle"
         case .vault: return "key"
         case .integrations: return "link"

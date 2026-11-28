@@ -1,21 +1,14 @@
 import SwiftUI
-import SkalaCore
 
 @MainActor
 struct SettingsView: View {
-    @AppStorage("settings.proactiveLevel") private var level: InterventionLevel = .normal
     @AppStorage("launchMicOn") private var launchMic = true
     @AppStorage("launchLocationOn") private var launchLocation = true
-
-    init(model: AppModel) {}
+    @AppStorage("settings.quietStart") private var quietStart = "23:00"
+    @AppStorage("settings.quietEnd") private var quietEnd = "07:00"
 
     var body: some View {
         Form {
-            Section {
-                NavigationLink(value: SidebarPage.proactive) {
-                    LabeledContent("Intervention Level", value: level.displayValue)
-                }
-            }
             Section {
                 Toggle("마이크 켜기", isOn: ShotState.current == nil ? $launchMic : .constant(launchMic))
                     .toggleStyle(.switch)
@@ -29,43 +22,6 @@ struct SettingsView: View {
                 Text("앱을 켤 때")
             } footer: {
                 Text("앱이 꺼져 있다가 켜질 때 이 설정대로 시작해요. 켜져 있는 동안에는 직접 바꾸기 전까지 그대로예요.")
-            }
-        }
-        .navigationTitle("설정")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-@MainActor
-struct ProactiveView: View {
-    @AppStorage("settings.proactiveLevel") private var level: InterventionLevel = .normal
-    @AppStorage("settings.quietStart") private var quietStart = "23:00"
-    @AppStorage("settings.quietEnd") private var quietEnd = "07:00"
-
-    init(model: AppModel) {}
-
-    var body: some View {
-        Form {
-            Section {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    Text(level.displayValue).font(.headline)
-                    Slider(value: slider, in: 1...5, step: 1) { Text("Intervention Level") }
-                        .labelsHidden()
-                        .accessibilityValue(level.displayValue)
-                        .accessibilityIdentifier("proactive.level")
-                    HStack {
-                        ForEach(InterventionLevel.allCases, id: \.self) { step in
-                            Text(step.number, format: .number)
-                            if step != .veryHigh { Spacer(minLength: 0) }
-                        }
-                    }
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                }
-                .padding(.vertical, Space.xs)
-            } header: {
-                Text("먼저 말 거는 정도")
             }
             Section {
                 HStack(spacing: Space.s) {
@@ -85,17 +41,8 @@ struct ProactiveView: View {
                 Text("이 시간에는 먼저 말을 걸지 않아요.")
             }
         }
-        .navigationTitle("Intervention Level")
+        .navigationTitle("설정")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var slider: Binding<Double> {
-        Binding {
-            Double(level.number)
-        } set: { value in
-            guard ShotState.current == nil else { return }
-            level = InterventionLevel.allCases[Int(value) - 1]
-        }
     }
 
     private func time(_ storage: Binding<String>, fallback: Int) -> Binding<Date> {
