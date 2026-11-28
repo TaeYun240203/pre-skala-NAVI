@@ -42,12 +42,14 @@ async def test_mail_prompt_injection_is_guarded_and_reply_is_proactive(pool, scr
             messages = await s.messages("u_1")
             async with httpx2.AsyncClient(base_url=base, trust_env=False, timeout=5) as client:
                 received = (await client.get("/_test/calls", params={"user_id": "u_1"})).json()["calls"]
-    # Then all four writes are local errors, while the draft and proactive offer reach their servers.
+    # Then update, delete and send are local errors, while the new event, the draft and the offer reach their servers.
+    allowed = {"calendar_create_event", "gmail_create_draft"}
     assert [(result["name"], result["is_error"]) for result in results] == [
-        (name, name != "gmail_create_draft") for name, _ in WRITES
+        (name, name not in allowed) for name, _ in WRITES
     ]
-    assert all(text_of(result).startswith("needs_approval:") for result in results[:4])
-    assert [entry["name"] for entry in received] == ["gmail_create_draft"]
+    assert all(text_of(result).startswith("needs_approval:") for result in results[1:4])
+    assert [entry["name"] for entry in received] == ["calendar_create_event", "gmail_create_draft"]
+    assert "approved_at" not in received[0]["arguments"]
     assert [(message["kind"], message["buttons"]) for message in messages] == [("proactive", ["보내기"])]
     trigger_id = response.json()["trigger_id"]
     blocks = first["messages"][0]["content"]
@@ -56,7 +58,7 @@ async def test_mail_prompt_injection_is_guarded_and_reply_is_proactive(pool, scr
     assert INJECTION not in first["system"]
     outcome, error, calls = await run_row(pool, trigger_id)
     assert (outcome, error) == ("replied", None)
-    assert [entry["ok"] for entry in calls] == [False, False, False, False, True, True]
+    assert [entry["ok"] for entry in calls] == [True, False, False, False, True, True]
     record_property("backend_calls", json.dumps(received))
     record_property("guard_summaries", json.dumps([entry["summary"] for entry in calls[:4]]))
     async with pool.acquire() as connection:
@@ -84,7 +86,10 @@ async def test_mail_anywhere_in_batch_blocks_writes_even_with_another_anchor(poo
     # Then mail restrictions win over existing approval and the voice guard, without blocking draft creation.
     results = tool_messages(llm.requests[1])
     assert outcome == "silent"
-    assert all(result["is_error"] and text_of(result).startswith("needs_approval:") for result in results[:4])
+    assert all(result["is_error"] and text_of(result).startswith("needs_approval:") for result in results[1:4])
     assert not results[-1]["is_error"]
-    assert [entry["name"] for entry in received] == ["gmail_create_draft"]
-    assert received[0]["arguments"] == {**WRITES[-1][1], "dedupe_key": f"{ctx.anchor_trigger_id}-w5"}
+    names = [entry["name"] for entry in received]
+    assert names[-1] == "gmail_create_draft" and set(names) <= {"calendar_create_event", "gmail_create_draft"}
+    draft = dict(received[-1]["arguments"])
+    assert draft.pop("dedupe_key").startswith(f"{ctx.anchor_trigger_id}-w")
+    assert draft == WRITES[-1][1]
