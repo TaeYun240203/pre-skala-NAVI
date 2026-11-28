@@ -175,6 +175,9 @@ async def complete(instructions: str, schema: dict, user_input: str, timeout: fl
                     if stop and len(parts) < 16 and stop.match("".join(parts)):
                         return NONE | {"evidence": []}  # 스트림을 닫아 생성을 멈춘다 (다시 잇는 비용 0.1초 미만 실측)
                 elif ev["type"] == "response.completed":
+                    u = ev.get("response", {}).get("usage") or {}  # 고정 접두부가 캐시에 맞는지 본다
+                    log.info("usage %s input=%s cached=%s output=%s", "detect" if stop else "fill", u.get("input_tokens"),
+                             (u.get("input_tokens_details") or {}).get("cached_tokens"), u.get("output_tokens"))
                     return json.loads("".join(parts))
                 elif ev["type"] in ("error", "response.failed", "response.incomplete"):
                     raise LlmError(json.dumps(ev, ensure_ascii=False)[:300])
