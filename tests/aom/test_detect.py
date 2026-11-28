@@ -14,7 +14,7 @@ T0 = datetime(2026, 11, 28, 12, 40, tzinfo=KST)  # 토요일
 
 def change(**over):
     out = {
-        "call": False, "kind": "none", "category": "other", "reason": "", "who": "", "where": "",
+        "call": False, "kind": "none", "category": "other", "question": False, "reason": "", "who": "", "where": "",
         "what": "", "how": "", "why": "", "detail": "", "current_state": "", "evidence": [], "prompt": "",
     }
     out.update(over)
@@ -261,21 +261,24 @@ def test_warm_without_key(monkeypatch):
     run(detect.warm())
 
 
-@pytest.mark.parametrize("kind,category,call,called", [
-    ("event", "schedule", True, True),
-    ("event", "promise", True, True),
-    ("event", "todo", True, True),
-    ("event", "person", True, False),
-    ("event", "other", True, False),
-    ("state", "other", True, False),
-    ("event", "todo", False, False),
+@pytest.mark.parametrize("kind,category,call,question,called", [
+    ("event", "schedule", True, False, True),
+    ("event", "promise", True, False, True),
+    ("event", "todo", True, False, True),
+    ("event", "person", True, False, False),
+    ("event", "other", True, False, False),
+    ("state", "other", True, False, False),
+    ("event", "todo", False, False, False),
+    ("event", "other", True, True, True),
+    ("event", "other", False, True, False),
+    ("state", "other", True, True, False),
 ])
-def test_gate(kind, category, call, called):
-    out = detect.gate(change(call=call, kind=kind, category=category, reason="모델 까닭", prompt="메모"))
+def test_gate(kind, category, call, question, called):
+    out = detect.gate(change(call=call, kind=kind, category=category, question=question, reason="모델 까닭", prompt="메모"))
     assert out["called"] is called
     assert out["prompt"] == ("메모" if called else "")
-    in_mvp = kind == "event" and category in detect.MVP_CATEGORIES
-    assert out["reason"] == ("모델 까닭" if in_mvp else "MVP 기준 밖")
+    passed = kind == "event" and (category in detect.MVP_CATEGORIES or question)
+    assert out["reason"] == ("모델 까닭" if passed else "MVP 기준 밖")
 
 
 def test_prompt_cut(caplog):
@@ -346,6 +349,20 @@ def test_same_call_not_repeated(asked):
     second = run(d.round())
     assert (second["called"], second["reason"], second["prompt"]) == (False, detect.ALREADY_CALLED, "")
     assert run(d.round())["called"] is True  # 30분 지난 일은 다시 부를 수 있다
+
+
+def test_same_question_called_again(asked):
+    """앞 질문과 30초 안에 이어진 질문은 막고, 그보다 지나 다시 물으면 30분 안이어도 또 부른다."""
+    d = Detector(None)
+    d.add(T0, T0 + timedelta(seconds=1), "1", "아 내일 몇 시였더라")
+    same = dict(call=True, kind="event", category="schedule", question=True, what="유저가 내일 일정 시각을 물었다", prompt="메모")
+    asked.replies = [change(**same, evidence=[1]), change(**same, evidence=[2]), change(**same, evidence=[3])]
+    assert run(d.round())["called"] is True
+    d.add(T0 + timedelta(seconds=5), T0 + timedelta(seconds=6), "1", "아침이었나 오후였나")
+    again = run(d.round())
+    assert (again["called"], again["reason"], again["prompt"]) == (False, detect.ALREADY_ASKED, "")
+    d.add(T0 + timedelta(seconds=60), T0 + timedelta(seconds=61), "1", "내일 몇 시였지")
+    assert run(d.round())["called"] is True
 
 
 def test_round_location(asked):
