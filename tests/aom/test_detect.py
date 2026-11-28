@@ -528,7 +528,7 @@ def test_name_is_escaped_and_optional():
 def test_input_marks_name_call_and_user_speaker():
     d = Detector("김민수")
     d.add(T0, T0 + timedelta(seconds=2), "3", "민수야, 금요일 저녁에 시간 돼?")
-    assert "유저로 보이는 화자: 모름" in d.build_input()
+    assert "유저로 보이는 화자" not in d.build_input()
     d.add(T0 + timedelta(seconds=3), T0 + timedelta(seconds=4), "1", "그날은 안 돼.")
     text = d.build_input()
     assert f"화자 3 ({detect.NAME_MARK}): 민수야" in text and "화자 1: 그날은" in text
