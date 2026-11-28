@@ -1,0 +1,47 @@
+# AOM (Always-On Memory 입력 모듈)
+
+담당: 이수찬 (AOM 설계·구현·평가). 이 폴더와 아래 "AOM 파일"은 담당과 상의한 뒤 고친다.
+
+앱 음성·위치를 웹소켓으로 받아 전사 → 변화 감지 → 개입 판단 → `aom.events` 저장 → 하네스 트리거까지 한다.
+스타터 앱(`app/main.py`) 안에 `APIRouter` 하나로 들어가 있다(이미지·Deployment 하나).
+
+## AOM 파일
+
+| 위치 | 내용 |
+| --- | --- |
+| `app/aom/` | 모듈 코드. `routes.py`(입구·세션), `stt.py`·`vad.py`(Soniox, 무음 감지), `detect.py`(거르개·LLM 한 번 호출·MVP 기준), `trigger.py`(하네스 트리거), `db.py`(`aom` 스키마), `session.py`(바이트 시계) |
+| `tests/aom/` | pytest. `DATABASE_URL`이 없으면 DB 테스트는 건너뛴다 |
+| `tools/aom/` | 시험 도구: `fake_app.py`(가짜 앱), `fake_harness.py`(가짜 하네스), `eval_format.py`·`eval_call.py`(평가)와 대본 |
+| `docs/aom/plan.md` | 단계별 계획·판단 근거·실측 결과 |
+
+AOM이 건드린 공용 파일(이것뿐): `app/main.py`(import 1줄 + `include_router` 1줄), `app/requirements.txt`,
+`k8s/deployment.yaml`(`AOM_WS_TOKEN` env), `hackathon/scenarios.yaml`(AOM 2항목), `.gitignore`.
+
+## 입구
+
+| 경로 | 쓰는 쪽 | 비고 |
+| --- | --- | --- |
+| `WS /aom/v1/stream` | 앱 | `start.token` = `AOM_WS_TOKEN`. 형식은 팀 문서 `AOM 웹소켓 스펙` |
+| `POST /aom/v1/inject` | 시험 | 헤더 `X-AOM-Token`. STT를 건너뛰고 전사문을 넣는다. 응답에 `event_id`·`trigger_status` |
+| `GET /aom/health` | 배포 확인 | DB 접속 포함 |
+| `POST /aom/admin/config` | 담당 | `SONIOX_API_KEY`·`OPENAI_API_KEY`를 `aom.config`에 넣는다 |
+
+## 다른 모듈과 닿는 곳
+
+- **하네스**: 부른 일(`called = true`)마다 `POST {HARNESS_TRIGGER_URL}`(기본 `http://localhost:8080/harness/v1/triggers`), 헤더 `X-User-Id`, 본문은 `하네스 계약` 3.4. 5초 대기, 503·무응답이면 1·2·4초 뒤 다시. 결과는 `aom.events.trigger_status`(`sent`·`duplicate`·`failed`)·`trigger_id`. 하네스가 다른 주소에 뜨면 `k8s/deployment.yaml` env에 `HARNESS_TRIGGER_URL`만 넣으면 된다.
+- **하네스가 읽는 표**: `aom.events`, `aom.transcripts`, `aom.locations`, `aom.sessions`(스키마는 `db.py` `SCHEMA`). 저장 뒤에 트리거를 보내므로 받자마자 `event_id`로 찾을 수 있다.
+- **앱**: 웹소켓으로 `ready`·`transcript`·`state`·`error`를 보낸다.
+
+## 환경변수
+
+`DATABASE_URL`(필수), `AOM_WS_TOKEN`(필수), `HARNESS_TRIGGER_URL`(선택), `SONIOX_API_KEY`·`OPENAI_API_KEY`(없으면 `aom.config`에서 읽음).
+
+## 시험
+
+```
+DATABASE_URL=postgresql://postgres:pg@localhost:55432/postgres pytest
+python tools/aom/fake_harness.py --port 9000        # 가짜 하네스
+python tools/aom/eval_call.py tools/aom/scenes_call.json --split dev --url http://localhost:8080
+```
+
+알려진 문제와 남은 일은 `docs/aom/plan.md` 6단계 절 끝.

@@ -10,6 +10,8 @@ on:
       - "k8s/**"
       - "account/**"
       - ".github/workflows/deploy-account.yaml"
+      - "harness/**"
+      - ".github/workflows/deploy-harness.yaml"
   workflow_dispatch:
 
 concurrency:
