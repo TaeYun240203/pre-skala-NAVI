@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    html, body, #screen { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  </style>
+</head>
+<body>
+  <div id="screen"></div>
+  <script type="module">
+    import RFB from "./novnc/core/rfb.js";
+
+    const address = new URLSearchParams(location.search).get("url");
+    let remote;
+    let ended = false;
+
+    function send(value) {
+      window.webkit.messageHandlers.panel.postMessage(value);
+    }
+
+    function disconnected() {
+      if (ended) return;
+      ended = true;
+      send("disconnected");
+    }
+
+    function close() {
+      disconnected();
+      remote?.disconnect();
+    }
+
+    window.disconnectScreen = () => {
+      ended = true;
+      remote?.disconnect();
+    };
+
+    try {
+      remote = new RFB(document.getElementById("screen"), address);
+      remote.viewOnly = true;
+      remote.scaleViewport = true;
+      remote.addEventListener("connect", () => { if (!ended) send("connected"); });
+      remote.addEventListener("disconnect", disconnected);
+      remote.addEventListener("credentialsrequired", close);
+      remote.addEventListener("securityfailure", close);
+    } catch {
+      disconnected();
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+import SkalaCore
+import SwiftUI
+
+struct IntegrationsView: View {
+    let model: AppModel
+    let preview: PageLoad<IntegrationsResponse>?
+    @State private var page: PageLoad<IntegrationsResponse> = .loading
+    @State private var reload = 0
+    @State private var confirmDisconnect = false
+    @State private var changing = false
+    @State private var error: String?
+
+    init(model: AppModel, preview: PageLoad<IntegrationsResponse>? = nil) {
+        self.model = model
+        self.preview = preview
+        _page = State(initialValue: preview ?? .loading)
+    }
+
+    var body: some View {
+        Form {
+            if let error { Section { PageErrorRow(text: error) } }
+            switch page {
+            case .loading:
+                Section { LoadingRow() }
+            case .failed(let text):
+                Section { LoadFailedRow(text: text) { reload += 1 } }
+            case .loaded(let response):
+                Section {
+                    googleToggle("구글 캘린더", service: "calendar", google: response.google)
+                    googleToggle("지메일", service: "gmail", google: response.google)
+                    Toggle("슬랙", isOn: .constant(false))
+                        .toggleStyle(.switch)
+                        .tint(Palette.accent)
+                        .disabled(true)
+                } header: {
+                    Text("서비스")
+                } footer: {
+                    Text("슬랙은 아직 연결할 수 없어요. 구글 연결은 iPhone 앱에서 해요.")
+                }
+                Section {
+                    ComputerRow(name: "내 컴퓨터", link: model.executor.isConnected ? .connected : .disconnected,
+                                enabled: model.executor.isConnected || model.executor.canLaunch) {
+                        if model.executor.isConnected { model.executor.hold() } else { model.executor.resume() }
+                    }
+                    ComputerRow(name: "클라우드 컴퓨터", link: .unavailable, enabled: false) {}
+                } header: {
+                    Text("컴퓨터")
+                } footer: {
+                    Text("끊으면 mr.skala가 이 Mac에서 명령을 실행하지 않아요. 클라우드 컴퓨터는 아직 준비 중이에요.")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .task(id: reload) { await load() }
+        .alert("구글 연결을 끊을까요?", isPresented: $confirmDisconnect) {
+            Button("끊기", role: .destructive) { Task { await disconnect() } }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("구글 캘린더와 지메일 연결이 함께 끊겨요.")
+        }
+    }
+
+    private func googleToggle(_ title: String, service: String, google: GoogleIntegration) -> some View {
+        let active = google.connected && google.services.contains(service)
+        return Toggle(title, isOn: Binding(get: { active }, set: { if !$0 { confirmDisconnect = true } }))
+            .toggleStyle(.switch)
+            .tint(Palette.accent)
+            .disabled(!active || changing)
+    }
+
+    private func load() async {
+        guard preview == nil else { return }
+        page = .loading
+        error = nil
+        do {
+            page = .loaded(try await model.backend.integrations())
+        } catch is CancellationError {
+            return
+        } catch {
+            page = .failed("불러오지 못했어요")
+        }
+    }
+
+    private func disconnect() async {
+        guard preview == nil else { return }
+        guard !changing else { return }
+        changing = true
+        defer { changing = false }
+        do {
+            page = .loaded(try await model.backend.disconnectGoogle())
+            error = nil
+        } catch {
+            self.error = "바꾸지 못했어요. 다시 해 주세요"
+        }
+    }
+}
+
+private struct ComputerRow: View {
+    enum Link {
+        case connected, disconnected, unavailable
+
+        var status: String {
+            switch self {
+            case .connected: "연결됨"
+            case .disconnected: "끊김"
+            case .unavailable: "연결 안 됨"
+            }
+        }
+    }
+
+    let name: String
+    let link: Link
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            Text(name)
+            Spacer(minLength: Space.s)
+            HStack(spacing: Space.xs) {
+                ConnectionDot(state: link == .connected ? .connected : .inactive)
+                Text(link.status).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            Button(link == .disconnected ? "잇기" : "끊기", action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!enabled)
+                .accessibilityIdentifier(link == .disconnected ? "integrations.connect" : "integrations.disconnect")
+        }
+    }
+}

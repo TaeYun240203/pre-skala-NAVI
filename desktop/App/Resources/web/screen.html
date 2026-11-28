@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>워크스페이스 화면</title>
+<style>
+    html, body, #screen { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+</style>
+<div id="screen"></div>
+<script type="module">
+    import RFB from "./novnc/core/rfb.js";
+
+    const address = new URLSearchParams(location.search).get("ws");
+    const notify = (event, detail = {}) => {
+        window.webkit.messageHandlers.screen.postMessage(JSON.stringify({ event, ...detail }));
+    };
+    if (address) {
+        try {
+            const connection = new RFB(document.getElementById("screen"), address);
+            connection.viewOnly = true;
+            connection.scaleViewport = true;
+            connection.addEventListener("connect", () => notify("connect"));
+            connection.addEventListener("disconnect", event => notify("disconnect", { clean: event.detail?.clean === true }));
+            connection.addEventListener("credentialsrequired", () => {
+                notify("credentialsrequired");
+                connection.disconnect();
+            });
+            connection.addEventListener("securityfailure", () => notify("securityfailure"));
+        } catch {
+            notify("disconnect", { clean: false });
+        }
+    }
+</script>
+</html>
