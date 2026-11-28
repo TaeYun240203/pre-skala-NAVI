@@ -51,7 +51,7 @@ final class MessagesCodingTests: XCTestCase {
     }
 
     func testK15UnknownAndInvalidSocketFrames() {
-        for frame in [#"{"type":"transcript"}"#, #"{"last_id":1}"#, "not JSON"] {
+        for frame in [#"{"type":"transcript","text":"회의 일정"}"#, #"{"last_id":1}"#, "not JSON"] {
             XCTAssertEqual(AOMIncoming.parse(frame), .other)
             XCTAssertEqual(ChatSocketIncoming.parse(frame), .other)
         }
@@ -72,14 +72,6 @@ final class MessagesCodingTests: XCTestCase {
                        .error(code: "unauthorized", message: "토큰 오류"))
         XCTAssertEqual(AOMIncoming.parse(#"{"type":"state","summary":"이동 중"}"#), .state(summary: "이동 중"))
         XCTAssertEqual(AOMIncoming.parse(#"{"type":"error","code":42}"#), .error(code: "", message: ""))
-    }
-
-    func testAOMTranscriptExtractsAtMostThreeDistinctWords() {
-        XCTAssertEqual(
-            AOMIncoming.parse(#"{"type":"transcript","text":"프로젝트, 프로젝트 회의자료 일정 안건 12345"}"#),
-            .transcript(keywords: ["프로젝트", "회의자료", "일정"])
-        )
-        XCTAssertEqual(AOMIncoming.parse(#"{"type":"transcript","text":"… 12345"}"#), .transcript(keywords: []))
     }
 
     func testK26SendOmitsReplyAndProfileWritesNulls() throws {

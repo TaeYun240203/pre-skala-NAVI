@@ -24,7 +24,6 @@ final class ListeningController {
 
     private(set) var state = ListeningState.off
     private(set) var stateSummary: String?
-    private(set) var keywords: [String] = []
     private(set) var isRecording = false
     private(set) var rejection: String?
     private(set) var micWanted: Bool
@@ -57,7 +56,6 @@ final class ListeningController {
         capture.onStopped = { [weak self] reason in
             guard let self else { return }
             self.isRecording = false
-            self.keywords = []
             self.spool.endSegment()
             if reason == .configurationChange && self.state == .listening { self.startCapture() }
         }
@@ -292,10 +290,6 @@ final class ListeningController {
             guard let self, self.socket === connection else { return }
             self.changeSummary(summary)
         }
-        connection.onKeywords = { [weak self, weak connection] keywords in
-            guard let self, self.socket === connection, self.isRecording else { return }
-            self.keywords = keywords
-        }
         connection.onClosed = { [weak self, weak connection] error in
             guard let self, self.socket === connection else { return }
             self.connectionFailure = error
@@ -316,7 +310,6 @@ final class ListeningController {
         connection?.close()
         connectionFailure = nil
         changeSummary(nil)
-        keywords = []
         lastLocationSent = nil
     }
 
@@ -349,7 +342,6 @@ final class ListeningController {
     private func changeState(_ state: ListeningState) {
         guard self.state != state else { return }
         self.state = state
-        if state != .listening { keywords = [] }
         onListeningChanged?()
     }
 

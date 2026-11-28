@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import SkalaCore
 
 @MainActor
 struct ListenControls: View {
@@ -54,27 +53,19 @@ struct ListenControls: View {
     }
 
     private var signal: some View {
-        HStack(alignment: .center, spacing: Space.s) {
-            TimelineView(.animation(minimumInterval: 0.15, paused: ShotState.current != nil)) { _ in
-                let bars = ShotState.current == nil ? capture.meterBars() : ShotFixture.liveBars
-                HStack(spacing: 2) {
-                    ForEach(bars.indices, id: \.self) { index in
-                        Capsule()
-                            .fill(Color.accentColor)
-                            .frame(width: 2, height: max(2, CGFloat(bars[index]) * 2))
-                    }
+        TimelineView(.animation(minimumInterval: 0.15, paused: ShotState.current != nil)) { _ in
+            let bars = ShotState.current == nil ? capture.meterBars() : ShotFixture.liveBars
+            HStack(spacing: 2) {
+                ForEach(bars.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: 2, height: max(2, CGFloat(bars[index]) * 2))
                 }
             }
-            .accessibilityHidden(true)
-            let keywords = listening.keywords
-            let text = keywords.isEmpty ? LiveCardRules.situation(listening.stateSummary) : keywords.joined(separator: " · ")
-            Text(text.isEmpty ? "듣는 중" : text)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-                .accessibilityIdentifier("listen.keywords")
         }
         .frame(minHeight: Size.hit, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("마이크 듣는 중")
     }
 
     private var micBinding: Binding<Bool> {

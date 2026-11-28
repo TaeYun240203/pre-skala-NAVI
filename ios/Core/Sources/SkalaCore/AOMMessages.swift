@@ -1,5 +1,4 @@
 import Foundation
-import NaturalLanguage
 
 public struct AOMStart: Codable {
     public private(set) var type = "start"
@@ -58,12 +57,11 @@ public enum AOMIncoming: Equatable {
     case ready
     case error(code: String, message: String)
     case state(summary: String)
-    case transcript(keywords: [String])
     case other
 
     private struct Frame: Decodable {
         private enum CodingKeys: String, CodingKey {
-            case type, code, message, summary, text
+            case type, code, message, summary
         }
 
         let event: AOMIncoming
@@ -79,22 +77,9 @@ public enum AOMIncoming: Equatable {
                 event = .error(code: code, message: message)
             case "state":
                 event = .state(summary: try fields.decode(String.self, forKey: .summary))
-            case "transcript":
-                event = .transcript(keywords: Self.keywords(in: try fields.decode(String.self, forKey: .text)))
             default:
                 event = .other
             }
-        }
-
-        private static func keywords(in text: String) -> [String] {
-            let sentence = String(text.prefix(180))
-            let tokenizer = NLTokenizer(unit: .word)
-            tokenizer.string = sentence
-            var seen = Set<String>()
-            let words = tokenizer.tokens(for: sentence.startIndex..<sentence.endIndex)
-                .map { String(sentence[$0]) }
-                .filter { $0.count >= 2 && $0.contains(where: \.isLetter) && seen.insert($0.lowercased()).inserted }
-            return Array(words.sorted { $0.count > $1.count }.prefix(3))
         }
     }
 
