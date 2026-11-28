@@ -29,6 +29,11 @@ MVP_CATEGORIES = ("schedule", "promise", "todo")  # ⑥-a (A-8 2.6.1, A-1 2.5)
 OUT_OF_MVP = "MVP 기준 밖"
 ALREADY_CALLED = "최근 30분 안에 같은 일로 부름"
 
+# 호명("나비야"). STT가 달리 적는 꼴은 여기에 더한다. 부르는 토씨가 붙어야 맞는다("나비가 난다"는 아니다)
+WAKE = re.compile(r"(?:나비|내비|navi|nabi)\s*[야아여][\s,.!?~]*", re.IGNORECASE)
+WAKE_FOLLOW_S = 8  # 이름만 부르고 끊겼을 때 다음 문장을 시킨 말로 보는 시간
+WAKE_MEMO = "누군가 비서 이름(나비)을 불러 직접 말을 걸었다. 화자가 유저인지는 확인되지 않았다."
+
 KINDS = ["none", "state", "event"]  # none = 변화 0건
 CATEGORIES = ["schedule", "promise", "person", "todo", "other"]
 WEEKDAYS = "월화수목금토일"
@@ -235,6 +240,28 @@ class Detector:
         self.poked_at = None  # 다음 회차를 부른 마지막 poke (detect에 기다린 시간을 넣는다)
         self.heard = None  # 마지막 문장의 발화 끝 프레임을 받은 때 (perf_counter). 회차 로그의 e2e
         self.task = None
+        self.wake_at = None  # 이름만 불린 문장의 끝 시각
+
+    def wake(self) -> dict | None:
+        """방금 넣은 문장이 호명이면 LLM을 거치지 않고 부르는 사건을 만든다 (판단 1.4초를 건너뛴다).
+        이름만 부르고 끊겼으면 None을 주고 WAKE_FOLLOW_S 안의 다음 문장을 시킨 말로 본다."""
+        n, start, end, _, text, stt_ms = self.sentences[-1]
+        # ponytail: 이름 뒤 다음 문장은 화자를 가리지 않는다. 화자 번호가 믿을 만해지면 같은 화자로 좁힌다
+        armed = self.wake_at is not None and (start - self.wake_at).total_seconds() <= WAKE_FOLLOW_S
+        self.wake_at = None
+        if not WAKE.search(text) and not armed:
+            return None
+        said = WAKE.sub("", text).strip()
+        if not passes(said):
+            self.wake_at = end
+            return None
+        out = NONE | {k: "" for k in FILL_KEYS} | {
+            "call": True, "called": True, "kind": "event", "category": "other", "what": f"호명: {said}"[:200],
+            "evidence": [n], "prompt": WAKE_MEMO, "reason": "호명", "when_start": start, "when_end": end,
+            "location": next((p for p in reversed(self.locations) if p[0] <= end), None),
+            "stage_ms": {"stt": stt_ms, "detect": 0, "gate": 0}}
+        self.recent.append((end, "other", out["what"], True))  # 다음 회차의 LLM이 같은 말로 또 부르지 않게
+        return out
 
     def add(self, start: datetime, end: datetime, speaker: str | None, text: str, stt_ms: int | None = None,
             heard: float | None = None) -> None:

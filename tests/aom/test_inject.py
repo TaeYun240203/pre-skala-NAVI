@@ -150,3 +150,18 @@ def test_inject_trigger_failed(monkeypatch, query, harness):
     assert (c["trigger_status"], c["trigger_id"]) == ("failed", None)
     assert query("select trigger_status, trigger_id from aom.events where event_id = %s", c["event_id"]) == [
         ("failed", None)]
+
+
+def test_inject_wake_triggers_without_llm(monkeypatch, query, harness, filled):
+    async def never(user_input):
+        raise AssertionError("호명은 LLM을 부르지 않는다")
+
+    monkeypatch.setattr(detect, "ask", never)
+    b = body() | {"sentences": [{"speaker": "1", "text": "나비야, 내일 알람 뭐 있어?",
+                                 "start": "2026-11-28T12:40:01+09:00", "end": "2026-11-28T12:40:03+09:00"}]}
+    r = TestClient(app).post(URL, json=b, headers={"X-AOM-Token": "test-token"})
+    (c,) = r.json()["changes"]
+    sent = json.loads(harness.requests[0].content)
+    assert c["trigger_status"] == "sent" and filled == []
+    assert sent["context"]["what"] == "호명: 내일 알람 뭐 있어?" and sent["prompt"] == detect.WAKE_MEMO
+    assert query("SELECT called, reason FROM aom.events WHERE event_id = %s", c["event_id"]) == [(True, "호명")]

@@ -458,3 +458,39 @@ def test_fill_failure_keeps_blank(monkeypatch):
     c = fill_change()
     run(detect.fill(c, "회차 입력"))
     assert c["who"] == "" and "fill" not in c["stage_ms"]
+
+
+def wake(*texts, gap=1):
+    d, out, t = Detector("수찬"), [], T0
+    for text in texts:
+        d.add(t, t + timedelta(seconds=1), "1", text)
+        out.append(d.wake())
+        t += timedelta(seconds=1 + gap)
+    return d, out
+
+
+@pytest.mark.parametrize("text,said", [
+    ("나비야, 내일 알람 뭐 있어?", "내일 알람 뭐 있어?"),
+    ("나비 야 방금 뭐 들었어", "방금 뭐 들었어"),
+    ("Navi야 내일 3시에 회의 잡아 줘", "내일 3시에 회의 잡아 줘"),
+    ("저기 내비야, 이 사람 알람 다 지워.", "저기 이 사람 알람 다 지워."),
+])
+def test_wake_calls_without_llm(text, said):
+    d, (c,) = wake(text)
+    assert c["called"] and c["kind"] == "event" and c["what"] == f"호명: {said}" and c["evidence"] == [1]
+    assert c["prompt"] == detect.WAKE_MEMO and "input" not in c  # 채우기 호출도 없다
+    assert d.recent[-1][1:] == ("other", c["what"], True)
+
+
+@pytest.mark.parametrize("text", ["나비가 날아가네요", "다음 주 수요일은 휴강입니다", "내비게이션 켜 줘"])
+def test_wake_ignores_other_speech(text):
+    assert wake(text)[1] == [None]
+
+
+def test_wake_name_only_takes_next_sentence():
+    _, (first, second) = wake("나비야.", "내일 알람 꺼 줘")
+    assert first is None and second["what"] == "호명: 내일 알람 꺼 줘" and second["evidence"] == [2]
+
+
+def test_wake_name_only_expires():
+    assert wake("나비야.", "오늘 날씨 좋네요", gap=detect.WAKE_FOLLOW_S + 1)[1] == [None, None]
