@@ -135,6 +135,9 @@ struct ChatView: View {
             .simultaneousGesture(dismissKeyboard)
             .safeAreaBar(edge: .top) {
                 VStack(spacing: 0) {
+                    listenControls
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, Space.l)
                     listenControls.statusNote
                         .padding(.horizontal, Space.l)
                     if let openPanel {
@@ -162,9 +165,6 @@ struct ChatView: View {
                     ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: openMenu)
                 }
                 .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .topBarTrailing) {
-                    listenControls
-                }
             }
             .navigationBarTitleDisplayMode(.inline)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
