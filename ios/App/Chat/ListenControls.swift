@@ -4,50 +4,45 @@ import UIKit
 @MainActor
 struct ListenControls: View {
     let listening: ListeningController
-    let capture: AudioCapture
     @State private var settingsPermission: String?
 
     private var micOn: Bool { listening.state == .listening && listening.micPermission == .granted }
     private var locationOn: Bool { listening.locationWanted && listening.locationPermission == .granted }
 
     var body: some View {
-        if listening.state != .off || listening.micPermission == .denied {
-            VStack(alignment: .leading, spacing: Space.xs) {
-                HStack(alignment: .top, spacing: Space.s) {
-                    Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: Space.xs) {
-                        Toggle(isOn: micBinding.animation(.snappy)) {
-                            Label("마이크", systemImage: micOn ? "mic.fill" : "mic.slash")
-                                .labelStyle(.iconOnly)
-                        }
-                        .accessibilityIdentifier("listen.mic")
-                        Toggle(isOn: locationBinding.animation(.snappy)) {
-                            Label("위치", systemImage: locationOn ? "location.fill" : "location.slash")
-                                .labelStyle(.iconOnly)
-                        }
-                        .accessibilityIdentifier("listen.location")
-                    }
-                    .toggleStyle(.switch)
-                    .fixedSize()
-                    .tint(.accentColor)
-                }
-                statusNote
+        HStack(spacing: Space.xs) {
+            Toggle(isOn: micBinding.animation(.snappy)) {
+                Label("마이크", systemImage: micOn ? "mic.fill" : "mic.slash")
+                    .labelStyle(.iconOnly)
+                    .frame(width: Size.hit, height: Size.hit)
+                    .foregroundStyle(micOn ? Color.accentColor : Color.secondary)
+                    .contentShape(Rectangle())
             }
-            .padding(.bottom, Space.s)
-            .alert("권한을 켤까요?", isPresented: Binding(
-                get: { settingsPermission != nil },
-                set: { if !$0 { settingsPermission = nil } }
-            )) {
-                Button("설정 열기") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                }
-                .accessibilityIdentifier("listen.openSettings")
-                Button("취소", role: .cancel) {}
-            } message: {
-                Text("설정에서 \(settingsPermission ?? "") 권한을 켤 수 있어요.")
+            .accessibilityIdentifier("listen.mic")
+            Toggle(isOn: locationBinding.animation(.snappy)) {
+                Label("위치", systemImage: locationOn ? "location.fill" : "location.slash")
+                    .labelStyle(.iconOnly)
+                    .frame(width: Size.hit, height: Size.hit)
+                    .foregroundStyle(locationOn ? Color.accentColor : Color.secondary)
+                    .contentShape(Rectangle())
             }
+            .accessibilityIdentifier("listen.location")
+        }
+        .toggleStyle(.button)
+        .buttonStyle(.plain)
+        .alert("권한을 켤까요?", isPresented: Binding(
+            get: { settingsPermission != nil },
+            set: { if !$0 { settingsPermission = nil } }
+        )) {
+            Button("설정 열기") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            .accessibilityIdentifier("listen.openSettings")
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("설정에서 \(settingsPermission ?? "") 권한을 켤 수 있어요.")
         }
     }
 
@@ -67,11 +62,11 @@ struct ListenControls: View {
         })
     }
 
-    @ViewBuilder private var statusNote: some View {
+    @ViewBuilder var statusNote: some View {
         if listening.state == .rejected {
             ErrorLine(text: "듣기 서버가 연결을 거절했어요: \(listening.rejection ?? "")")
                 .accessibilityIdentifier("listen.note")
-        } else if let note {
+        } else if listening.state != .off || listening.micPermission == .denied, let note {
             Label(note, systemImage: "info.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
