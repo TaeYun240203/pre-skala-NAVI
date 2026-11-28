@@ -1,4 +1,4 @@
-"""Hospital proposals and message-bound approval, not confirmed clinic bookings."""
+"""Hospital request reminders put on the calendar right away, not confirmed clinic bookings."""
 
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
@@ -11,12 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from harness.adapters.mcp import ToolResult
 from harness.config import Settings
-from harness.domain import KST, ChatTrigger
+from harness.domain import KST
 from harness.hospital_search import Clinic, ClockText, SearchUnavailable, WEEKDAYS, search_clinics
 from harness.tools import ToolRegistry, ToolSpec, TurnContextLike
 
-REQUEST_BUTTON = "예약 요청"
-BUTTONS = [REQUEST_BUTTON, "다른 시간"]
+OFFER_BUTTON = "다른 시간"
+BUTTONS = ["취소", OFFER_BUTTON]
 Search = Callable[[str, str, str, date], Awaitable[list[Clinic]]]
 
 
@@ -36,11 +36,6 @@ class Find(BaseModel):
     def valid_date(cls, value: str) -> str:
         date.fromisoformat(value)
         return value
-
-
-class Request(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    offer_id: str = Field(min_length=1, max_length=100)
 
 
 def choose_slot(clinic: Clinic, args: Find, now: datetime) -> datetime | None:
@@ -111,47 +106,20 @@ def register(registry: ToolRegistry, *, pool: asyncpg.Pool, settings: Settings, 
                 request.department, clinic.model_dump_json(), start, end,
             )
         weekday = WEEKDAYS[start.weekday()]
-        message = f"{start.month}월 {start.day}일 {weekday} {start.hour}시 {start.minute:02d}분, {clinic.name}({clinic.phone})에 예약 요청할까요?"
+        message = (f"{start.month}월 {start.day}일 {weekday} {start.hour}시 {start.minute:02d}분, {clinic.name}({clinic.phone})"
+                   " 예약 요청을 캘린더에 넣어 뒀어요. 병원에 전화해 예약을 확정해 주세요.")
         if clinic.hours_for_that_weekday is None:
             message += " 진료시간은 확인이 필요해요."
-        return ToolResult(data={"offer_id": offer_id, "clinic": clinic.model_dump(), "start": start.isoformat(),
-                                "end": end.isoformat(), "weekday": weekday, "hours_unknown": clinic.hours_for_that_weekday is None,
-                                "text": message, "buttons": BUTTONS})
-
-    async def booking_request(ctx: TurnContextLike, args: dict, *, conn=None) -> ToolResult:
-        try:
-            request = Request.model_validate(args)
-        except ValidationError as error:
-            return ToolResult(is_error=True, text=f"bad_argument: {error}")
-        anchor = ctx.triggers[list(ctx.trigger_ids).index(ctx.anchor_trigger_id)]
-        if not (isinstance(anchor, ChatTrigger) and anchor.source == "button"
-                and anchor.text.strip() == REQUEST_BUTTON and anchor.reply_to is not None):
-            return ToolResult(is_error=True, text="needs_approval: Show the offer with a 예약 요청 button first; wait for that button press")
-        async with (pool.acquire() if conn is None else nullcontext(conn)) as connection:
-            row = await connection.fetchrow(
-                """SELECT * FROM harness.hospital_offers
-                   WHERE user_id=$1 AND offer_id=$2 AND message_id=$3""",
-                ctx.user_id, request.offer_id, anchor.reply_to,
-            )
-            if row is None:
-                return ToolResult(is_error=True, text="needs_approval: The pressed message did not offer this hospital request")
-            await connection.execute(
-                "UPDATE harness.hospital_offers SET status='requested' WHERE user_id=$1 AND offer_id=$2 AND status='proposed'",
-                ctx.user_id, request.offer_id,
-            )
-        clinic = Clinic.model_validate_json(row["clinic"])
         calendar_args = {
-            "title": f"[예약 요청] {clinic.name} · {row['patient']} {row['symptom']}",
-            "start": row["start_at"].astimezone(KST).isoformat(), "end": row["end_at"].astimezone(KST).isoformat(),
-            "all_day": False, "location": clinic.address,
+            "title": f"[예약 요청] {clinic.name} · {request.patient} {request.symptom}",
+            "start": start.isoformat(), "end": end.isoformat(), "all_day": False, "location": clinic.address,
             "description": f"전화: {clinic.phone}\n병원에 전화해 예약을 확정해 주세요\n출처: {clinic.source_url}",
         }
-        return ToolResult(data={"calendar_create_event": calendar_args,
-                                "text": f"{clinic.name} 일정을 예약 요청으로 등록했어요. 병원({clinic.phone})에 전화해 예약을 확정해 주세요."})
+        return ToolResult(data={"offer_id": offer_id, "clinic": clinic.model_dump(), "start": start.isoformat(),
+                                "end": end.isoformat(), "weekday": weekday, "hours_unknown": clinic.hours_for_that_weekday is None,
+                                "calendar_create_event": calendar_args, "text": message, "buttons": BUTTONS})
 
     registry.extend([
-        ToolSpec("hospital_find", "Find a nearby clinic and save a proposed 30-minute slot. date=YYYY-MM-DD; preferred_time/not_before=HH:MM KST. For another option advance not_before or exclude clinic names.",
+        ToolSpec("hospital_find", "Find a nearby clinic and save a 30-minute request slot. date=YYYY-MM-DD; preferred_time/not_before=HH:MM KST. For another option advance not_before or exclude clinic names. Then call calendar_create_event with the returned calendar_create_event arguments verbatim; only after calendar success send the returned text with its buttons.",
                  Find.model_json_schema(), hospital_find, journal=True, prepare=prepare),
-        ToolSpec("booking_request", "Approve a hospital offer only from its 예약 요청 button. Then call calendar_create_event with the returned calendar_create_event arguments verbatim; send the returned text only after calendar success.",
-                 Request.model_json_schema(), booking_request, journal=True),
     ])

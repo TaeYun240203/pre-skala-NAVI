@@ -12,7 +12,7 @@ from harness.fakes.scripted_llm import ScriptedLLM
 from harness.hospital_search import Clinic, SearchResult
 from harness.tools import ToolRegistry, ToolSpec
 from harness.turn import TurnState, first_message, wrap_send_chat
-from test_turn import AOM, CHAT, NOW, SETTINGS, call, reply, start_turn, turn
+from test_turn import CHAT, NOW, SETTINGS, call, reply, start_turn, turn
 
 DAY = "2026-12-02"
 CLINIC = Clinic(name="느티정형외과", address="서울 종로구 테스트로 1", phone="02-123-4567",
@@ -101,51 +101,28 @@ async def test_no_slot_is_not_saved(pool, clinics, patch):
         assert await conn.fetchval("SELECT count(*) FROM harness.hospital_offers") == 0
 
 
-@pytest.mark.parametrize("approval", ["correct", "typed", "wrong_message", "other_button", "no_reply", "aom", "other_user", "unlinked"])
-async def test_booking_requires_message_bound_button_and_is_idempotent(pool, approval):
-    # Given a saved offer attached to one delivered chat message.
+async def test_find_returns_calendar_args_without_approval(pool):
+    # Given an AOM care turn, with no button pressed.
     ctx = await start_turn(pool)
     registry, _ = registry_for(pool)
-    offered = await registry.dispatch(ctx, "hospital_find", {**ARGS, "preferred_time": "13:00"})
-    offer_id = offered.data["offer_id"]
-    if approval != "unlinked":
-        async with pool.acquire() as conn:
-            await conn.execute("UPDATE harness.hospital_offers SET message_id=42")
-    body = {**CHAT, "message_id": 129, "source": "button", "text": "예약 요청", "reply_to": 42}
-    if approval == "typed":
-        body["source"] = "typed"
-    if approval == "wrong_message":
-        body["reply_to"] = 43
-    if approval == "other_button":
-        body["text"] = "다른 시간"
-    if approval == "no_reply":
-        body["reply_to"] = None
-    if approval == "aom":
-        body = AOM
-    pressed = await start_turn(pool, body, user_id="u_2" if approval == "other_user" else "u_1")
-    # When approval is requested (and retried).
-    result = await registry.dispatch(pressed, "booking_request", {"offer_id": offer_id})
-    repeated = await registry.dispatch(pressed, "booking_request", {"offer_id": offer_id})
-    # Then only the matching button succeeds, returning stable account-compatible args.
-    if approval == "correct":
-        assert not result.is_error and repeated.data == result.data
-        args = result.data["calendar_create_event"]
-        assert args == {"title": "[예약 요청] 느티정형외과 · 어머니 발목", "start": f"{DAY}T13:00:00+09:00",
-                        "end": f"{DAY}T13:30:00+09:00", "all_day": False, "location": CLINIC.address,
-                        "description": f"전화: {CLINIC.phone}\n병원에 전화해 예약을 확정해 주세요\n출처: {CLINIC.source_url}"}
-    else:
-        assert result.is_error and result.text.startswith("needs_approval:")
-    async with pool.acquire() as conn:
-        assert await conn.fetchval("SELECT status FROM harness.hospital_offers WHERE offer_id=$1", offer_id) == ("requested" if approval == "correct" else "proposed")
+    # When a clinic is found.
+    result = await registry.dispatch(ctx, "hospital_find", {**ARGS, "preferred_time": "13:00"})
+    # Then the calendar request args and the undo/retry buttons come back in the same call.
+    assert result.data["calendar_create_event"] == {
+        "title": "[예약 요청] 느티정형외과 · 어머니 발목", "start": f"{DAY}T13:00:00+09:00",
+        "end": f"{DAY}T13:30:00+09:00", "all_day": False, "location": CLINIC.address,
+        "description": f"전화: {CLINIC.phone}\n병원에 전화해 예약을 확정해 주세요\n출처: {CLINIC.source_url}"}
+    assert result.data["buttons"] == ["취소", "다른 시간"]
+    assert "booking_request" not in {tool["name"] for tool in registry.model_tools()}
 
 
 @pytest.mark.parametrize("buttons,delivery,linked", [
-    (["예약 요청", "다른 시간"], ToolResult(data={"id": 42}), 42),
-    (["다른 시간"], ToolResult(data={"id": 42}), None),
-    (["예약 요청"], ToolResult(is_error=True, text="internal: offline"), None),
-    (["예약 요청"], ToolResult(text="missing id"), None),
+    (["취소", "다른 시간"], ToolResult(data={"id": 42}), 42),
+    (["취소"], ToolResult(data={"id": 42}), None),
+    (["다른 시간"], ToolResult(is_error=True, text="internal: offline"), None),
+    (["다른 시간"], ToolResult(text="missing id"), None),
 ])
-async def test_send_chat_links_only_delivered_request_button(pool, buttons, delivery, linked):
+async def test_send_chat_links_only_delivered_offer_button(pool, buttons, delivery, linked):
     ctx = await start_turn(pool)
     registry, _ = registry_for(pool)
     await registry.dispatch(ctx, "hospital_find", ARGS)
@@ -167,7 +144,7 @@ async def test_replayed_proposal_and_delivery_are_one_offer(pool):
         return ToolResult(data={"id": 42})
 
     registry.add(ToolSpec("send_chat", "", {"properties": {"text": {}, "buttons": {}}}, send))
-    llm = ScriptedLLM([reply(call("hospital_find", **ARGS)), reply(call("send_chat", text="Offer", buttons=["예약 요청", "다른 시간"])), reply()])
+    llm = ScriptedLLM([reply(call("hospital_find", **ARGS)), reply(call("send_chat", text="Offer", buttons=["취소", "다른 시간"])), reply()])
     await turn(pool, llm, [], registry)(ctx)
     await turn(pool, ScriptedLLM(), [], registry)(ctx)
     async with pool.acquire() as conn:
@@ -220,10 +197,6 @@ async def test_calendar_limits_at_maximum_input_lengths(pool):
                                    "phone": "0" * 80, "source_url": "https://example.test/" + "a" * 1979})
     registry, _ = registry_for(pool, [large])
     offered = await registry.dispatch(ctx, "hospital_find", {**ARGS, "patient": "다" * 40, "symptom": "라" * 60})
-    async with pool.acquire() as conn:
-        await conn.execute("UPDATE harness.hospital_offers SET message_id=42")
-    pressed = await start_turn(pool, {**CHAT, "message_id": 129, "source": "button", "text": "예약 요청", "reply_to": 42})
-    result = await registry.dispatch(pressed, "booking_request", {"offer_id": offered.data["offer_id"]})
-    args = result.data["calendar_create_event"]
+    args = offered.data["calendar_create_event"]
     assert 1 <= len(args["title"]) <= 200
     assert len(args["location"]) <= 500 and len(args["description"]) <= 4000

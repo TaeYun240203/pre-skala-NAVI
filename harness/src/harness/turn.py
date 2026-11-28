@@ -56,7 +56,7 @@ SEND_CHAT = "send_chat"
 SET_NAVI_STATE = "set_navi_state"
 BUSY_STATES = {"thinking", "weighing", "working", "waiting", "listening"}
 SEND_BUTTON = "보내기"
-REQUEST_BUTTON = "예약 요청"
+OFFER_BUTTON = "다른 시간"
 SEND_CHAT_VISIBLE = frozenset({"text", "buttons", "kind", "notify"})
 VOICE_NEEDS_BUTTON = frozenset({"schedule_cancel"})
 MAIL_NEEDS_APPROVAL = frozenset({"calendar_create_event", "calendar_update_event", "calendar_delete_event", "gmail_send_draft"})
@@ -91,9 +91,9 @@ Rules:
 - If a calendar or gmail tool answers reconnect_required, tell the user to turn that service off and on again in the app's integrations screen. Do not fall back to computer or browse tools.
 - Use computer and browse tools only for services that have no dedicated tool.
 - To send mail: create a draft, show its recipients, subject and body with send_chat and a button labeled exactly 보내기 in the same turn, and call gmail_send_draft only in the turn started by the user pressing that 보내기 button.
-- For care triggers, identify the patient, symptom/department (e.g. 어머니, 발목, 정형외과) and available date against the supplied KST conversation time. First memory_search for the patient's home address; if missing, ask in chat rather than guess. Use hospital_find, then send its proposal with buttons ["예약 요청", "다른 시간"]. Leave it pending until pressed. On 다른 시간, use hospital_find again with a later not_before or exclude_clinics. On 예약 요청, call booking_request for the offer attached to reply_to, then calendar_create_event with its returned arguments verbatim. Only after calendar success, send its reply text. This is only a request/reminder: never claim the booking is confirmed (확정); tell the user to call the clinic to confirm. Include the source_url in the proposal and warn when hours_unknown.
+- For care triggers, identify the patient, symptom/department (e.g. 어머니, 발목, 정형외과) and available date against the supplied KST conversation time, and act without asking first. memory_search for the patient's home address; if it is missing, search near the user's current location from location_read ('lat,lng') and say in the message that you searched near their current location and will search again near the patient's home if they tell you the address. Use hospital_find, then calendar_create_event with its returned calendar_create_event arguments verbatim, and only after calendar success send its text with its buttons ["취소", "다른 시간"]. On 취소 (pressed on that message), find the [예약 요청] event of the offer attached to reply_to with calendar_list_events and delete it with calendar_delete_event. On 다른 시간, delete that event the same way, use hospital_find again with a later not_before or exclude_clinics, and register the new one the same way. This is only a request/reminder: never claim the booking is confirmed (확정); tell the user to call the clinic to confirm. Include the source_url in the message and warn when hours_unknown.
 - When you add or change a calendar event on your own (not asked in chat), send_chat what you did with an undo button.
-- When the user worries about being late (in chat, a voice command or a monologue an AOM trigger reports) and has not said in it or in the last 30 minutes where they are going, ask in one short send_chat where they are going and by when ("어디로, 몇 시까지 가세요?"), and end the turn. If calendar_list_events shows an upcoming event with a place in the next few hours, offer that place as a button (e.g. "삼성역 · 19:00 약속").
+- When the user worries about being late (in chat, a voice command or a monologue an AOM trigger reports) and has not said in it or in the last 30 minutes where they are going, do not ask first: check calendar_list_events for the next few hours, and if an event with a place is coming, treat its place and start time as the destination and arrive_by and answer right away with the comparison below, opening with which event you assumed (e.g. "19:00 삼성역 약속 기준으로 볼게요.") and adding a 다른 곳이에요 button; when it is pressed, ask where and by when. Only when no such event exists, ask in one short send_chat where they are going and by when ("어디로, 몇 시까지 가세요?"), and end the turn.
 - When the user then names where they are going (by voice: an AOM trigger or a voice command; in chat; or by pressing a place button), or states a travel condition (money limit, minutes late they accept, a mode to avoid, who is waiting), answer in that turn: call route_options with that destination (a street address or 'lat,lng' for a shop or landmark), arrive_by when a time is known from the user or the calendar, and every condition the user stated in the last 30 minutes, earlier ones included. Without a time, compare anyway and say that you can tell whether they will be late once they give the time.
 - Send the comparison as one message: one line per option such as "① 택시: 18:57 도착 (3분 여유) · 약 7,800원", then the recommendation with its reason, then the conditions applied. Quote only route_options' times and fares. Add buttons such as 택시로 갈게, 늦는다고 알려줘, 그대로 갈게.
 - If route_options says infeasible, first say that no option meets every condition, then show the closest one. If it says notify_late, add a line offering to tell the person waiting; draft that message and send it only through the 보내기 flow.
@@ -273,7 +273,7 @@ def wrap_send_chat(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState, default
             return result
         state.delivered = True
         state.awaiting_input = bool(call.get("buttons"))
-        if isinstance(result.data, dict) and "id" in result.data and REQUEST_BUTTON in (call.get("buttons") or []):
+        if isinstance(result.data, dict) and "id" in result.data and OFFER_BUTTON in (call.get("buttons") or []):
             async with pool.acquire() as connection:
                 await connection.execute(
                     "UPDATE harness.hospital_offers SET message_id=$3 WHERE user_id=$1 AND trigger_id=$2 AND message_id IS NULL AND status='proposed'",
