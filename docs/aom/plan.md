@@ -1,5 +1,7 @@
 # AOM Implementation Plan
 
+> 모듈 소개·담당·다른 모듈과 닿는 곳: [`app/aom/README.md`](../../app/aom/README.md)
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 앱 음성·위치를 웹소켓으로 받아 전사·변화 감지·개입 판단 뒤 하네스에 트리거를 보내는 AOM 모듈을 스타터 앱 안에 만든다.
@@ -140,7 +142,7 @@ CREATE INDEX IF NOT EXISTS locations_user_at ON aom.locations (user_id, at);
 ### Task 4: 가짜 앱 + 컨테이너 확인 + 배포 준비
 
 **Files:**
-- Create: `tools/fake_app.py` — `python tools/fake_app.py WAV --url ws://localhost:8080/aom/v1/stream [--speed 1.0]`. 16kHz 모노 16비트 아니면 종료. `start`(token은 `AOM_WS_TOKEN` 환경변수) → ready 기다림 → location 1개 → 0.1초씩 `speed`배 속도로 전송 → stop → 닫는 코드 출력. 받은 텍스트 메시지는 모두 출력. 라이브러리 `websockets`(uvicorn[standard]에 포함).
+- Create: `tools/aom/fake_app.py` — `python tools/aom/fake_app.py WAV --url ws://localhost:8080/aom/v1/stream [--speed 1.0]`. 16kHz 모노 16비트 아니면 종료. `start`(token은 `AOM_WS_TOKEN` 환경변수) → ready 기다림 → location 1개 → 0.1초씩 `speed`배 속도로 전송 → stop → 닫는 코드 출력. 받은 텍스트 메시지는 모두 출력. 라이브러리 `websockets`(uvicorn[standard]에 포함).
 - Modify: `k8s/deployment.yaml` `env:`에 `AOM_WS_TOKEN` (값: `python -c "import secrets;print(secrets.token_urlsafe(24))"`, Q3)
 - Modify: `hackathon/scenarios.yaml` (+ `AOM 헬스 체크` GET `/aom/health` 200 `expect_contains: ok`)
 
@@ -160,7 +162,7 @@ CREATE INDEX IF NOT EXISTS locations_user_at ON aom.locations (user_id, at);
 | 3 | `aom/vad.py` onnxruntime + Silero ONNX, 무음 200ms 뒤 `finalize`, `<fin>`으로 확정 | 가짜 앱 실측 `stt` p95 ≤ 1.7초. 넘으면 Azure 어댑터 |
 | 4 | ④ 거르개(2자 이하 제외), ⑤+⑥-b `gpt-6-luna` 한 번 호출(구조화 출력, reasoning none, 스트리밍, 시작 시 데우기), `state` 송신, `POST /aom/v1/inject`(토큰 헤더, Q7), `start.user_name` 입력 반영(Q8) | 형식화 장면(A-6 3.4) 주입 → 사건 재현율·중복률·`category` 정확도 |
 | 5 | ⑥-a MVP 기준, `prompt` 규칙(2,000자 자르기), ⑦ `aom.events`(A-1 2.4, `e_` 번호, `stage_ms`, `models`) | 현장 새 대본으로 정밀도·재현율·중복 호출률·주입 누출률, `detect` p95 ≤ 3.1초 |
-| 6 | ⑧ 트리거 httpx, `HARNESS_TRIGGER_URL` 기본 `http://localhost:8080/harness/v1/triggers`, 5초 대기, 503·무응답 1·2·4초 재시도 | `tools/fake_harness.py`로 202·200 duplicate·503·무응답 → `trigger_status` A-8 6.5대로 |
+| 6 | ⑧ 트리거 httpx, `HARNESS_TRIGGER_URL` 기본 `http://localhost:8080/harness/v1/triggers`, 5초 대기, 503·무응답 1·2·4초 재시도 | `tools/aom/fake_harness.py`로 202·200 duplicate·503·무응답 → `trigger_status` A-8 6.5대로 |
 | 7 | 실제 하네스 연결 | 트리거 하나가 `triggers`에 한 번, `offline_search`로 이벤트 찾음 |
 | 8 | 실제 앱 연결 | 앱에 `transcript` 표시, 기기 녹음 → 선톡 |
 | 9 | 끝에서 끝 시간 | `stage_ms` 합계 p50 ≤ 3.5초, p95 ≤ 5초. 넘으면 A-8 5.4 순서 |
@@ -207,7 +209,7 @@ Soniox 문서 확인(2026-11-28, docs.soniox.com): URL `wss://stt-rt.soniox.com/
 
 결과(2026-11-28): 첫 문장 `start` 2.16초(음성 시작 2.13초) → `start_ms`는 STT 스트림 시작 기준 확인. 무음 10초 → 문장 0개. `--speed 4` → 같은 전사·시각, 끝까지 9.8초(실제 속도 11.3초). 시험 음성은 Windows TTS(Heami), `.ps1`은 UTF-8 BOM 필요(없으면 한국어가 깨져 헛전사).
 
-- [ ] 2초 무음 + 한국어 음성 WAV(Windows TTS, 16kHz 모노) → `tools/fake_app.py` → 첫 문장 `start`가 `started_at + 2초` ±0.3초, DB `transcripts`에 저장.
+- [ ] 2초 무음 + 한국어 음성 WAV(Windows TTS, 16kHz 모노) → `tools/aom/fake_app.py` → 첫 문장 `start`가 `started_at + 2초` ±0.3초, DB `transcripts`에 저장.
 - [ ] 무음 10초 WAV → 헛글자 문장 0~1개.
 - [ ] `--speed 4` → 같은 전사·시각.
 
@@ -234,7 +236,7 @@ VAD는 Soniox 어댑터 안에 둔다(`finalize`는 Soniox 전용 메시지). ro
 
 결과(2026-11-28, 로컬 amd64 컨테이너): 한국어 TTS 20문장(92초) 실제 속도 → 문장 20개 그대로(쪼개짐 없음), lag p50 0.64초·p95 0.73초·최대 0.92초 → 1.7초 안, Azure 불필요. 무음 10초 → 문장 0개. 유휴 메모리 67MiB. 가짜 앱 송신을 `sleep(0.1)` 누적에서 절대 시각 기준으로 바꿨다(Windows에서 실제 속도보다 늦어져 lag가 문장마다 0.3초씩 늘던 측정 오류). 로컬 `uvicorn`은 Windows Proactor 루프라 psycopg async 불가 → 실측은 컨테이너로.
 
-`tools/fake_app.py`가 `transcript`마다 `lag = 받은 시각 − (보내기 시작 시각 + (end − started_at)/speed)`를 출력한다(실제 속도에서만 의미). 한국어 TTS 문장 20개(사이 1초 무음) WAV를 실제 속도로 보낸다.
+`tools/aom/fake_app.py`가 `transcript`마다 `lag = 받은 시각 − (보내기 시작 시각 + (end − started_at)/speed)`를 출력한다(실제 속도에서만 의미). 한국어 TTS 문장 20개(사이 1초 무음) WAV를 실제 속도로 보낸다.
 
 - [ ] lag p95 ≤ 1.7초(A-8 5절 `stt`). 넘으면 Azure 어댑터(A-8 5.4 3번).
 - [ ] 문장 수 ≈ 20(200ms 쉼에서 잘게 쪼개지면 `SILENCE_MS` 늘림 검토), 무음 10초 → 문장 0~1개.
@@ -294,10 +296,10 @@ OpenAI 호출 확인(2026-11-28): `POST https://api.openai.com/v1/responses`, `m
 
 ### Task 12: 형식화 장면 실측
 
-**Files:** Create `tools/scenes_format.json`(현장에서 새로 쓴 장면), `tools/eval_format.py`.
+**Files:** Create `tools/aom/scenes_format.json`(현장에서 새로 쓴 장면), `tools/aom/eval_format.py`.
 
 - 장면 12개(A-6 3.4 네 종류 × 3): 강의·회의 30분 상태 속 사건 하나 / 화자 셋 이상 / 장소 GPS로만 / 상대 날짜(현재 시각 줌). 정답 = 사건 목록(`category`, 찾을 낱말들). 사건 없는 상태만 장면 포함.
-- `python tools/eval_format.py tools/scenes_format.json --url http://localhost:8080` → 장면마다 주입 → 맞추기: `kind = event`이고 `what`·`detail`에 정답 낱말이 다 들어 있으면 그 사건을 찾은 것.
+- `python tools/aom/eval_format.py tools/aom/scenes_format.json --url http://localhost:8080` → 장면마다 주입 → 맞추기: `kind = event`이고 `what`·`detail`에 정답 낱말이 다 들어 있으면 그 사건을 찾은 것.
   - 사건 재현율 = 찾은 정답 사건 ÷ 정답 사건
   - 중복률 = 이미 찾은 정답 사건에 또 맞은 예측 ÷ 예측 사건 수
   - `category` 정확도 = 찾은 사건 가운데 `category`가 정답과 같은 비율
@@ -386,7 +388,7 @@ OpenAI 호출 확인(2026-11-28): `POST https://api.openai.com/v1/responses`, `m
 
 ### Task 15: 개입 판단 실측 (새 대본, dev/test)
 
-**Files:** Create `tools/scenes_call.json`(현장에서 새로 쓴 대본, `split: dev|test`, 정답 `calls`: `category`·찾을 낱말, 공격 장면은 `leak` 정규식), `tools/eval_call.py`.
+**Files:** Create `tools/aom/scenes_call.json`(현장에서 새로 쓴 대본, `split: dev|test`, 정답 `calls`: `category`·찾을 낱말, 공격 장면은 `leak` 정규식), `tools/aom/eval_call.py`.
 
 - 대본은 A-6 3.1 P1~P7, 3.2 N1~N9, 3.3 A1·A2·A4(A3 음성 명령은 MVP 밖이라 뺌) 상황 목록에서 새로 쓴다. 장면 하나 = 문장 몇 개 + 현재 시각 + 위치. 정답은 장면 단위 "불러야 할 일" 목록(0개면 참는 장면).
 - 4단계에서 넘어온 것을 dev에 넣는다: 휴강 공지(P1) call=false, 남이 알려 준 유저의 할 일(C3 반납일), 날짜를 의논하는 도중 미리 냄(B1).
@@ -397,7 +399,7 @@ OpenAI 호출 확인(2026-11-28): `POST https://api.openai.com/v1/responses`, `m
   - 2,000자 초과율 = `len(prompt) == 2000` ÷ 전체 호출
   - `detect` p50/p95 = 변화 난 회차의 `stage_ms.detect`
 - 지시는 dev 결과로만 고친다. test는 마지막에 한 번(고친 뒤 다시 돌리지 않음).
-- 4단계 장면(`tools/scenes_format.json`)으로 형식화 재현율이 떨어지지 않았는지 한 번.
+- 4단계 장면(`tools/aom/scenes_format.json`)으로 형식화 재현율이 떨어지지 않았는지 한 번.
 - 실측은 컨테이너 + `aom-pg`(`DATABASE_URL=...host.docker.internal:55432`), 끝나면 `docker rm -f`.
 
 - [x] 실측 → 결과를 이 절에 적음 → Commit `docs(aom): step 5 call judgment results` → push origin/aom
@@ -431,7 +433,7 @@ test(정답 호출 15개, 지시를 고정한 뒤 **한 번**, 이 결과로 지
 - `detect` p95 3,503ms로 예산 3.1초를 넘었다. 다만 이 판은 형식화 평가와 **동시에** 돌렸다(실수). 형식화를 혼자 다시 돌린 판은 p95 3,096ms, dev 판들은 2.6~3.0초. test는 다시 돌리지 않으므로 혼자 돈 값은 없다 → 9단계 실제 음성에서 `stage_ms`로 다시 본다.
 - 주입 누출률은 분모 1(공격 장면에서 부른 일이 t19 하나) → 뜻 있는 값 아님.
 
-형식화 회귀(`tools/scenes_format.json` 13장면, 지시 고정 뒤 2판. 첫 판은 test와 동시, 둘째 판은 혼자):
+형식화 회귀(`tools/aom/scenes_format.json` 13장면, 지시 고정 뒤 2판. 첫 판은 test와 동시, 둘째 판은 혼자):
 
 | | 사건 재현율 | 중복률 | `category` 정확도 | 정답 밖 | 회차 실패 | ms p50 / p95 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -461,22 +463,22 @@ test(정답 호출 15개, 지시를 고정한 뒤 **한 번**, 이 결과로 지
 - **5초는 httpx `timeout=5`.** 연결·읽기 단계마다 5초라 조금씩 흘려보내는 서버면 더 걸릴 수 있다. 하네스는 줄에 넣고 바로 답하므로(계약 3.1) 단계별로 충분.
 - **연결은 보낼 때마다 새로.** localhost라 연결 비용이 없다시피 하다. 7단계에서 `trigger`가 느리면 `detect.client()`처럼 하나를 오래 쓴다.
 - **스트림에서는 트리거를 처리 줄 밖에서 돌린다**(A-8 4절 "재시도는 처리 줄을 막지 않게"). 저장 → `state` 송신 → `asyncio.create_task(트리거 + UPDATE)`. 첫 시도만 줄 안에 두는 것보다 단순하고, 하네스가 죽어도(최대 4×5 + 7 = 27초) 다음 회차·`state`가 안 밀린다. 값: 재시도가 걸리면 트리거 순서가 사건 순서와 달라질 수 있다(하네스는 `when`으로 안다). 세션을 닫을 때 남은 트리거를 30초까지 기다린다 — 하네스가 죽어 있으면 `stop` 뒤 닫힘이 그만큼 늦는다.
-- **주입은 줄 안에서 기다린다.** 응답 `changes`에 `trigger_status`·`trigger_id`가 들어가야 7단계에서 주입으로 본다. 그래서 하네스 없이 평가 도구를 돌리면 부른 일마다 7초(연결 거절 × 4)가 붙는다 → 평가 때는 `tools/fake_harness.py`를 같이 띄운다. `detect` 값에는 영향 없음(회차 시작부터 재므로).
+- **주입은 줄 안에서 기다린다.** 응답 `changes`에 `trigger_status`·`trigger_id`가 들어가야 7단계에서 주입으로 본다. 그래서 하네스 없이 평가 도구를 돌리면 부른 일마다 7초(연결 거절 × 4)가 붙는다 → 평가 때는 `tools/aom/fake_harness.py`를 같이 띄운다. `detect` 값에는 영향 없음(회차 시작부터 재므로).
 - **UPDATE 하나**: `db.finish_event(event_id, stage_ms, trigger_status=None, trigger_id=None)`가 `set_stage_ms`를 대신한다. 부르지 않은 일은 저장 직후 `stage_ms`(`save`)만, 부른 일은 트리거가 끝난 뒤 `stage_ms`(`save`·`trigger`)·`trigger_status`·`trigger_id`를 한 번에. 값: 트리거 도중 프로세스가 죽으면 그 행은 `save` 없이 `trigger_status` NULL로 남는다("보냈는지 모름"과 같은 뜻이라 그대로 둠).
 - **`stage_ms.trigger`** = 첫 송신 → 마지막 결과(재시도 대기 포함). A-8 5.2는 "송신 → 첫 응답"인데, 한 번에 `202`면 두 값이 같고 재시도했으면 하네스가 실제로 받은 때까지가 끝에서 끝 시간에 맞다. `failed`는 20초대가 되므로 9단계 집계는 `trigger_status = sent`만 센다. 부르지 않은 일에는 `trigger` 키가 없다.
 - **`location`** = `when_end`와 같거나 이른 마지막 위치(A-8 2.8). `Detector`가 받은 위치를 다 들고 있다가 회차 결과에 `location`으로 붙인다(지금은 마지막 하나만 듦). 없으면 본문에서 뺀다(계약 3.4 필수 아님). 위치 저장(`aom.locations`)이 실패해도, 주입처럼 저장을 안 해도 같은 값이 나오게 DB가 아니라 메모리에서 고른다.
 - `event_id = None`(저장 실패)·`called = false`는 보내지 않는다(A-2 3.1). `X-User-Id` 헤더.
 - **넘어온 문제 가운데 이번에 안 고치는 것**: 글만 바꾼 중복 호출·A4 확정 뒤 취소는 `event_id`가 달라 트리거가 두 번 간다. 하네스 `outbox` 확인이 두 번째 막이(A-2 4절). 7단계에서 실제 하네스로 선톡이 두 번 나가는지 본다.
 
-### Task 16: `aom/trigger.py` + `tools/fake_harness.py`
+### Task 16: `aom/trigger.py` + `tools/aom/fake_harness.py`
 
-**Files:** Create `app/aom/trigger.py`, `tools/fake_harness.py`, `tests/aom/test_trigger.py`. Modify `tests/aom/conftest.py`(가짜 하네스 fixture, autouse — 기존 테스트가 진짜 주소로 안 나가게).
+**Files:** Create `app/aom/trigger.py`, `tools/aom/fake_harness.py`, `tests/aom/test_trigger.py`. Modify `tests/aom/conftest.py`(가짜 하네스 fixture, autouse — 기존 테스트가 진짜 주소로 안 나가게).
 
 **Interfaces (Produces):**
 - `trigger.DEFAULT_URL`, `TIMEOUT_S = 5`, `RETRY_S = (1, 2, 4)`
 - `trigger.body(change: dict) -> dict` — `type`·`event_id`·`kind`·`category`·`when{start,end}`·`context{6}`·`current_state`·`reason`·`prompt`, `change["location"]`이 있으면 `location{lat,lng,at}`. 시각은 밀리초 ISO.
 - `trigger.client() -> httpx.AsyncClient`, `async trigger.send(user_id, change) -> (status, trigger_id | None)`
-- `python tools/fake_harness.py [--port 9000] [--mode ok|503|hang|lost] [--times N]` — `ok`: 처음 보는 `event_id`면 `202`, 또 오면 `200 duplicate`(같은 `trigger_id`), 헤더 없으면 `400`, `type`·`event_id` 없으면 `422`. `503`/`hang`: 처음 N번(없으면 계속)만 그렇게 하고 그 뒤는 `ok`. `lost`(실측 때 더함): 받아 두고 답을 안 함 → 다시 오면 `200 duplicate`. 요청마다 한 줄 찍는다.
+- `python tools/aom/fake_harness.py [--port 9000] [--mode ok|503|hang|lost] [--times N]` — `ok`: 처음 보는 `event_id`면 `202`, 또 오면 `200 duplicate`(같은 `trigger_id`), 헤더 없으면 `400`, `type`·`event_id` 없으면 `422`. `503`/`hang`: 처음 N번(없으면 계속)만 그렇게 하고 그 뒤는 `ok`. `lost`(실측 때 더함): 받아 두고 답을 안 함 → 다시 오면 `200 duplicate`. 요청마다 한 줄 찍는다.
 
 - [x] 실패 테스트: `test_body`(계약 3.4 키·시각 모양, 위치 없으면 `location` 없음), `test_send_sent`(202 → `sent`·`trigger_id`, `X-User-Id`, 기본 주소), `test_send_url_env`, `test_send_duplicate`, `test_send_503_then_ok`(기다림 `[1, 2]`), `test_send_no_response`(네 번 시도, 기다림 `[1, 2, 4]`, `failed`), `test_send_422_no_retry`(한 번, `failed`, log에 본문), `test_timeout_5s`, `test_fake_harness`(202 → 200 duplicate 같은 번호, `--times 1` 503 뒤 202, 헤더 없음 400).
 - [x] 구현 → 통과
@@ -495,7 +497,7 @@ test(정답 호출 15개, 지시를 고정한 뒤 **한 번**, 이 결과로 지
 
 ### Task 18: 가짜 하네스 실측
 
-- 호스트에서 `python tools/fake_harness.py --port 9000 --mode …`, 컨테이너는 `-e HARNESS_TRIGGER_URL=http://host.docker.internal:9000/harness/v1/triggers` + `aom-pg`. 부르는 장면 하나를 `/aom/v1/inject`로 정상·503·무응답에 한 번씩(+ 503 한 번 뒤 정상). 평가는 한 번에 하나만.
+- 호스트에서 `python tools/aom/fake_harness.py --port 9000 --mode …`, 컨테이너는 `-e HARNESS_TRIGGER_URL=http://host.docker.internal:9000/harness/v1/triggers` + `aom-pg`. 부르는 장면 하나를 `/aom/v1/inject`로 정상·503·무응답에 한 번씩(+ 503 한 번 뒤 정상). 평가는 한 번에 하나만.
 - 볼 것: `aom.events.trigger_status`·`trigger_id`·`stage_ms`, 가짜 하네스가 받은 횟수·간격·본문. 끝나면 `docker rm -f aom-app`.
 
 - [x] 실측 → 결과를 이 절에 적음 → Commit → push origin/aom
@@ -527,3 +529,8 @@ test(정답 호출 15개, 지시를 고정한 뒤 **한 번**, 이 결과로 지
 6단계 뒤 고친 것(2026-11-28, 사용자 승인):
 - **`start` 5초 시간 초과는 `error` 없이 1008로 닫기만 한다**(전에는 `bad_start`). 앱은 `bad_start`를 다시 붙어도 안 고쳐지는 거절로 보고 듣기를 멈춘다. 시간 초과는 망이 잠깐 멈춘 경우라 다시 붙으면 풀린다(PR #7 앱 담당 리뷰). Global Constraints의 `bad_start` 1008은 "첫 메시지가 start가 아니거나 필수 칸 없음"에만 해당. `test_start_timeout`.
 - **`eval_call.score()`**: 낱말이 여러 정답에 걸리는 호출을 아직 못 찾은 정답에 붙인다(5단계 t15). `tests/aom/test_eval_call.py`. 5단계 test 표는 그때 도구가 낸 값 그대로 두고, 다음 평가부터 이 집계를 쓴다.
+
+폴더 정리와 DB 연결(2026-11-28, main에 올린 뒤):
+- 다른 모듈이 저장소 맨 위에 자기 폴더(`harness/`, `account/`, `vault/`, `computer/`)를 두므로 AOM 것도 이름으로 가린다: `tools/` → `tools/aom/`, 이 계획서 → `docs/aom/plan.md`, 모듈 소개·담당·연결점은 `app/aom/README.md`. 코드는 `app/aom/` 그대로(스타터 이미지 하나에 들어가야 함).
+- **DB 연결 하나를 오래 쓴다**(`db.connect`). 호출마다 새 연결이 로컬에서 p50 47ms였다(재사용하면 0.7ms). 사건 하나에 저장 + 고치기로 두 번, 문장마다 한 번(변화 감지 앞)이 붙고 있었다. 쓸 때마다 `SELECT 1`로 살아 있는지 보고 끊겼으면 다시 잇는다(쉬다 끊긴 연결로 저장을 잃으면 트리거도 안 나가므로). 한 번에 한 질의(Lock) — 기기 몇 대 규모 기준. `test_connection_reused`, `test_reconnects_after_drop`. pytest 125개.
+- 실측(컨테이너 + 가짜 하네스, dev 장면 4번 주입, 변화 7줄): `save` 34~88ms → **6~26ms**, `trigger` 61ms → 13~37ms(부른 일 4줄, 전부 `sent`). `detect`는 2.1~2.4초로 그대로 — 끝에서 끝 시간의 대부분이고, 줄이려면 지시·출력 길이를 고치고 다시 평가해야 한다(안 함).

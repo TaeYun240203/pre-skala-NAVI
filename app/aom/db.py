@@ -1,3 +1,4 @@
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -72,19 +73,33 @@ CREATE TABLE IF NOT EXISTS aom.config (
 """
 
 _schema_ready = False
+_conn = _loop = _lock = None
 
 
-# ponytail: 호출마다 새 연결. 시연 규모(기기 몇 대)면 충분, 느리면 세션당 연결 하나로
+# ponytail: 프로세스에 연결 하나, 한 번에 한 질의. 시연 규모(기기 몇 대)면 충분, 줄이 밀리면 세션당 연결로
 @asynccontextmanager
 async def connect():
-    global _schema_ready
-    async with await psycopg.AsyncConnection.connect(
-        os.environ["DATABASE_URL"], autocommit=True, connect_timeout=5
-    ) as conn:
+    """연결 하나를 오래 쓴다. 새 연결은 한 번에 약 47ms라 저장·트리거 예산(0.5초)을 먹는다."""
+    global _schema_ready, _conn, _loop, _lock
+    loop = asyncio.get_running_loop()
+    if _loop is not loop:  # 테스트는 이벤트 루프가 바뀐다. 앞 루프의 연결은 못 쓴다
+        if _conn is not None:
+            _conn.pgconn.finish()
+        _conn, _loop, _lock = None, loop, asyncio.Lock()
+    async with _lock:
+        if _conn is not None:
+            try:  # 쉬는 동안 끊겼으면 다시 잇는다. 끊긴 연결로 저장을 잃지 않게 쓸 때마다 본다(약 1ms)
+                await _conn.execute("SELECT 1")
+            except psycopg.Error:
+                _conn.pgconn.finish()
+                _conn = None
+        if _conn is None:
+            _conn = await psycopg.AsyncConnection.connect(
+                os.environ["DATABASE_URL"], autocommit=True, connect_timeout=5)
         if not _schema_ready:
-            await conn.execute(SCHEMA)
+            await _conn.execute(SCHEMA)
             _schema_ready = True
-        yield conn
+        yield _conn
 
 
 async def ping() -> None:

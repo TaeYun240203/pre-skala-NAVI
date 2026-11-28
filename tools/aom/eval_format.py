@@ -1,6 +1,6 @@
 """형식화 장면을 /aom/v1/inject에 넣고 사건 재현율·중복률·category 정확도를 센다 (A-6 3.4, A-8 8.1 4단계).
 
-python tools/eval_format.py tools/scenes_format.json --url http://localhost:8080 [--out result.json]
+python tools/aom/eval_format.py tools/aom/scenes_format.json --url http://localhost:8080 [--out result.json]
 토큰은 AOM_WS_TOKEN 환경변수.
 """
 
