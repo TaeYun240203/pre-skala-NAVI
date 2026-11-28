@@ -8,7 +8,7 @@ struct LoginView: View {
         VStack(spacing: Space.xl) {
             VStack(spacing: Space.m) {
                 CharacterBadge(placement: .hero)
-                Text("mr.skala").font(.largeTitle.bold())
+                Text("NAVI").font(.largeTitle.bold())
                 Text("iPhone과 같은 대화를 Mac에서 이어 가요")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

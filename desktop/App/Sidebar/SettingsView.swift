@@ -40,7 +40,7 @@ struct SettingsView: View {
             } header: {
                 Text("먼저 말 거는 정도")
             } footer: {
-                Text("자주에 가까울수록 mr.skala가 먼저 말을 거는 일이 많아져요.")
+                Text("자주에 가까울수록 NAVI가 먼저 말을 거는 일이 많아져요.")
             }
             Section {
                 HStack(spacing: Space.s) {

@@ -1,6 +1,6 @@
 # chat — 채팅 서버
 
-iPhone 앱과 하네스(mr.skala) 사이의 채팅 메시지를 저장하고 실시간으로 전달하는 서버입니다. 앱은 HTTP와 웹소켓으로, 하네스는 MCP 도구 `send_chat`·`read_chat`으로 붙습니다. 유저가 글을 보내면 서버가 하네스에 트리거를 보냅니다.
+iPhone 앱과 하네스(NAVI) 사이의 채팅 메시지를 저장하고 실시간으로 전달하는 서버입니다. 앱은 HTTP와 웹소켓으로, 하네스는 MCP 도구 `send_chat`·`read_chat`으로 붙습니다. 유저가 글을 보내면 서버가 하네스에 트리거를 보냅니다.
 
 ## 로컬에서 띄우기
 
@@ -65,7 +65,7 @@ HARNESS_TRIGGER_URL=http://localhost:8001/harness/v1/triggers BACKEND_URL= INTER
 
 앱이나 curl로 글을 보내면 가짜 하네스 화면에 유저 아이디와 트리거 본문이 한 줄씩 찍힙니다.
 
-## `tools/say.py` — mr.skala 대신 말하기
+## `tools/say.py` — NAVI 대신 말하기
 
 하네스가 없을 때 앱 화면과 알림을 확인하거나 시연을 연습하는 데 씁니다.
 

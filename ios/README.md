@@ -1,4 +1,4 @@
-# mr.skala iPhone
+# NAVI iPhone
 
 앱은 iPhone의 채팅을 서버와 동기화합니다. 사용자가 권한을 허용하면 마이크와 위치를 각각 켜거나 끌 수 있습니다.
 

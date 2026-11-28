@@ -9,7 +9,7 @@ PROTOCOL_VERSION = "2026-07-28"
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="하네스 없이 mr.skala 쪽 메시지를 채팅 서버에 보낸다")
+    parser = argparse.ArgumentParser(description="하네스 없이 NAVI 쪽 메시지를 채팅 서버에 보낸다")
     parser.add_argument("server", nargs="?", default="http://localhost:8000", help="채팅 서버 주소")
     parser.add_argument("user_id", help="받을 유저 아이디. 예) u_1")
     parser.add_argument("text", help="보낼 글")
