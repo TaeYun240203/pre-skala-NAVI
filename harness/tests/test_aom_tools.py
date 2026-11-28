@@ -37,6 +37,16 @@ CREATE TABLE aom.transcripts (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX transcripts_user_start ON aom.transcripts (user_id, start);
+CREATE TABLE aom.locations (
+  id bigserial PRIMARY KEY,
+  user_id text NOT NULL,
+  session_id uuid NOT NULL REFERENCES aom.sessions,
+  at timestamptz NOT NULL,
+  lat double precision NOT NULL,
+  lng double precision NOT NULL,
+  accuracy_m double precision,
+  speed_mps double precision
+);
 """
 
 EVENTS = """
@@ -134,7 +144,7 @@ def ids(result) -> list[str]:
 
 
 async def test_tools_are_read_only_and_hide_user_id(registry):
-    for name in ("offline_search", "transcript_read"):
+    for name in ("offline_search", "transcript_read", "location_read"):
         spec = registry.get(name)
         assert spec is not None and spec.journal is False
         assert "user_id" not in spec.model_parameters()["properties"]
@@ -311,3 +321,39 @@ async def test_table_created_or_dropped_between_calls_is_seen(no_aom, pool, regi
 
     await drop_aom(pool)
     assert (await search(registry, **window)).text.startswith("aom_unavailable: ")
+
+
+async def add_location(pool, user_id, at, lat, lng, accuracy_m=None):
+    session_id = uuid.uuid4()
+    async with pool.acquire() as connection:
+        await connection.execute(
+            "INSERT INTO aom.sessions (session_id, user_id, device_id, started_at, received_at)"
+            " VALUES ($1, $2, 'iphone-1', $3, $3)", session_id, user_id, at,
+        )
+        await connection.execute(
+            "INSERT INTO aom.locations (user_id, session_id, at, lat, lng, accuracy_m) VALUES ($1, $2, $3, $4, $5, $6)",
+            user_id, session_id, at, lat, lng, accuracy_m,
+        )
+
+
+async def test_location_read_latest_for_user(aom_schema, registry):
+    await add_location(aom_schema, "u_1", T0 - timedelta(minutes=10), 37.40, 127.10, 12.0)
+    await add_location(aom_schema, "u_1", T0 - timedelta(minutes=2), 37.41, 127.11)
+    await add_location(aom_schema, "u_1", T0 + timedelta(minutes=5), 0.0, 0.0)  # after "now": ignored
+    await add_location(aom_schema, "u_2", T0 - timedelta(minutes=1), 35.0, 129.0)
+
+    now = await registry.dispatch(ctx("u_1"), "location_read", {})
+    assert not now.is_error, now.text
+    assert now.data["location"] == {"at": "2026-11-28T11:58:00.000+09:00", "lat": 37.41, "lng": 127.11, "age_seconds": 120}
+
+    earlier = await registry.dispatch(ctx("u_1"), "location_read", {"at": iso(T0 - timedelta(minutes=5))})
+    assert earlier.data["location"]["lat"] == 37.40 and earlier.data["location"]["accuracy_m"] == 12.0
+
+    assert (await registry.dispatch(ctx("u_3"), "location_read", {})).data["location"] is None
+    bad = await registry.dispatch(ctx("u_1"), "location_read", {"at": "now"})
+    assert bad.is_error and bad.text.startswith("bad_argument")
+
+
+async def test_location_read_without_table(no_aom, registry):
+    result = await registry.dispatch(ctx("u_1"), "location_read", {})
+    assert result.is_error and result.text.startswith("aom_unavailable")
