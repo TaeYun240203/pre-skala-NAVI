@@ -50,6 +50,13 @@ struct ChatShell: View {
             }
             if drawerOpen { drawer }
         }
+        .overlay(alignment: .topTrailing) {
+            if path.isEmpty && !drawerOpen {
+                ListenControls(listening: model.listening)
+                    .padding(.top, Space.xs)
+                    .padding(.trailing, Space.l)
+            }
+        }
         .onChange(of: hasUserMessage, initial: true) { _, hasMessage in
             if hasMessage && ShotState.current == nil && !firstRunGuideShown { closeGuide() }
         }
@@ -135,9 +142,6 @@ struct ChatView: View {
             .simultaneousGesture(dismissKeyboard)
             .safeAreaBar(edge: .top) {
                 VStack(spacing: 0) {
-                    listenControls
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, Space.l)
                     listenControls.statusNote
                         .padding(.horizontal, Space.l)
                     if let openPanel {
