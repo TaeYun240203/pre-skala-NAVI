@@ -10,7 +10,7 @@ from app import state
 from app.config import load_settings
 
 AT_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+09:00$")
-APP_KEYS = {"id", "role", "kind", "source", "reply_to", "text", "buttons", "notify", "at"}
+APP_KEYS = {"id", "role", "kind", "source", "reply_to", "text", "buttons", "notify", "panel", "at"}
 
 
 def fill(client, user_id, count):

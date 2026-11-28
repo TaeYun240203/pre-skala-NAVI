@@ -5,6 +5,15 @@ import SkalaCore
 enum ChatPanel: Hashable {
     case terminal, monitor, location
 
+    init?(wire: String) {
+        switch wire {
+        case "terminal": self = .terminal
+        case "monitor": self = .monitor
+        case "location": self = .location
+        default: return nil
+        }
+    }
+
     var symbol: String {
         switch self {
         case .terminal: return "terminal"

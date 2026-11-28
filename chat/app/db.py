@@ -19,6 +19,8 @@ CREATE TABLE IF NOT EXISTS chat.messages (
 )
 """
 
+ADD_PANEL = "ALTER TABLE chat.messages ADD COLUMN IF NOT EXISTS panel text"
+
 CREATE_INDEX = """
 CREATE UNIQUE INDEX IF NOT EXISTS messages_user_dedupe_key
     ON chat.messages (user_id, dedupe_key)
@@ -42,4 +44,5 @@ async def init_schema(pool: AsyncConnectionPool) -> None:
         if await cur.fetchone() is None:
             await conn.execute("CREATE SCHEMA chat")
         await conn.execute(CREATE_TABLE)
+        await conn.execute(ADD_PANEL)
         await conn.execute(CREATE_INDEX)

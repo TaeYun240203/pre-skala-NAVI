@@ -75,9 +75,8 @@ async def set_navi_state(ctx: Context, state: NaviState) -> Annotated[CallToolRe
 @mcp.tool(
     description=(
         "유저의 채팅 화면에 NAVI의 메시지 하나를 보낸다. 유저에게 보낼 본문과 버튼은 "
-        "이 도구로 전달한다. 버튼은 가장 최근에 보낸 "
-        "NAVI 메시지의 것만 눌린다. 새 메시지를 보내면 앞 메시지의 버튼은 더 이상 눌리지 않으니, "
-        "유저에게 고르게 할 물음은 한 메시지에 모은다."
+        "이 도구로 전달한다. 버튼은 유저가 아직 답하지 않은 메시지라면 뒤에 새 메시지가 와도 "
+        "눌린다. 한 메시지의 버튼은 한 번만 눌린다."
     )
 )
 async def send_chat(
@@ -103,6 +102,13 @@ async def send_chat(
             "빼면 alert."
         ),
     ] = None,
+    panel: Annotated[
+        str | None,
+        Field(
+            description="앱에서 이 메시지와 함께 열 패널. monitor(워크스페이스 화면), terminal, location. "
+            "빼면 패널을 바꾸지 않는다."
+        ),
+    ] = None,
     dedupe_key: Annotated[
         str | None,
         Field(
@@ -120,7 +126,7 @@ async def send_chat(
         return _failure(*MISSING_USER)
     try:
         row, created = await messages.store_agent_message(
-            app_state.pool, user_id, text, buttons, kind, notify, dedupe_key, trigger_id
+            app_state.pool, user_id, text, buttons, kind, notify, dedupe_key, trigger_id, panel
         )
         if created:
             await deliver(user_id, row)

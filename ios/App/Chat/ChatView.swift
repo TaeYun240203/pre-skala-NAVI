@@ -67,6 +67,10 @@ struct ChatShell: View {
         .onChange(of: hasUserMessage, initial: true) { _, hasMessage in
             if hasMessage && ShotState.current == nil && !firstRunGuideShown { closeGuide() }
         }
+        .onChange(of: model.chatStore.panelRequest?.id) {
+            guard let wire = model.chatStore.panelRequest?.panel, let panel = ChatPanel(wire: wire) else { return }
+            withAnimation(.snappy) { openPanel = panel }
+        }
     }
 
     private var drawer: SideDrawer {

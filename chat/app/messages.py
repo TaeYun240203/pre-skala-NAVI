@@ -10,18 +10,19 @@ MAX_DEDUPE_KEY = 100
 APP_KEY_PREFIX = "app:"
 KINDS = ("reply", "proactive")
 NOTIFIES = ("alert", "silent")
+PANELS = ("terminal", "monitor", "location")
 
-APP_FIELDS = ("id", "role", "kind", "source", "reply_to", "text", "buttons", "notify", "at")
+APP_FIELDS = ("id", "role", "kind", "source", "reply_to", "text", "buttons", "notify", "panel", "at")
 TOOL_FIELDS = ("id", "role", "kind", "source", "reply_to", "text", "at")
 
 INSERT = """
 INSERT INTO chat.messages
-    (user_id, id, role, kind, source, reply_to, text, buttons, notify, trigger_id, dedupe_key, at)
+    (user_id, id, role, kind, source, reply_to, text, buttons, notify, panel, trigger_id, dedupe_key, at)
 VALUES (
     %(user_id)s,
     (SELECT COALESCE(MAX(id), 0) + 1 FROM chat.messages WHERE user_id = %(user_id)s),
     %(role)s, %(kind)s, %(source)s, %(reply_to)s, %(text)s, %(buttons)s,
-    %(notify)s, %(trigger_id)s, %(dedupe_key)s, %(at)s
+    %(notify)s, %(panel)s, %(trigger_id)s, %(dedupe_key)s, %(at)s
 )
 RETURNING *
 """
@@ -118,6 +119,7 @@ async def store_user_message(
             text=text,
             buttons=[],
             notify=None,
+            panel=None,
             trigger_id=None,
             dedupe_key=key,
         )
@@ -133,6 +135,7 @@ async def store_agent_message(
     notify: str | None,
     dedupe_key: str | None,
     trigger_id: str | None,
+    panel: str | None = None,
 ) -> tuple[dict, bool]:
     buttons = [] if buttons is None else buttons
     if any(_has_nul(value) for value in (text, dedupe_key, trigger_id, *buttons)):
@@ -146,6 +149,8 @@ async def store_agent_message(
         raise RuleError("bad_argument", "kind는 reply나 proactive다")
     if notify is not None and notify not in NOTIFIES:
         raise RuleError("bad_argument", "notify는 alert나 silent다")
+    if panel is not None and panel not in PANELS:
+        raise RuleError("bad_argument", "panel은 terminal, monitor, location 중 하나다")
     if dedupe_key is not None and (
         not dedupe_key or len(dedupe_key) > MAX_DEDUPE_KEY or dedupe_key.startswith(APP_KEY_PREFIX)
     ):
@@ -169,6 +174,7 @@ async def store_agent_message(
             text=text,
             buttons=buttons,
             notify=notify or "alert",
+            panel=panel,
             trigger_id=trigger_id,
             dedupe_key=dedupe_key,
         )

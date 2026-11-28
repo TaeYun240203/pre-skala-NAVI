@@ -19,6 +19,7 @@ final class ChatStore {
     var hasOlder = true
     var pendingSend: PendingSend?
     private(set) var pendingGapAfter: Int?
+    private(set) var panelRequest: ChatMessage?
 
     private let api: ChatAPI
     private let http: HTTPClient
@@ -160,7 +161,10 @@ final class ChatStore {
             }
         }
         guard canUseNetwork else { return }
-        for added in timeline.merge([message]) { notifier.notify(added) }
+        for added in timeline.merge([message]) {
+            notifier.notify(added)
+            if added.role == "agent", added.panel != nil { panelRequest = added }
+        }
     }
 
     private func recoverGap() async {

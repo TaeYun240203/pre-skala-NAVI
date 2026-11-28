@@ -84,6 +84,15 @@ def test_t6_stream_receives_agent_message(client):
         assert frame["type"] == "message"
         assert frame["message"]["buttons"] == ["네", "아니요"]
         assert frame["message"]["notify"] == "silent"
+        assert frame["message"]["panel"] is None
+
+
+def test_panel_reaches_app_and_is_validated(client):
+    with client.websocket_connect("/chat/v1/stream", headers={"X-User-Id": "u_1"}) as ws:
+        ws.receive_json()
+        say(client, "u_1", {"text": "삼성전자 차트를 띄웠어요.", "notify": "silent", "panel": "monitor"})
+        assert ws.receive_json()["message"]["panel"] == "monitor"
+    assert error_text(say(client, "u_1", {"text": "차트", "panel": "browser"})).startswith("bad_argument:")
 
 
 def test_t7_read_chat_default(client):

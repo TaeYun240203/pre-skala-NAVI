@@ -70,7 +70,7 @@ def create_app(clock: Callable[[], datetime] = now) -> Starlette:
             and (args.to_at is None or datetime.fromisoformat(message.at) < args.to_at)
         ][-max(1, min(100, args.limit)):]
         return success({"messages": [
-            message.model_dump(exclude_none=True, exclude={"buttons", "notify", "dedupe_key", "trigger_id"})
+            message.model_dump(exclude_none=True, exclude={"buttons", "notify", "panel", "dedupe_key", "trigger_id"})
             for message in selected
         ]})
 

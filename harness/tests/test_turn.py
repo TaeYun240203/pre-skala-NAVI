@@ -167,7 +167,7 @@ async def test_dedupe_key_and_trigger_id_are_added(pool: asyncpg.Pool) -> None:
         [message] = await chat_messages(base)
     assert message["dedupe_key"] == f"{ctx.anchor_trigger_id}-1" and message["trigger_id"] == ctx.anchor_trigger_id
     [send_chat] = [tool for tool in llm.requests[0]["tools"] if tool["name"] == "send_chat"]
-    assert set(send_chat["parameters"]["properties"]) == {"text", "buttons", "kind", "notify"}
+    assert set(send_chat["parameters"]["properties"]) == {"text", "buttons", "kind", "notify", "panel"}
 
 
 async def test_two_send_chat_calls_are_two_messages_with_keys_1_and_2(pool: asyncpg.Pool) -> None:

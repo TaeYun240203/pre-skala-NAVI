@@ -19,6 +19,11 @@ final class MessagesCodingTests: XCTestCase {
         """)
         XCTAssertEqual(agent, ChatMessage(id: 129, role: "agent", kind: "proactive", text: "알림을 끌까요?",
                                           buttons: ["네", "아니요"], notify: "alert", at: time))
+        XCTAssertNil(agent.panel)
+        let withPanel = try decode(ChatMessage.self, """
+        {"id":130,"role":"agent","text":"차트를 띄웠어요.","notify":"silent","panel":"monitor","at":"\(time)"}
+        """)
+        XCTAssertEqual(withPanel.panel, "monitor")
         let user = try decode(ChatMessage.self, """
         {"id":128,"role":"user","kind":null,"source":"typed","reply_to":null,"text":"알림을 알려줘","buttons":[],"notify":null,"at":"\(time)"}
         """)

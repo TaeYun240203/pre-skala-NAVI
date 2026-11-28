@@ -14,6 +14,7 @@ class SendChat(BaseModel):
     buttons: list[Button] = Field(default_factory=list, max_length=4)
     kind: Literal["reply", "proactive"] = "reply"
     notify: Literal["alert", "silent"] = "alert"
+    panel: Literal["terminal", "monitor", "location"] | None = None
     dedupe_key: str | None = Field(default=None, min_length=1, max_length=100)
     trigger_id: str | None = None
 
@@ -56,5 +57,6 @@ class Message(BaseModel):
     reply_to: int | None = None
     buttons: list[str] | None = None
     notify: Literal["alert", "silent"] | None = None
+    panel: Literal["terminal", "monitor", "location"] | None = None
     dedupe_key: str | None = None
     trigger_id: str | None = None

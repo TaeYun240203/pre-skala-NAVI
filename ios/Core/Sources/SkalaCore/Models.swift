@@ -9,12 +9,13 @@ public struct ChatMessage: Codable, Equatable {
     public let text: String
     public let buttons: [String]
     public let notify: String?
+    public let panel: String?
     public let at: String
 
     public init(
         id: Int, role: String, kind: String? = nil, source: String? = nil,
         replyTo: Int? = nil, text: String, buttons: [String] = [], notify: String? = nil,
-        at: String
+        panel: String? = nil, at: String
     ) {
         self.id = id
         self.role = role
@@ -24,11 +25,12 @@ public struct ChatMessage: Codable, Equatable {
         self.text = text
         self.buttons = buttons
         self.notify = notify
+        self.panel = panel
         self.at = at
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, role, kind, source, replyTo, text, buttons, notify, at
+        case id, role, kind, source, replyTo, text, buttons, notify, panel, at
     }
 
     public init(from decoder: Decoder) throws {
@@ -42,6 +44,7 @@ public struct ChatMessage: Codable, Equatable {
             text: try values.decode(String.self, forKey: .text),
             buttons: try values.decodeIfPresent([String].self, forKey: .buttons) ?? [],
             notify: try values.decodeIfPresent(String.self, forKey: .notify),
+            panel: try values.decodeIfPresent(String.self, forKey: .panel),
             at: try values.decode(String.self, forKey: .at)
         )
     }
