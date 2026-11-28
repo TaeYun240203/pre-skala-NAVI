@@ -1,9 +1,13 @@
 import asyncio
+import errno
 import os
 import pwd
 import re
 import shutil
+import signal
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import terminal
@@ -81,3 +85,37 @@ async def test_pty_interactive_session_resize_and_disconnect(monkeypatch):
             except FileNotFoundError:
                 break
             await asyncio.sleep(.01)
+
+
+async def test_teardown_closes_pidfds_and_waits_even_if_first_sweep_fails(monkeypatch, tmp_path):
+    first, exhausted, late = (tmp_path / str(pid) for pid in (101, 102, 103))
+    for entry in (first, exhausted, late):
+        entry.touch()
+    scans = iter(((first, exhausted), (late,)))
+    monkeypatch.setattr(Path, "iterdir", lambda _: iter(next(scans)))
+    monkeypatch.setattr(os, "getsid", lambda _: 101)
+    descriptors = {}
+    delivered = []
+
+    def open_job(pid):
+        if pid == 102:
+            raise OSError(errno.EMFILE, "test descriptor limit")
+        fd = os.open(os.devnull, os.O_RDONLY)
+        descriptors[fd] = pid
+        return fd
+
+    def signal_job(fd, sig):
+        delivered.append((descriptors[fd], sig))
+
+    monkeypatch.setattr(os, "pidfd_open", open_job, raising=False)
+    monkeypatch.setattr(signal, "pidfd_send_signal", signal_job, raising=False)
+    shell = SimpleNamespace(pid=101, returncode=None, send_signal=Mock(), wait=AsyncMock())
+    with pytest.raises(OSError) as failure:
+        await terminal._hangup(shell, os.getuid())
+    assert failure.value.errno == errno.EMFILE
+    shell.wait.assert_awaited_once()
+    assert delivered == [(101, signal.SIGHUP), (103, signal.SIGKILL)]
+    for fd in descriptors:
+        with pytest.raises(OSError) as closed:
+            os.fstat(fd)
+        assert closed.value.errno == errno.EBADF

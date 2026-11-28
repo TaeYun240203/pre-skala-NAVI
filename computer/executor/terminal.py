@@ -78,10 +78,8 @@ async def _forward(ws, master):
         await asyncio.gather(*directions, return_exceptions=True)
 
 
-def _job_fds(session, uid):
-    # Interactive bash gives each job a separate process group. Keep pidfds
-    # for this seat/session only so shutdown cannot signal a recycled PID.
-    jobs = []
+def _signal_jobs(session, uid, sig):
+    # Bash uses a separate process group for each job in its session.
     for path in Path("/proc").iterdir():
         if not path.name.isdigit():
             continue
@@ -91,37 +89,32 @@ def _job_fds(session, uid):
                 continue
             fd = os.pidfd_open(pid)
             try:
-                if os.getsid(pid) == session:
-                    jobs.append(fd)
-                    continue
-            except ProcessLookupError:
-                pass
-            os.close(fd)
+                if path.stat().st_uid == uid and os.getsid(pid) == session:
+                    signal.pidfd_send_signal(fd, sig)
+            finally:
+                os.close(fd)
         except (ProcessLookupError, FileNotFoundError):
             continue
-    return jobs
 
 
-async def _hangup(process, jobs):
+async def _hangup(process, uid):
     try:
-        for fd in jobs:
-            with suppress(ProcessLookupError):
-                signal.pidfd_send_signal(fd, signal.SIGHUP)
-        if process.returncode is None:
-            with suppress(ProcessLookupError):
-                process.send_signal(signal.SIGHUP)
+        _signal_jobs(process.pid, uid, signal.SIGHUP)
+    finally:
+        # Always reap the shell, including when /proc or pidfd_open fails.
+        try:
+            if process.returncode is None:
+                with suppress(ProcessLookupError):
+                    process.send_signal(signal.SIGHUP)
             try:
                 await asyncio.wait_for(process.wait(), 1)
             except TimeoutError:
                 with suppress(ProcessLookupError):
                     process.kill()
                 await process.wait()
-        for fd in jobs:
-            with suppress(ProcessLookupError):
-                signal.pidfd_send_signal(fd, signal.SIGKILL)
-    finally:
-        for fd in jobs:
-            os.close(fd)
+        finally:
+            # Include jobs that appeared during the shell's HUP grace.
+            _signal_jobs(process.pid, uid, signal.SIGKILL)
 
 
 async def serve_pty(ws):
@@ -156,12 +149,9 @@ async def serve_pty(ws):
         await ws.send("ready")
         await _forward(ws, master)
     finally:
-        try:
-            jobs = _job_fds(process.pid, options["user"]) if process else []
-        finally:
-            os.close(master)
+        os.close(master)
         if process is not None:
-            cleanup = asyncio.create_task(_hangup(process, jobs))
+            cleanup = asyncio.create_task(_hangup(process, options["user"]))
             try:
                 await asyncio.shield(cleanup)
             except asyncio.CancelledError:
