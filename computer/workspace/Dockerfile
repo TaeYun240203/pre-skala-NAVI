@@ -2,7 +2,7 @@ FROM debian:trixie-slim AS workspace-base
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        xvfb openbox x11vnc xdotool xclip scrot x11-utils fonts-noto-cjk \
+        xvfb xauth openbox x11vnc xdotool xclip scrot x11-utils fonts-noto-cjk \
         chromium git curl ca-certificates procps \
     && rm -rf /var/lib/apt/lists/*
 
@@ -18,9 +18,13 @@ COPY executor/ /opt/skala/executor/
 RUN chmod +x /opt/skala/executor/executor.py \
     && { status=0; env -u SERVER_URL -u ACCESS_TOKEN /opt/skala/executor/executor.py || status=$?; test "$status" -eq 2; }
 
+COPY --chmod=0755 workspace/supervisor.py /opt/skala/supervisor.py
+RUN { status=0; env -u SERVER_URL /opt/skala/supervisor.py || status=$?; test "$status" -eq 2; }
+
 COPY --chmod=0755 workspace/start.sh /opt/skala/start.sh
 COPY --chmod=0755 workspace/browser /usr/local/bin/browser
 COPY workspace/menu.xml /etc/xdg/openbox/menu.xml
 
-ENV DISPLAY=:1 EXECUTOR_TARGET=workspace LANG=C.UTF-8
+ENV LANG=C.UTF-8
+EXPOSE 8100
 CMD ["/opt/skala/start.sh"]

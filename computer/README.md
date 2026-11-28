@@ -48,16 +48,40 @@ uv run python tools/call.py tool computer_shell '{"target":"local","command":"pr
 
 가짜 데스크톱의 `allow`는 승인, `deny`는 거절, `ignore`는 응답 대기, `close`는 첫 승인 요청에서 통로를 닫는 동작을 재현합니다. 화면 기록과 손쉬운 사용 권한은 Mac에서 실행기를 띄우는 터미널이나 앱에 사용자가 부여합니다.
 
-워크스페이스 이미지는 이 Mac의 기본 아키텍처로 빌드합니다. 리눅스의 실행기는 이미지가 `EXECUTOR_TARGET=workspace`와 `DISPLAY=:1`을 주어 시작합니다.
+워크스페이스 이미지는 이 Mac의 기본 아키텍처로 빌드합니다. Dockerfile이 `COPY --chmod`를 쓰므로 BuildKit(buildx)이 필요합니다. 컨테이너 하나에서 자리 관리자(`workspace/supervisor.py`)가 8100번으로 요청을 받고 로그인한 유저마다 자리를 만듭니다.
 
 ```bash
 docker build -f workspace/Dockerfile -t skala-workspace:local .
-docker run -d --name skala-workspace --hostname skala-workspace --init --shm-size 2g \
-  --restart unless-stopped --stop-timeout 10 -v skala-home:/home/skala \
-  -e SERVER_URL=http://host.docker.internal:8020 -e ACCESS_TOKEN skala-workspace:local
+docker run -d --name skala-workspace --shm-size 1g --stop-timeout 15 -v skala-seats:/home/seats \
+  -p 127.0.0.1:8100:8100 -e SERVER_URL=http://host.docker.internal:8020 \
+  -e WORKSPACE_PROVISION_TOKEN skala-workspace:local
+curl -fsS http://127.0.0.1:8100/healthz
+curl -fsS -H "X-Provision-Token: $WORKSPACE_PROVISION_TOKEN" -H 'Content-Type: application/json' \
+  -d "{\"user_id\":\"u_1\",\"access_token\":\"$ACCESS_TOKEN\"}" http://127.0.0.1:8100/seats
 ```
 
-`skala-home`에 Chromium 프로필을 보관합니다. 화면은 중계에서 열며 Chromium은 `computer_shell`로 `browser 주소` 명령을 보내 띄웁니다. 워크스페이스의 ASCII 입력은 `xdotool`에 50자 단위로 전달합니다. 비ASCII 문자가 섞이면 UTF-8 텍스트 전체를 클립보드로 붙여 넣고 0.2초 뒤 비웁니다. Mac에서는 Quartz 유니코드 이벤트를 사용합니다.
+| 요청 | 동작 |
+| --- | --- |
+| `GET /healthz` | 토큰 없이 200 `{"seats":<개수>}` |
+| `POST /seats` | `{"user_id":"u_<n>","access_token":"..."}`. 처음이면 201 `created`, 이미 자리가 있으면 실행기만 새 토큰으로 바꿔 200 `replaced`, 자리가 다 차면 503 `workspace_full`, 시작 실패는 500 `seat_start_failed`, 잘못된 본문은 400 |
+| `GET /seats` | `{"seats":[{"seat","user_id","running"}]}` |
+| `DELETE /seats/<user_id>` | 자리를 내리고 비웁니다. 없으면 404 `seat_not_found` |
+
+`/healthz` 외의 경로는 `WORKSPACE_PROVISION_TOKEN`과 같은 `X-Provision-Token` 헤더 하나를 요구합니다. 값을 비우면 모두 401입니다. 자리 수는 `WORKSPACE_MAX_SEATS`(기본 5, 1~20)입니다. `SERVER_URL`이 없으면 관리자는 코드 2로 끝납니다. `VAULT_URL`, `OPENAI_API_KEY`, `BROWSE_MODEL`은 설정된 경우에만 실행기로 넘깁니다.
+
+자리 n의 구성은 다음과 같습니다.
+
+| 항목 | 값 |
+| --- | --- |
+| 셸 계정 | `seat<n>`(uid·gid 2000+n), 홈 `/home/seats/<user_id>`(0700). 둘러보기용 `browse<n>`(uid 3000+n, 그룹 `seat<n>`) |
+| 화면 | `xdisplay` 계정의 `Xvfb :<n> -auth /run/seats/<n>/Xauthority -nolisten tcp`(`-ac` 없음), `openbox`, `x11vnc -rfbport 0 -rfbportv6 -1 -noipv6 -unixsock /run/seats/<n>/vnc/vnc.sock`(TCP 없음, 비밀번호 없이 읽기 전용). `-rfbport 0`만 주면 libvncserver가 IPv6 5900번을 모든 주소에 엽니다 |
+| 쿠키 | `/run/seats/<n>/Xauthority`, `xdisplay:seat<n>` 0640. 쿠키 값은 표준 입력으로 `xauth`에 넘겨 프로세스 인자에 남기지 않습니다 |
+| 임시 폴더와 VNC | `/run/seats/<n>/tmp`(`seat<n>` 0700), `/run/seats/<n>/vnc`(`xdisplay` 0700, root 실행기만 접근) |
+| 실행기 | root로 `executor.py`를 띄우고 `SERVER_URL`, `ACCESS_TOKEN`, `EXECUTOR_TARGET`, `DISPLAY`, `SEAT_USER`, `SEAT_BROWSE_USER`, `SEAT_HOME`, `SEAT_XAUTHORITY`, `SEAT_TMPDIR`, `VNC_SOCKET`, `HOME`, `PATH`, `LANG`와 위의 선택 값만 줍니다 |
+
+실행기나 화면 프로세스 하나가 끝나면 그 자리의 프로세스를 모두 내리고 자리를 비웁니다. 자리를 비울 때 `seat<n>`과 `browse<n>`의 남은 프로세스를 끝내고 홈의 최상위 폴더를 root 0700으로 돌려 다음 사용자가 읽지 못하게 합니다. 같은 유저를 다시 요청하면 기존 실행기를 SIGTERM으로 끝내고 최대 9초(7초 뒤 SIGKILL) 기다린 뒤 새 실행기를 띄웁니다. 중계가 같은 유저의 두 번째 연결을 거절하기 때문입니다. 실행기는 가상 화면과 VNC 소켓이 준비된 뒤에 띄웁니다. 각각 10초 안에 준비되지 않으면 500으로 실패합니다. SIGTERM을 받으면 모든 자리를 함께 내리고 10초 안에 끝납니다. 로그에는 자리 번호와 `user_id`만 남깁니다.
+
+`skala-seats`에 유저별 홈과 Chromium 프로필을 보관합니다. 화면은 중계에서 열며 Chromium은 `computer_shell`로 `browser 주소` 명령을 보내 띄웁니다. 워크스페이스의 ASCII 입력은 `xdotool`에 50자 단위로 전달합니다. 비ASCII 문자가 섞이면 UTF-8 텍스트 전체를 클립보드로 붙여 넣고 0.2초 뒤 비웁니다. Mac에서는 Quartz 유니코드 이벤트를 사용합니다.
 
 ## 개발 CLI
 
