@@ -1,6 +1,26 @@
 import Foundation
 
 public enum LiveCardRules {
+    public enum Mode: String, Codable, Sendable {
+        case microphone
+        case location
+        case idle
+
+        public init(recording: Bool, locationEnabled: Bool) {
+            if recording { self = .microphone }
+            else if locationEnabled { self = .location }
+            else { self = .idle }
+        }
+
+        public var headline: String {
+            switch self {
+            case .microphone: "함께 듣고 있어요"
+            case .location: "지금 곁에 있어요"
+            case .idle: "함께하고 싶어요"
+            }
+        }
+    }
+
     public static let barCount = 12
     public static let maxLevel = 8
     public static let levelThresholds = [130, 260, 519, 1_036, 2_068, 4_125, 8_231, 16_423]

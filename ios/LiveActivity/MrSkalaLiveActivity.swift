@@ -6,19 +6,23 @@ import WidgetKit
 struct MrSkalaLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MrSkalaActivityAttributes.self) { context in
-            LiveCardView(state: context.state)
-                .padding(Space.l)
+            Group {
+                if !context.isStale { LiveCardView(state: context.state).padding(Space.l) }
+            }
+            .activityBackgroundTint(context.isStale ? .clear : nil)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
-                    LiveCardView(state: context.state)
+                    if !context.isStale { LiveCardView(state: context.state) }
                 }
             } compactLeading: {
-                CharacterBadge(placement: .island)
+                if !context.isStale { CharacterBadge(placement: .island) }
             } compactTrailing: {
-                CompactLiveBars(bars: context.state.bars)
+                if !context.isStale && context.state.mode == .microphone {
+                    CompactLiveBars(bars: context.state.bars)
+                }
             } minimal: {
-                CharacterBadge(placement: .island)
+                if !context.isStale { CharacterBadge(placement: .island) }
             }
         }
     }

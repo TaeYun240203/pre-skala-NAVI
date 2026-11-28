@@ -26,7 +26,7 @@ struct MrSkalaApp: App {
             .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
             .task(id: model.login.isSignedIn) {
                 if ShotState.current == .liveIsland {
-                    model.live.sceneBecameActive()
+                    model.live.start()
                 } else if ShotState.current == nil, model.login.isSignedIn {
                     await model.start()
                 }

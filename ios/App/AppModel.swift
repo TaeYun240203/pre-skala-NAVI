@@ -86,6 +86,7 @@ final class AppModel {
         guard chatStore === activeStore, !Task.isCancelled, !signingOut else { return }
         location.requestPermission()
         listening.start()
+        live.start()
     }
 
     func sceneBecameActive() {
@@ -107,6 +108,7 @@ final class AppModel {
         guard login.isSignedIn, !signingOut else { return }
         signingOut = true
         let activeStore = chatStore
+        live.stop()
         listening.shutdown()
         activeStore.disconnect()
         try? await backendAPI.logout()
@@ -114,6 +116,7 @@ final class AppModel {
     }
 
     func handleUnauthorized() {
+        live.stop()
         listening.shutdown()
         chatStore.disconnect()
         clearLogin()
