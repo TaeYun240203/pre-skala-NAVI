@@ -19,6 +19,12 @@ scenarios:
     expect_status: 200
     expect_contains: [PostgreSQL, pgvector]
 
+  - name: AOM 헬스 체크 (DB 접속 포함)
+    method: GET
+    path: /aom/health
+    expect_status: 200
+    expect_contains: ok
+
   - name: API 문서
     method: GET
     path: /openapi.json
