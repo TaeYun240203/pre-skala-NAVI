@@ -1,6 +1,6 @@
 """가짜 앱: 16kHz 모노 16비트 WAV를 0.1초씩 AOM 웹소켓으로 보낸다.
 
-python tools/fake_app.py a.wav --url ws://localhost:8080/aom/v1/stream [--speed 4]
+python tools/aom/fake_app.py a.wav --url ws://localhost:8080/aom/v1/stream [--speed 4]
 token은 환경변수 AOM_WS_TOKEN.
 """
 import argparse

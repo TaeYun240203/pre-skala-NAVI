@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from aom import trigger
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "aom"))
 import fake_harness  # noqa: E402
 
 KST = timezone(timedelta(hours=9))

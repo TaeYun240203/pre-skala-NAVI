@@ -89,3 +89,30 @@ def test_load_context(db_url):
     assert (state, state_at) == ("강의를 듣는 중", T0 - timedelta(hours=1))
     assert recent == [(T0 - timedelta(minutes=5), "schedule", "새 일", False)]
     assert run(db.load_context("u_9", T0)) == ("", None, [])
+
+
+def test_connection_reused(db_url):
+    """연결 하나를 오래 쓴다 (새 연결은 한 번에 약 47ms, 저장·트리거 예산 0.5초를 먹는다)."""
+    async def pids():
+        out = []
+        for _ in range(2):
+            async with db.connect() as conn:
+                out.append((await (await conn.execute("select pg_backend_pid()")).fetchone())[0])
+        return out
+
+    a, b = run(pids())
+    assert a == b
+
+
+def test_reconnects_after_drop(db_url, query):
+    """쉬는 동안 연결이 끊겨 있어도 다음 저장을 잃지 않는다."""
+    async def main():
+        async with db.connect() as conn:
+            pid = (await (await conn.execute("select pg_backend_pid()")).fetchone())[0]
+        query("select pg_terminate_backend(%s)", pid)
+        await db.ping()
+        async with db.connect() as conn:
+            return pid, (await (await conn.execute("select pg_backend_pid()")).fetchone())[0]
+
+    old, new = run(main())
+    assert old != new

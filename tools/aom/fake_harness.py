@@ -1,6 +1,6 @@
 """가짜 하네스: POST /harness/v1/triggers 를 하네스 계약 3.2대로 흉내 낸다.
 
-python tools/fake_harness.py [--port 9000] [--mode ok|503|hang|lost] [--times N]
+python tools/aom/fake_harness.py [--port 9000] [--mode ok|503|hang|lost] [--times N]
 ok: 처음 보는 event_id면 202, 또 오면 200 duplicate. 503/hang: 처음 N번(없으면 계속)만 503/무응답, 그 뒤는 ok.
 lost: 처음 N번은 받아 두고 답을 안 한다(응답을 잃은 경우) → 다시 오면 200 duplicate.
 """

@@ -1,7 +1,7 @@
 """개입 판단 대본을 /aom/v1/inject에 넣고 정밀도·재현율·F0.5·중복 호출률·주입 누출률·2,000자 초과율·detect 지연을 센다
 (A-6 2·3절, A-8 8.1 5단계).
 
-python tools/eval_call.py tools/scenes_call.json --split dev --url http://localhost:8080 [--out result.json]
+python tools/aom/eval_call.py tools/aom/scenes_call.json --split dev --url http://localhost:8080 [--out result.json]
 토큰은 AOM_WS_TOKEN 환경변수.
 """
 
