@@ -9,6 +9,9 @@ import Foundation
 final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
     static let clientID = (Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String ?? "")
         .trimmingCharacters(in: .whitespacesAndNewlines)
+    /// 연동에 쓰는 서버(웹 유형) 클라이언트. GoogleSignIn처럼 audience로 실어 토큰 응답의 server_code를 받는다.
+    static let serverClientID = (Bundle.main.object(forInfoDictionaryKey: "GIDServerClientID") as? String ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
 
     struct Failure: Error {}
 
@@ -20,6 +23,20 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
 
     /// 창을 닫으면 ASWebAuthenticationSessionError.canceledLogin을 던진다.
     func idToken() async throws -> String {
+        guard let token = try await authorize(scopes: [])["id_token"] as? String else { throw Failure() }
+        return token
+    }
+
+    /// 그 서비스(calendar, gmail)의 읽기 권한을 받고, 서버가 바꿀 일회용 코드를 돌려준다.
+    func serverCode(for service: String) async throws -> String {
+        guard !Self.serverClientID.isEmpty else { throw Failure() }
+        let body = try await authorize(scopes: ["https://www.googleapis.com/auth/\(service).readonly"],
+                                       audience: Self.serverClientID)
+        guard let code = body["server_code"] as? String else { throw Failure() }
+        return code
+    }
+
+    private func authorize(scopes: [String], audience: String? = nil) async throws -> [String: Any] {
         let clientID = Self.clientID
         let scheme = clientID.split(separator: ".").reversed().joined(separator: ".")
         let redirect = "\(scheme):/oauth2redirect"
@@ -30,11 +47,11 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: redirect),
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "scope", value: "openid email profile"),
+            URLQueryItem(name: "scope", value: (["openid", "email", "profile"] + scopes).joined(separator: " ")),
             URLQueryItem(name: "code_challenge", value: Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state),
-        ]
+        ] + (audience.map { [URLQueryItem(name: "audience", value: $0)] } ?? [])
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: authorize.url!, callbackURLScheme: scheme) { url, error in
                 if let url {
@@ -67,9 +84,8 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         request.httpBody = Data((form.percentEncodedQuery ?? "").utf8)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let token = body["id_token"] as? String else { throw Failure() }
-        return token
+              let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure() }
+        return body
     }
 
     private static func random() -> String {

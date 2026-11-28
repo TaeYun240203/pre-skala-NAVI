@@ -38,6 +38,12 @@ struct BackendAPI {
         return try client.decode(IntegrationsResponse.self, from: response)
     }
 
+    func connectGoogle(code: String, service: String) async throws -> IntegrationsResponse {
+        let body = try SkalaJSON.encoder().encode(["code": code, "service": service])
+        let response = try await client.send("POST", config.backendBase.appending(path: "api/integrations/google"), body: body, headers: .backend)
+        return try client.decode(IntegrationsResponse.self, from: response)
+    }
+
     func disconnectGoogle() async throws -> IntegrationsResponse {
         let endpoint = config.backendBase.appending(path: "api/integrations/google/disconnect")
         let response = try await client.send("POST", endpoint, headers: .backend)

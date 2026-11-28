@@ -11,6 +11,7 @@ struct IntegrationsView: View {
     @State private var changing = false
     @State private var error: String?
     @State private var confirmSlackDisconnect = false
+    @State private var google = GoogleAuth()
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     init(model: AppModel, preview: PageLoad<IntegrationsResponse>? = nil) {
@@ -35,7 +36,9 @@ struct IntegrationsView: View {
                 } header: {
                     Text("서비스")
                 } footer: {
-                    Text("슬랙은 공개 채널만 읽어요. 구글 연결은 iPhone 앱에서 해요.")
+                    Text(Self.canConnectGoogle
+                         ? "슬랙은 공개 채널만 읽어요. 구글은 구글로 로그인한 계정에서 켤 수 있어요."
+                         : "슬랙은 공개 채널만 읽어요. 구글 연결은 iPhone 앱에서 해요.")
                 }
                 Section {
                     ComputerRow(name: "내 컴퓨터", link: model.executor.isConnected ? .connected : .disconnected,
@@ -141,10 +144,32 @@ struct IntegrationsView: View {
 
     private func googleToggle(_ title: String, service: String, google: GoogleIntegration) -> some View {
         let active = google.connected && google.services.contains(service)
-        return Toggle(title, isOn: Binding(get: { active }, set: { if !$0 { confirmDisconnect = true } }))
+        return Toggle(title, isOn: Binding(get: { active }, set: { wanted in
+            if wanted { Task { await connectGoogle(service) } } else { confirmDisconnect = true }
+        }))
             .toggleStyle(.switch)
             .tint(Palette.accent)
-            .disabled(!active || changing)
+            .disabled(changing || (!active && !Self.canConnectGoogle))
+    }
+
+    private static let canConnectGoogle = !GoogleAuth.clientID.isEmpty && !GoogleAuth.serverClientID.isEmpty
+
+    /// 구글 창에서 그 서비스의 읽기 권한을 받고, 서버용 일회용 코드를 백엔드에 넘긴다.
+    private func connectGoogle(_ service: String) async {
+        guard preview == nil, !changing else { return }
+        changing = true
+        defer { changing = false }
+        do {
+            let code = try await google.serverCode(for: service)
+            page = .loaded(try await model.backend.connectGoogle(code: code, service: service))
+            error = nil
+        } catch ASWebAuthenticationSessionError.canceledLogin {
+            return
+        } catch is CancellationError {
+            return
+        } catch {
+            self.error = (error as? HTTPError)?.errorDescription ?? "바꾸지 못했어요. 다시 해 주세요"
+        }
     }
 
     private func load() async {

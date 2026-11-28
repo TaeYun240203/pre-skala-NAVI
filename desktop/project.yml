@@ -58,3 +58,4 @@ targets:
         CHAT_POLL_SECONDS: $(CHAT_POLL_SECONDS)
         EXECUTOR_PATH: $(EXECUTOR_PATH)
         GIDClientID: $(GID_CLIENT_ID)
+        GIDServerClientID: $(GID_SERVER_CLIENT_ID)
