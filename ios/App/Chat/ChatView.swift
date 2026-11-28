@@ -30,7 +30,7 @@ struct ChatShell: View {
 
     private var chat: ChatView {
         var chat = ChatView(model: model, onMenu: openDrawer, openPanel: openPanel,
-                            canSwipeToOpenMenu: path.isEmpty && !drawerOpen)
+                            canSwipeToOpenMenu: path.isEmpty && !drawerOpen, onClosePanel: closePanel)
         if showsGuide { chat.dismissGuide = { closeGuide() } }
         return chat
     }
@@ -91,6 +91,10 @@ struct ChatShell: View {
         withAnimation(.snappy) { drawerOpen = true }
     }
 
+    private func closePanel() {
+        withAnimation(reduceMotion ? nil : .snappy) { openPanel = nil }
+    }
+
     @ViewBuilder private func sidebar(_ page: SidebarPage) -> some View {
         switch page {
         case .settings: SettingsView(model: model)
@@ -119,14 +123,16 @@ struct ChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let openPanel: ChatPanel?
     let canSwipeToOpenMenu: Bool
+    let onClosePanel: () -> Void
     @State private var keyboardUp = false
 
     init(model: AppModel, onMenu: @escaping () -> Void, openPanel: ChatPanel?,
-         canSwipeToOpenMenu: Bool) {
+         canSwipeToOpenMenu: Bool, onClosePanel: @escaping () -> Void) {
         self.model = model
         self.onMenu = onMenu
         self.openPanel = openPanel
         self.canSwipeToOpenMenu = canSwipeToOpenMenu
+        self.onClosePanel = onClosePanel
         _keyboardUp = State(initialValue: ShotState.current?.panelCollapsed ?? false)
     }
 
@@ -136,6 +142,8 @@ struct ChatView: View {
         let listenControls = ListenControls(listening: model.listening)
         history
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(TapGesture().onEnded(onClosePanel), isEnabled: openPanel != nil)
             .safeAreaBar(edge: .top) {
                 VStack(spacing: 0) {
                     listenControls.statusNote.padding(.horizontal, Space.l)

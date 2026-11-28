@@ -476,6 +476,21 @@ async def finish_as_queue(pool: asyncpg.Pool, ctx: TurnContext, error: Exception
     return await run_row(pool, ctx)
 
 
+async def test_message_after_route_options_opens_the_map(pool: asyncpg.Pool) -> None:
+    async def route(ctx, args: dict, *, conn=None) -> ToolResult:
+        return ToolResult(data={"recommended": "o1"})
+    registry = ToolRegistry({"route_options": ToolSpec("route_options", "Route.", {"type": "object", "properties": {}}, route)})
+    routed = ScriptedLLM([reply(call("route_options", "r")), reply(call("send_chat", "a", text="① 지하철 18:43 도착")), reply()])
+    chosen = ScriptedLLM([reply(call("send_chat", "b", text="화면을 볼게요", panel="monitor")), reply()])
+    plain = ScriptedLLM([reply(call("send_chat", "c", text="안녕하세요")), reply()])
+    async with chat_server() as (base, chat):
+        for number, llm in enumerate((routed, chosen, plain)):
+            ctx = await start_turn(pool, {**CHAT, "message_id": 200 + number})
+            await asyncio.wait_for(turn(pool, llm, [chat], registry)(ctx), BOUND)
+        messages = await chat_messages(base)
+    assert [m.get("panel") for m in messages] == ["location", "monitor", None]
+
+
 async def test_send_chat_transport_failure_is_error(pool: asyncpg.Pool) -> None:
     # Given an open chat session that dies (the probe tool flips it to 503) before the only send_chat.
     ctx = await start_turn(pool)

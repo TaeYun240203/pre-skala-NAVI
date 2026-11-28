@@ -57,6 +57,7 @@ SET_NAVI_STATE = "set_navi_state"
 BUSY_STATES = {"thinking", "weighing", "working", "waiting", "listening"}
 SEND_BUTTON = "보내기"
 OFFER_BUTTON = "다른 시간"
+ROUTE_TOOL = "route_options"  # a message after a route comparison opens the app's map panel
 SEND_CHAT_VISIBLE = frozenset({"text", "buttons", "kind", "notify", "panel"})
 VOICE_NEEDS_BUTTON = frozenset({"schedule_cancel"})
 MAIL_NEEDS_APPROVAL = frozenset({"calendar_update_event", "calendar_delete_event", "gmail_send_draft"})
@@ -264,6 +265,8 @@ def wrap_send_chat(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState, default
             "kind": default_kind, **args,
             "trigger_id": ctx.anchor_trigger_id, "dedupe_key": f"{ctx.anchor_trigger_id}-{state.sends}",
         }
+        if "panel" not in call and any(done["name"] == ROUTE_TOOL and done["ok"] for done in state.tool_calls):
+            call["panel"] = "location"
         result = await send(ctx, call)
         if result.is_error:
             if result.text.startswith("dedupe_conflict"):
