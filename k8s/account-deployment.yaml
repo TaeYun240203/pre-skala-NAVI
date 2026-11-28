@@ -17,6 +17,10 @@ spec:
       labels:
         app: account
     spec:
+      volumes:
+        - name: onboarding-code
+          configMap:
+            name: account-onboarding-cbb1288
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -26,6 +30,11 @@ spec:
       containers:
         - name: account
           image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:95475966162b6e8ff5f2693df1bee06aa19e960b15e6567a00a80c6489f44e31
+          volumeMounts:
+            - name: onboarding-code
+              mountPath: /opt/account/service/storage.py
+              subPath: storage.py
+              readOnly: true
           ports:
             - name: http
               containerPort: 8000

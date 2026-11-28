@@ -15,6 +15,7 @@ from google.auth import crypt, jwt
 
 from service import google_access, workspace
 from service.main import create_app
+from service.storage import Store
 
 
 @pytest.fixture

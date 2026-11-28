@@ -1,0 +1,453 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-onboarding-cbb1288
+  namespace: psh-14
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+immutable: true
+data:
+  access.py: |
+    import logging
+    import re
+    from datetime import datetime
+    from itertools import count
+
+    from psycopg_pool import AsyncConnectionPool
+
+    from . import db, secret, sites, state
+    from .errors import VaultError
+
+    logger = logging.getLogger(__name__)
+
+    _PLACEHOLDER = re.compile(
+        r"\{\{vault:(v_[0-9]{1,18})\."
+        r"(username|password|totp|card_number|card_expiry|card_cvc|card_holder)\}\}"
+    )
+    _browse_numbers = count(1)
+    running_browses: dict[int, tuple[str, frozenset[str]]] = {}
+
+
+    def open_browse(user_id: str, placeholders: list[str]) -> int:
+        number = next(_browse_numbers)
+        running_browses[number] = (user_id, frozenset(placeholders))
+        return number
+
+
+    def close_browse(number: int) -> None:
+        running_browses.pop(number, None)
+
+
+    def _parse_placeholder(value: object) -> tuple[int, str] | None:
+        match = _PLACEHOLDER.fullmatch(value) if isinstance(value, str) else None
+        if match:
+            item_id = db.parse_item_ref(match[1])
+            if item_id is not None:
+                return item_id, match[2]
+        return None
+
+
+    def _stored_field(field: str) -> str:
+        return "totp_seed" if field == "totp" else field
+
+
+    def _placeholders(item_ref: str, fields: list[str]) -> dict[str, str]:
+        names = ("totp" if field == "totp_seed" else field for field in fields)
+        return {field: f"{{{{vault:{item_ref}.{field}}}}}" for field in names}
+
+
+    async def _metadata(pool: AsyncConnectionPool, user_id: str) -> list[dict]:
+        async with pool.connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT id, label, kind, site, fields FROM vault.items
+                WHERE user_id = %s AND kind IN ('login', 'card') ORDER BY updated_at DESC, id DESC
+                """,
+                (user_id,),
+            )
+            return await cursor.fetchall()
+
+
+    async def sites_for_tools(pool: AsyncConnectionPool, user_id: str) -> list[dict]:
+        items = []
+        for row in await _metadata(pool, user_id):
+            item_ref = db.item_ref(row["id"])
+            items.append(
+                {
+                    "id": item_ref,
+                    "label": row["label"],
+                    "kind": row["kind"],
+                    "site": row["site"],
+                    "placeholders": _placeholders(item_ref, row["fields"]),
+                }
+            )
+        return items
+
+
+    async def placeholders_for_site(
+        pool: AsyncConnectionPool, user_id: str, origin: str
+    ) -> list[str]:
+        return [
+            placeholder
+            for row in await _metadata(pool, user_id)
+            if sites.matches(row["site"], origin)
+            for placeholder in _placeholders(db.item_ref(row["id"]), row["fields"]).values()
+        ]
+
+
+    def log_resolve(
+        user_id: str | None, origin: object, placeholders: object, status_code: int
+    ) -> None:
+        try:
+            normalized = sites.to_origin(origin, False)
+        except sites.SiteError:
+            normalized = "invalid"
+        refs = []
+        if isinstance(placeholders, list):
+            for value in placeholders[:21]:
+                parsed = _parse_placeholder(value)
+                if parsed is not None:
+                    item_id, field = parsed
+                    refs.append(f"{db.item_ref(item_id)}.{field}")
+        logger.log(
+            logging.INFO if status_code == 200 else logging.WARNING,
+            "resolve user_id=%r origin=%r placeholders=%s status=%d",
+            user_id,
+            normalized,
+            refs,
+            status_code,
+        )
+
+
+    async def resolve(
+        pool: AsyncConnectionPool,
+        user_id: str,
+        origin: object,
+        placeholders: object,
+        now: datetime,
+    ) -> dict[str, str]:
+        try:
+            origin = sites.to_origin(origin, False)
+        except sites.SiteError:
+            raise VaultError(
+                "bad_argument", 422, "origin 주소 형식을 확인해 주세요."
+            ) from None
+        if not isinstance(placeholders, list) or not 1 <= len(placeholders) <= 20:
+            raise VaultError(
+                "bad_argument", 422, "자리표시자를 1개에서 20개까지 보내 주세요."
+            )
+
+        requested = []
+        for index, placeholder in enumerate(placeholders, start=1):
+            parsed = _parse_placeholder(placeholder)
+            if parsed is None:
+                raise VaultError(
+                    "bad_argument", 422, f"{index}번째 자리표시자 형식이 올바르지 않습니다."
+                )
+            item_id, field = parsed
+            requested.append((placeholder, item_id, field))
+
+        async with pool.connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT id, kind, site, fields, sealed FROM vault.items
+                WHERE user_id = %s AND kind IN ('login', 'card') AND id = ANY(%s)
+                """,
+                (user_id, list({item_id for _, item_id, _ in requested})),
+            )
+            rows = {row["id"]: row for row in await cursor.fetchall()}
+
+        for placeholder, item_id, _ in requested:
+            if item_id not in rows:
+                raise VaultError(
+                    "unknown_item", 404, f"{placeholder}의 항목을 찾을 수 없습니다."
+                )
+        for placeholder, item_id, _ in requested:
+            if not sites.matches(rows[item_id]["site"], origin) or not any(
+                owner == user_id and placeholder in allowed
+                for owner, allowed in running_browses.values()
+            ):
+                raise VaultError(
+                    "site_mismatch", 403, f"{placeholder}를 이 요청에 사용할 수 없습니다."
+                )
+        for placeholder, item_id, field in requested:
+            if _stored_field(field) not in rows[item_id]["fields"]:
+                raise VaultError(
+                    "no_value", 404, f"{placeholder}에 해당하는 값이 없습니다."
+                )
+
+        values = {}
+        decrypted = {}
+        for placeholder, item_id, field in requested:
+            if placeholder in values:
+                continue
+            try:
+                if item_id not in decrypted:
+                    row = rows[item_id]
+                    decrypted[item_id] = secret.unseal(
+                        state.settings.vault_key,
+                        user_id,
+                        row["kind"],
+                        row["site"],
+                        row["sealed"],
+                    )
+                value = decrypted[item_id][_stored_field(field)]
+                if field == "totp":
+                    value = secret.totp_code(value, now.timestamp())
+            except ValueError, TypeError, KeyError:
+                item_ref = db.item_ref(item_id)
+                logger.warning("저장된 항목을 읽지 못했습니다. id=%s", item_ref)
+                raise VaultError(
+                    "internal", 500, f"{item_ref} 항목을 읽지 못했습니다."
+                ) from None
+            values[placeholder] = value
+        return values
+  api.py: |
+    import json
+    from decimal import Decimal
+    from typing import Annotated
+
+    from fastapi import APIRouter, Depends, Request
+    from starlette.requests import ClientDisconnect
+    from starlette.responses import Response
+
+    from . import items, state
+    from .auth import app_user
+    from .errors import VaultError
+
+    router = APIRouter(prefix="/vault")
+    _BODY_LIMIT = 65_536
+
+
+    @router.get("/health")
+    async def health() -> dict[str, bool]:
+        return {"ok": True}
+
+
+    def _bad_body() -> VaultError:
+        return VaultError(
+            "bad_body", 422, "요청 본문은 64 KiB 이내의 JSON 객체여야 합니다."
+        )
+
+
+    def _reject_constant(_value: str) -> None:
+        raise ValueError
+
+
+    async def _read_body(request: Request) -> dict:
+        raw = bytearray()
+        try:
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > _BODY_LIMIT:
+                    raise _bad_body()
+                raw.extend(chunk)
+            # 모르는 칸의 큰 정수도 JSON으로 읽은 뒤 무시할 수 있어야 한다.
+            body = json.loads(
+                raw.decode("utf-8"), parse_constant=_reject_constant, parse_int=Decimal
+            )
+        except ValueError, RecursionError, ClientDisconnect:
+            raise _bad_body() from None
+        if not isinstance(body, dict):
+            raise _bad_body()
+        return body
+
+
+    @router.get("/v1/items")
+    async def list_items(user_id: Annotated[str, Depends(app_user)]) -> dict:
+        rows = await items.list_items(state.pool, user_id)
+        return {"items": [items.to_public(row) for row in rows]}
+
+
+    @router.put("/v1/items")
+    async def put_item(
+        request: Request, user_id: Annotated[str, Depends(app_user)]
+    ) -> dict:
+        body = await _read_body(request)
+        row = await items.put_item(state.pool, state.settings.vault_key, user_id, body)
+        return items.to_public(row)
+
+
+    @router.put("/v1/profile/{field}", status_code=204)
+    async def put_profile(
+        field: str, request: Request, user_id: Annotated[str, Depends(app_user)]
+    ) -> Response:
+        body = await _read_body(request)
+        await items.put_profile(
+            state.pool, state.settings.vault_key, user_id, field, body.get("value")
+        )
+        return Response(status_code=204)
+
+
+    @router.delete("/v1/items/{id}", status_code=204)
+    async def delete_item(id: str, user_id: Annotated[str, Depends(app_user)]) -> Response:
+        await items.delete_item(state.pool, user_id, id)
+        return Response(status_code=204)
+  items.py: |
+    import re
+
+    from psycopg_pool import AsyncConnectionPool
+
+    from . import db, secret, sites
+    from .errors import VaultError
+    from .timeutil import format_at
+
+    _FIELDS = {
+        "login": ("username", "password", "totp_seed"),
+        "card": ("card_number", "card_expiry", "card_cvc", "card_holder"),
+    }
+    _ONBOARDING_FIELDS = {
+        "nationality": ("국적", 80),
+        "name": ("이름", 120),
+        "age": ("나이", 3),
+        "phone": ("전화번호", 32),
+        "occupation": ("직업", 120),
+    }
+
+
+    def _valid_text(value: str, max_length: int) -> bool:
+        return (
+            1 <= len(value) <= max_length
+            and re.search(r"[\x00\ud800-\udfff]", value) is None
+        )
+
+
+    def _check_values(kind: str, values: object) -> list[str]:
+        allowed = _FIELDS[kind]
+        if (
+            not isinstance(values, dict)
+            or not values.keys() >= set(allowed[:-1])
+            or not values.keys() <= set(allowed)
+            or not all(isinstance(value, str) for value in values.values())
+        ):
+            raise VaultError(
+                "bad_values", 422, "항목 종류에 맞는 값 이름과 문자열을 보내 주세요."
+            )
+
+        if kind == "card":
+            if not re.fullmatch(r"[0-9]{12,19}", values["card_number"]):
+                raise VaultError(
+                    "bad_card_number", 422, "카드 번호는 숫자 12~19자리여야 합니다."
+                )
+            if not re.fullmatch(r"(?:0[1-9]|1[0-2])/[0-9]{2}", values["card_expiry"]):
+                raise VaultError(
+                    "bad_card_expiry", 422, "유효기간은 두 자리 월과 연도로 입력해 주세요."
+                )
+            if not re.fullmatch(r"[0-9]{3,4}", values["card_cvc"]):
+                raise VaultError(
+                    "bad_card_cvc", 422, "카드 보안 코드는 숫자 3~4자리여야 합니다."
+                )
+        elif "totp_seed" in values and not secret.check_seed(values["totp_seed"]):
+            raise VaultError("bad_totp_seed", 422, "OTP 시드의 형식이 올바르지 않습니다.")
+
+        for field in ("username", "password", "card_holder"):
+            if field in values and not _valid_text(values[field], 256):
+                raise VaultError(
+                    "bad_value", 422, "입력값의 길이 또는 문자를 확인해 주세요."
+                )
+        return [field for field in allowed if field in values]
+
+
+    async def list_items(pool: AsyncConnectionPool, user_id: str) -> list[dict]:
+        async with pool.connection() as conn:
+            cursor = await conn.execute(
+                """
+                SELECT id, site, kind, label, fields, hint, updated_at
+                FROM vault.items WHERE user_id = %s
+                ORDER BY updated_at DESC, id DESC
+                """,
+                (user_id,),
+            )
+            return await cursor.fetchall()
+
+
+    async def put_item(
+        pool: AsyncConnectionPool, key: bytes, user_id: str, body: dict
+    ) -> dict:
+        site = body.get("site")
+        if not sites.check_site(site):
+            raise VaultError(
+                "bad_site", 422, "경로가 없는 HTTPS 사이트 주소를 입력해 주세요."
+            )
+        kind = body.get("kind")
+        if not isinstance(kind, str) or kind not in _FIELDS:
+            raise VaultError("bad_kind", 422, "로그인 또는 카드 항목을 선택해 주세요.")
+        label = body.get("label")
+        if not isinstance(label, str) or not _valid_text(label, 40):
+            raise VaultError("bad_label", 422, "이름의 길이 또는 문자를 확인해 주세요.")
+        values = body.get("values")
+        fields = _check_values(kind, values)
+        hint = values["card_number"][-4:] if kind == "card" else None
+        return await _put_item(pool, key, user_id, site, kind, label, values, fields, hint)
+
+
+    async def _put_item(
+        pool: AsyncConnectionPool,
+        key: bytes,
+        user_id: str,
+        site: str,
+        kind: str,
+        label: str,
+        values: dict,
+        fields: list[str],
+        hint: str | None,
+    ) -> dict:
+        sealed = secret.seal(key, user_id, kind, site, values)
+
+        async with pool.connection() as conn:
+            cursor = await conn.execute(
+                """
+                INSERT INTO vault.items (user_id, kind, site, label, fields, hint, sealed, updated_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, now())
+                ON CONFLICT ON CONSTRAINT items_user_site_kind DO UPDATE
+                SET label = EXCLUDED.label, fields = EXCLUDED.fields, hint = EXCLUDED.hint,
+                    sealed = EXCLUDED.sealed, updated_at = EXCLUDED.updated_at
+                RETURNING *
+                """,
+                (user_id, kind, site, label, fields, hint, sealed),
+            )
+            row = await cursor.fetchone()
+            assert row is not None
+            return row
+
+
+    async def delete_item(pool: AsyncConnectionPool, user_id: str, item_id: str) -> None:
+        number = db.parse_item_ref(item_id)
+        if number is not None:
+            async with pool.connection() as conn:
+                cursor = await conn.execute(
+                    "DELETE FROM vault.items WHERE user_id = %s AND id = %s",
+                    (user_id, number),
+                )
+                if cursor.rowcount:
+                    return
+        raise VaultError("not_found", 404, "해당 항목을 찾을 수 없습니다.")
+
+
+    def to_public(row: dict) -> dict:
+        return {
+            "id": db.item_ref(row["id"]),
+            "site": "" if row["kind"] == "profile" else row["site"],
+            "kind": row["kind"],
+            "label": row["label"],
+            "fields": row["fields"],
+            "hint": row["hint"],
+            "updated_at": format_at(row["updated_at"]),
+        }
+
+
+    async def put_profile(
+        pool: AsyncConnectionPool, key: bytes, user_id: str, field: str, value: object
+    ) -> None:
+        if field not in _ONBOARDING_FIELDS:
+            raise VaultError("bad_argument", 422, "지원하지 않는 프로필 항목입니다.")
+        label, max_length = _ONBOARDING_FIELDS[field]
+        if not isinstance(value, str) or not value.isprintable():
+            raise VaultError("bad_argument", 422, "프로필 값을 한 줄로 입력해 주세요.")
+        value = value.strip()
+        if not 1 <= len(value) <= max_length:
+            raise VaultError("bad_argument", 422, "프로필 값의 길이를 확인해 주세요.")
+        if field == "age":
+            if not re.fullmatch(r"[0-9]{1,3}", value) or int(value) > 130:
+                raise VaultError("bad_argument", 422, "나이는 0~130 사이의 정수로 입력해 주세요.")
+            value = str(int(value))
+        await _put_item(pool, key, user_id, field, "profile", label, {field: value}, [field], None)
