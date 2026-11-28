@@ -378,6 +378,16 @@ def test_user_name_in_input(client, fake_stt, fake_ask):
     assert fake_stt.user_name == "김민수"  # STT 문맥에도 간다
 
 
+def test_bad_user_name_is_dropped(client, fake_stt, fake_ask):
+    fake_stt.on_finish = [Sentence("내일 회의 있어요", 0, 900, "1")]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws, user_name="가" * 21)
+        ws.send_json({"type": "stop"})
+        ws.receive_json()
+        expect_close(ws, 1000)
+    assert fake_stt.user_name is None and "유저 이름: 모름" in fake_ask.inputs[0]
+
+
 def test_location_move_detects(client, fake_stt, fake_ask):
     fake_stt.emit = [(FRAME, Sentence("이제 출발하자", 0, 900, "1"))]
     fake_ask.replies = [no_change(kind="state", what="출발 준비", evidence=[1])]

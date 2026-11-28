@@ -523,6 +523,7 @@ def test_name_is_escaped_and_optional():
     assert not Detector(None).named("민수야")
     assert not Detector(".*").named("아무 말이나 씨")  # 자유 입력을 정규식으로 읽지 않는다
     assert Detector("민수").named("민수야") and not Detector("민수").named("민수, 이거 봐")  # 성 없이 넣은 이름은 토씨가 있어야
+    assert Detector("남궁민수").named("남궁민수 님") and not Detector("남궁민수").named("궁민수야")  # 4자는 성을 떼지 않는다
 
 
 def test_input_marks_name_call_and_user_speaker():
@@ -542,4 +543,11 @@ def test_user_speaker_needs_another_speaker_soon():
     assert d.user_speaker is None
     d.add(T0 + timedelta(seconds=5), T0 + timedelta(seconds=6), "3", "민수 씨?")
     d.add(T0 + timedelta(seconds=7 + detect.NAME_REPLY_S), T0 + timedelta(seconds=8 + detect.NAME_REPLY_S), "1", "점심 뭐 먹지")
+    assert d.user_speaker is None
+
+
+def test_user_speaker_needs_known_caller():
+    d = Detector("김민수")
+    d.add(T0, T0 + timedelta(seconds=2), None, "민수 씨, 잠깐만요.")
+    d.add(T0 + timedelta(seconds=3), T0 + timedelta(seconds=4), "1", "이거 보세요.")  # 부른 사람과 같은 사람일 수 있다
     assert d.user_speaker is None

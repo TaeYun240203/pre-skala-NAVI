@@ -177,8 +177,8 @@ def name_pattern(name: str | None) -> re.Pattern | None:
     토씨 뒤에 글자가 붙으면 부른 말이 아니다("민수 씨가", "민수야말로"). 토씨 없는 이름은 성까지 다 말했을 때만 맞는다."""
     if not name:
         return None
-    # ponytail: 한글 3~4자 이름만 첫 글자를 성으로 보고 뗀다. 두 글자 성·영문 이름은 전체 이름으로만 찾는다
-    given = name[1:] if re.fullmatch(r"[가-힣]{3,4}", name) else None
+    # ponytail: 한글 3자 이름만 첫 글자를 성으로 보고 뗀다. 4자(두 글자 성일 수 있다)·영문 이름은 전체 이름으로만 찾는다
+    given = name[1:] if re.fullmatch(r"[가-힣]{3}", name) else None
     names = "|".join(re.escape(n) for n in (name, given) if n)
     bare = rf"|{re.escape(name)}(?=\s*(?:[,.!?]|$))" if given else ""
     return re.compile(rf"(?<![가-힣A-Za-z])(?:(?:{names})(?:[야아]|\s*(?:씨|님)){bare})(?![가-힣A-Za-z])")
@@ -346,7 +346,8 @@ class Detector:
             heard: float | None = None) -> None:
         if speaker and self.sentences and self.named(self.sentences[-1][4]):
             _, _, called_at, caller, _, _ = self.sentences[-1]
-            if caller != speaker and (start - called_at).total_seconds() <= NAME_REPLY_S:
+            # ponytail: 유저의 짧은 답("응.")은 거르개에 걸려 여기 오지 않는다. 그 뒤에 끼어든 제3자를 유저로 볼 수 있다
+            if caller and caller != speaker and (start - called_at).total_seconds() <= NAME_REPLY_S:
                 self.user_speaker = speaker
         self.sentences.append((len(self.sentences) + 1, start, end, speaker, text, stt_ms))
         self.heard = heard
