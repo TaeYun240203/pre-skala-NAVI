@@ -11,6 +11,7 @@ def create_pool(database_url: str) -> AsyncConnectionPool:
         min_size=1,
         max_size=5,
         kwargs={"row_factory": dict_row},
+        check=AsyncConnectionPool.check_connection,
     )
 
 
