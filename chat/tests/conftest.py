@@ -11,7 +11,8 @@ PROTOCOL_VERSION = "2026-07-28"
 
 if not os.environ.get("DATABASE_URL"):
     os.environ["DATABASE_URL"] = LOCAL_DATABASE_URL
-os.environ.pop("HARNESS_TRIGGER_URL", None)
+os.environ["HARNESS_TRIGGER_URL"] = ""
+os.environ["BACKEND_URL"] = ""
 os.environ.pop("APP_TOKEN", None)
 
 

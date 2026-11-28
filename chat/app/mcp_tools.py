@@ -9,6 +9,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from app import messages, state
+from app.auth import valid_user_id
 from app.messages import RuleError
 from app.realtime import deliver
 from app.timeutil import format_at
@@ -54,21 +55,19 @@ def _failure(code: str, message: str) -> CallToolResult:
 def _user_id(ctx: Context) -> str | None:
     headers = ctx.headers
     value = headers.get("x-user-id") if headers is not None else None
-    if value is None or not value.strip():
-        return None
-    return value
+    return value if valid_user_id(value) else None
 
 
-MISSING_USER = ("missing_user", "요청에 X-User-Id 헤더가 없다")
+MISSING_USER = ("missing_user", "요청에 u_1 꼴의 X-User-Id 헤더가 없다")
 INTERNAL = ("internal", "채팅 서버에서 처리하지 못했다. 잠시 뒤 다시 부른다")
 
 
 @mcp.tool(
     description=(
         "유저의 채팅 화면에 mr.skala의 메시지 하나를 보낸다. 유저에게 보이는 것은 이 도구로 보낸 "
-        "글과 버튼뿐이므로, 유저에게 할 말은 모두 이 도구로 보낸다. 버튼은 가장 최근 메시지의 "
-        "것만 눌린다. 새 메시지를 보내면 앞 메시지의 버튼은 더 이상 눌리지 않으니, 유저에게 고르게 "
-        "할 물음은 한 메시지에 모은다."
+        "글과 버튼뿐이므로, 유저에게 할 말은 모두 이 도구로 보낸다. 버튼은 가장 최근에 보낸 "
+        "mr.skala 메시지의 것만 눌린다. 새 메시지를 보내면 앞 메시지의 버튼은 더 이상 눌리지 않으니, "
+        "유저에게 고르게 할 물음은 한 메시지에 모은다."
     )
 )
 async def send_chat(

@@ -23,11 +23,11 @@ def test_r1_sequential_ids(client):
 
 
 def test_r2_ids_per_user(client):
-    ids = {"u_a": [], "u_b": []}
+    ids = {"u_3": [], "u_4": []}
     for n in range(3):
         for user, collected in ids.items():
             collected.append(send(client, user, f"글 {n}", f"{user}-{n}").json()["message"]["id"])
-    assert ids == {"u_a": [1, 2, 3], "u_b": [1, 2, 3]}
+    assert ids == {"u_3": [1, 2, 3], "u_4": [1, 2, 3]}
 
 
 def test_r3_concurrent_ids(client):
@@ -50,10 +50,10 @@ def test_r5_dedupe_conflict(client):
 
 
 def test_r6_dedupe_key_per_user(client):
-    assert not say(client, "u_a", "안녕", dedupe_key="k")["isError"]
-    assert not say(client, "u_b", "안녕", dedupe_key="k")["isError"]
-    assert len(history(client, "u_a")) == 1
-    assert len(history(client, "u_b")) == 1
+    assert not say(client, "u_3", "안녕", dedupe_key="k")["isError"]
+    assert not say(client, "u_4", "안녕", dedupe_key="k")["isError"]
+    assert len(history(client, "u_3")) == 1
+    assert len(history(client, "u_4")) == 1
 
 
 def test_r7_press_latest_button(client):

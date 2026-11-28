@@ -15,7 +15,7 @@ def test_s1_user_header_required(client):
 
 
 def test_s2_ready_last_id(client):
-    with open_stream(client, "u_empty") as ws:
+    with open_stream(client, "u_9") as ws:
         assert ws.receive_json() == {"type": "ready", "last_id": 0}
     for n in range(3):
         send(client, "u_1", f"글 {n}", f"c{n}")
@@ -40,10 +40,10 @@ def test_s4_every_connection(client):
 
 
 def test_s5_other_user_not_delivered(client):
-    with open_stream(client, "u_a") as ws:
+    with open_stream(client, "u_3") as ws:
         ws.receive_json()
-        send(client, "u_b", "남의 글", "b1")
-        mine = send(client, "u_a", "내 글", "a1").json()["message"]
+        send(client, "u_4", "남의 글", "b1")
+        mine = send(client, "u_3", "내 글", "a1").json()["message"]
         assert ws.receive_json()["message"] == mine
 
 

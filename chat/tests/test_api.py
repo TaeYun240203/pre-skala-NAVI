@@ -1,11 +1,13 @@
 import dataclasses
 import re
 
+import httpx
 import pytest
 from conftest import mcp_call, send
 from starlette.websockets import WebSocketDisconnect
 
 from app import state
+from app.config import load_settings
 
 AT_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+09:00$")
 APP_KEYS = {"id", "role", "kind", "source", "reply_to", "text", "buttons", "notify", "at"}
@@ -94,8 +96,8 @@ def test_a9_limit_clamped(client):
 
 
 def test_a10_users_separated(client):
-    send(client, "u_a", "안녕", "c1")
-    assert read_ids(client, "u_b") == []
+    send(client, "u_3", "안녕", "c1")
+    assert read_ids(client, "u_4") == []
 
 
 def test_a11_dead_button(client):
@@ -121,4 +123,67 @@ def test_a13_app_token(client, monkeypatch):
     assert client.get(url, headers=right).status_code == 200
     assert client.get("/chat/health").status_code == 200
     with pytest.raises(WebSocketDisconnect), client.websocket_connect("/chat/v1/stream", headers=wrong):
+        pass
+
+
+def test_a14_user_id_format(client):
+    for user_id in ("user1", "u_0", "u_1 ", "u_x"):
+        assert client.get("/chat/v1/messages", headers={"X-User-Id": user_id}).status_code == 400
+
+
+def test_a15_default_addresses(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://example/db")
+    monkeypatch.delenv("HARNESS_TRIGGER_URL", raising=False)
+    monkeypatch.delenv("BACKEND_URL", raising=False)
+    settings = load_settings()
+    assert settings.harness_trigger_url == "http://harness/harness/v1/triggers"
+    assert settings.backend_url == "http://account"
+    monkeypatch.setenv("HARNESS_TRIGGER_URL", "")
+    monkeypatch.setenv("BACKEND_URL", "")
+    settings = load_settings()
+    assert settings.harness_trigger_url is None
+    assert settings.backend_url is None
+
+
+@pytest.fixture
+def account(client, monkeypatch):
+    seen = []
+
+    def answer(request):
+        seen.append(request)
+        token = request.headers.get("authorization")
+        if token == "Bearer good":
+            return httpx.Response(200, json={"user_id": "u_7", "name": "시험"})
+        if token == "Bearer down":
+            return httpx.Response(500)
+        return httpx.Response(401, json={"detail": "로그인이 필요합니다."})
+
+    monkeypatch.setattr(
+        state, "settings", dataclasses.replace(state.settings, backend_url="http://account.test")
+    )
+    monkeypatch.setattr(state, "http", httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+    return seen
+
+
+def test_a16_access_token_names_user(client, account):
+    headers = {"Authorization": "Bearer good", "X-User-Id": "u_1"}
+    response = client.post(
+        "/chat/v1/messages", headers=headers, json={"text": "안녕", "client_id": "c1"}
+    )
+    assert response.status_code == 201
+    assert str(account[0].url) == "http://account.test/api/me"
+    assert mcp_call(client, "u_7", "read_chat", {})["structuredContent"]["messages"][0]["text"] == "안녕"
+    assert mcp_call(client, "u_1", "read_chat", {})["structuredContent"]["messages"] == []
+    with client.websocket_connect("/chat/v1/stream", headers=headers) as ws:
+        assert ws.receive_json() == {"type": "ready", "last_id": 1}
+
+
+def test_a17_access_token_refused(client, account):
+    url = "/chat/v1/messages"
+    assert client.get(url, headers={"X-User-Id": "u_1"}).status_code == 401
+    assert client.get(url, headers={"Authorization": "Bearer bad"}).status_code == 401
+    assert client.get(url, headers={"Authorization": "Bearer down"}).status_code == 503
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+        "/chat/v1/stream", headers={"Authorization": "Bearer bad"}
+    ):
         pass

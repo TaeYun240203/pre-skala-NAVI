@@ -1,5 +1,3 @@
-import hmac
-
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -9,9 +7,9 @@ from fastapi import (
     WebSocket,
 )
 from fastapi.responses import JSONResponse
-from starlette.requests import HTTPConnection
 
 from app import messages, state
+from app.auth import current_user_id
 from app.messages import RuleError
 from app.realtime import deliver
 from app.trigger import schedule_trigger
@@ -30,18 +28,6 @@ STATUS_BY_CODE = {
 @router.get("/health")
 async def health():
     return {"status": "ok"}
-
-
-def current_user_id(connection: HTTPConnection) -> str:
-    token = state.settings.app_token
-    if token is not None:
-        given = connection.headers.get("x-app-token")
-        if given is None or not hmac.compare_digest(given.encode(), token.encode()):
-            raise HTTPException(401, "X-App-Token 값이 빠졌거나 맞지 않는다")
-    user_id = connection.headers.get("x-user-id")
-    if user_id is None or not user_id.strip():
-        raise HTTPException(400, "X-User-Id 헤더에 유저 아이디가 있어야 한다")
-    return user_id
 
 
 def _query_int(request: Request, name: str) -> int | None:
@@ -99,9 +85,9 @@ async def post_message(
 @router.websocket("/v1/stream")
 async def stream(websocket: WebSocket):
     try:
-        user_id = current_user_id(websocket)
-    except HTTPException:
-        await websocket.close(code=1008)
+        user_id = await current_user_id(websocket)
+    except HTTPException as err:
+        await websocket.close(code=1011 if err.status_code >= 500 else 1008)
         return
     await websocket.accept()
     state.hub.add(user_id, websocket)

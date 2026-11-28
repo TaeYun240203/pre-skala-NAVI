@@ -1,6 +1,7 @@
 import logging
 from contextlib import asynccontextmanager
 
+import httpx
 from fastapi import FastAPI
 
 from app import state
@@ -20,12 +21,15 @@ async def lifespan(app: FastAPI):
         logger.warning("APP_TOKEN이 없다. X-App-Token을 확인하지 않고 뜬다")
     state.pool = create_pool(state.settings.database_url)
     await state.pool.open()
+    http = httpx.AsyncClient(trust_env=False)
+    state.http = http
     try:
         await init_schema(state.pool)
         state.hub = Hub()
         async with mcp.session_manager.run():
             yield
     finally:
+        await http.aclose()
         await state.pool.close()
 
 

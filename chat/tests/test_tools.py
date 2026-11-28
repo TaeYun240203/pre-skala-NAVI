@@ -1,8 +1,11 @@
 import json
 import re
-import time
+from datetime import timedelta
 
 from conftest import mcp_call, mcp_list, mcp_request, send
+
+from app import messages
+from app.timeutil import now
 
 AT_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+09:00$")
 
@@ -48,8 +51,9 @@ def test_t2_send_chat(client):
 
 def test_t3_missing_user(client):
     for name in ("send_chat", "read_chat"):
-        result = mcp_call(client, None, name, {"text": "안녕"} if name == "send_chat" else {})
-        assert error_text(result).startswith("missing_user:")
+        for user_id in (None, "", "user1", "u_0"):
+            result = mcp_call(client, user_id, name, {"text": "안녕"} if name == "send_chat" else {})
+            assert error_text(result).startswith("missing_user:")
 
 
 def test_t4_argument_errors(client):
@@ -89,13 +93,15 @@ def test_t7_read_chat_default(client):
     assert all("buttons" not in message for message in messages)
 
 
-def test_t8_read_chat_conditions(client):
+def test_t8_read_chat_conditions(client, monkeypatch):
+    start = now()
+    ticks = iter(range(100))
+    monkeypatch.setattr(messages, "now", lambda: start + timedelta(seconds=next(ticks)))
     texts = ["apple pie", "banana", "apple juice", "cherry", "green apple"]
     ats = []
     for n, text in enumerate(texts):
         kind = "proactive" if n % 2 == 0 else "reply"
         ats.append(say(client, "u_1", {"text": text, "kind": kind})["structuredContent"]["at"])
-        time.sleep(0.006)
     assert read_ids(client, "u_1", {"query": "APPLE"}) == [1, 3, 5]
     assert read_ids(client, "u_1", {"query": "app\x00le"}) == []
     assert read_ids(client, "u_1", {"kind": "proactive"}) == [1, 3, 5]
