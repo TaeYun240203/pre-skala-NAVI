@@ -134,3 +134,15 @@ def test_s10_tools_reprovision_workspace_only(client, supervisor, provisioning):
     assert local["isError"] is True and len(supervisor.calls) == 1
     result = mcp_call(client, "u_1", "computer_shell", {"target": "workspace", "command": "ls"})
     assert not result.get("isError") and len(supervisor.calls) == 2
+
+
+def test_s11_status_reprovisions_from_remembered_token(client, supervisor, provisioning):
+    result = mcp_call(client, "u_1", "computer_status", {})
+    assert result["structuredContent"]["workspace"]["connected"] is False
+    assert supervisor.calls == []
+    assert seat(client).status_code == 200
+    connect_after_seat(supervisor)
+    result = mcp_call(client, "u_1", "computer_status", {})
+    workspace = result["structuredContent"]["workspace"]
+    assert workspace == {"connected": True, "width": 1280, "height": 800}
+    assert [call["body"]["access_token"] for call in supervisor.calls] == ["good", "good"]

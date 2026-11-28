@@ -121,7 +121,10 @@ async def _execute(user_id, target, tool, args, result_model):
 @mcp.tool(description="Mac과 워크스페이스의 연결 여부 및 모델 화면의 너비와 높이를 확인합니다.")
 async def computer_status(ctx: Context) -> Annotated[CallToolResult, StatusResult]:
     try:
-        return _success(StatusResult.model_validate(state.hub.status(_user(ctx))))
+        user_id = _user(ctx)
+        if state.hub.get(user_id, "workspace") is None:
+            await state.seats.ensure_remembered(user_id)
+        return _success(StatusResult.model_validate(state.hub.status(user_id)))
     except CallError as exc:
         return _failure(exc)
     except Exception as exc:
