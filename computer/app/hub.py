@@ -44,13 +44,29 @@ class Hub:
     def __init__(self):
         self._connections = {}
         self._ids = count(1)
+        self._watchers = {}
 
     def add(self, conn):
         key = (conn.user_id, conn.target)
         if key in self._connections:
             return False
         self._connections[key] = conn
+        for event in self._watchers.pop(key, ()):
+            event.set()
         return True
+
+    def watch(self, user_id, target):
+        event = asyncio.Event()
+        self._watchers.setdefault((user_id, target), set()).add(event)
+        return event
+
+    def unwatch(self, user_id, target, event):
+        key = (user_id, target)
+        events = self._watchers.get(key)
+        if events is not None:
+            events.discard(event)
+            if not events:
+                del self._watchers[key]
 
     def remove(self, conn):
         key = (conn.user_id, conn.target)

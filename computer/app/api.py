@@ -29,7 +29,7 @@ async def browse(request: Request):
     except (ValueError, RecursionError) as exc:
         raise HTTPException(422, "bad_argument: JSON 본문을 읽을 수 없습니다.") from exc
     hub = state.hub
-    if hub.get(user_id, "workspace") is None:
+    if hub.get(user_id, "workspace") is None and not await state.seats.ensure_remembered(user_id):
         raise HTTPException(503, f"not_connected: {NOT_CONNECTED}")
     try:
         reply = await hub.call(user_id, "workspace", "browse", args, deadline_for("browse", "workspace", args))

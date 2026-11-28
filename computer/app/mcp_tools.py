@@ -94,6 +94,8 @@ def _terminal(user_id, method, value):
 async def _execute(user_id, target, tool, args, result_model):
     hub = state.hub
     conn = hub.get(user_id, target)
+    if conn is None and target == "workspace" and await state.seats.ensure_remembered(user_id):
+        conn = hub.get(user_id, target)
     if conn is None:
         raise CallError("not_connected", NOT_CONNECTED)
     if tool == "input":

@@ -8,6 +8,7 @@ from app import api, connect, state, viewer
 from app.config import load_settings
 from app.hub import Hub
 from app.mcp_tools import build_mcp_app, mcp
+from app.seats import Seats
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,7 @@ def create_app():
             logger.warning("APP_TOKEN 설정이 비어 있어 앱 토큰 검사를 사용하지 않습니다.")
         state.hub = Hub()
         state.viewer = viewer.Viewer()
+        state.seats = Seats()
         async with httpx.AsyncClient(timeout=5) as http, session_manager.run():
             state.http = http
             yield

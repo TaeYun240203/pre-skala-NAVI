@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from app import state
 from app.auth import AuthError, user_for_token
 from app.connect import reject
+from app.seats import SeatError
 
 router = APIRouter()
 STREAM_WAIT_S = 10
@@ -109,8 +110,7 @@ class TerminalFeed:
         self._subscribers.discard(queue)
 
 
-@router.post("/workspace/v1/tickets")
-async def issue_ticket(request: Request):
+async def _confirmed_user(request):
     user_id = request.headers.get("X-User-Id", "")
     if not user_id.strip():
         raise HTTPException(400, "X-User-Id 헤더를 보내 주세요.")
@@ -127,6 +127,23 @@ async def issue_ticket(request: Request):
         raise HTTPException(503, "현재 로그인 정보를 확인할 수 없습니다.") from exc
     if confirmed_user != user_id:
         raise HTTPException(401, "로그인한 사용자와 요청한 사용자가 일치하지 않습니다.")
+    authorization = request.headers["Authorization"]
+    state.seats.remember(user_id, authorization)
+    return user_id, authorization
+
+
+@router.post("/workspace/v1/seat")
+async def request_seat(request: Request):
+    user_id, authorization = await _confirmed_user(request)
+    try:
+        return {"status": await state.seats.provision(user_id, authorization)}
+    except SeatError as exc:
+        raise HTTPException(503, exc.code) from exc
+
+
+@router.post("/workspace/v1/tickets")
+async def issue_ticket(request: Request):
+    user_id, authorization = await _confirmed_user(request)
     try:
         body = await request.json()
     except (ValueError, RecursionError) as exc:
@@ -135,7 +152,14 @@ async def issue_ticket(request: Request):
     if purpose not in ("screen", "terminal"):
         raise HTTPException(422, "for에는 screen 또는 terminal을 넣어 주세요.")
     if state.hub.get(user_id, "workspace") is None:
-        raise HTTPException(404, "이 사용자의 워크스페이스가 연결되어 있지 않습니다.")
+        if not state.seats.can_start():
+            raise HTTPException(404, "이 사용자의 워크스페이스가 연결되어 있지 않습니다.")
+        try:
+            connected = await state.seats.ensure(user_id, authorization)
+        except SeatError as exc:
+            raise HTTPException(503, exc.code) from exc
+        if not connected:
+            raise HTTPException(503, "workspace_starting")
     return state.viewer.issue(user_id, purpose)
 
 

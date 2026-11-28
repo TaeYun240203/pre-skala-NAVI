@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 from contextlib import contextmanager
 
@@ -12,6 +13,28 @@ from app.hub import Conn
 from app.main import create_app
 
 INTERNAL_TOKEN = "internal-key"
+SUPERVISOR_URL = "http://workspace.test"
+
+
+class FakeSupervisor:
+    def __init__(self):
+        self.calls = []
+        self.status = 201
+        self.body = {"seat": 1, "status": "created"}
+        self.down = False
+        self.on_seat = None
+
+    async def handle(self, request):
+        self.calls.append({
+            "path": request.url.path,
+            "provision_token": request.headers.get("X-Provision-Token"),
+            "body": json.loads(request.content),
+        })
+        if self.down:
+            raise httpx.ConnectError("supervisor down", request=request)
+        if self.on_seat is not None:
+            self.on_seat()
+        return httpx.Response(self.status, json=self.body)
 
 
 @pytest.fixture
@@ -25,12 +48,22 @@ def fake_backend_calls():
 
 
 @pytest.fixture
-def client(monkeypatch, fake_backend_calls):
+def supervisor():
+    return FakeSupervisor()
+
+
+@pytest.fixture
+def client(monkeypatch, fake_backend_calls, supervisor):
     monkeypatch.setenv("BACKEND_URL", "http://backend.test")
+    monkeypatch.setenv("WORKSPACE_SUPERVISOR_URL", SUPERVISOR_URL)
+    monkeypatch.delenv("WORKSPACE_PROVISION_TOKEN", raising=False)
+    monkeypatch.delenv("WORKSPACE_START_WAIT_S", raising=False)
     monkeypatch.setenv("APP_TOKEN", "viewer-test")
     monkeypatch.setenv("INTERNAL_TOKEN", INTERNAL_TOKEN)
 
-    def handle(request):
+    async def handle(request):
+        if request.url.host == "workspace.test":
+            return await supervisor.handle(request)
         authorization = request.headers.get("Authorization")
         fake_backend_calls.append(authorization)
         if authorization in ("Bearer good", "Bearer good2"):
