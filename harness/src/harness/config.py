@@ -33,6 +33,11 @@ class Settings(BaseModel):
     max_steps: int = Field(default=12, gt=0)
     turn_timeout_s: float = Field(default=120, gt=0)
     max_tokens: int = Field(default=4096, gt=0)
+    kis_app_key: str | None = Field(default=None, repr=False)
+    kis_app_secret: str | None = Field(default=None, repr=False)
+    kis_env: Literal["real", "mock"] = "real"
+    stock_check_time: str = Field(default="15:35", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    stock_drop_pct: float = Field(default=0.0, ge=0, allow_inf_nan=False)
 
     @classmethod
     def from_env(cls) -> "Settings":

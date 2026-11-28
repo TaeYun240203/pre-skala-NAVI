@@ -41,6 +41,23 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 | `HARNESS_TURN_TIMEOUT_S` | `120` | 한 턴의 제한 시간(초) |
 | `HARNESS_MAX_TOKENS` | `4096` | 모델 응답 한 번의 최대 토큰 |
 | `HARNESS_PORT` | `8000` | 설정에 남는 포트 값. 이미지는 항상 8000번으로 띄운다 |
+| `HARNESS_KIS_APP_KEY` | 없음 | 한국투자증권 Open API 앱키. 앱키와 앱시크릿이 다 있으면 주가를 KIS로, 하나라도 없으면 키가 필요 없는 다음 금융으로 조회한다 |
+| `HARNESS_KIS_APP_SECRET` | 없음 | KIS 앱시크릿. 앱키와 같은 실전/모의 환경의 키를 쓴다 |
+| `HARNESS_KIS_ENV` | `real` | `real`은 실전(`openapi.koreainvestment.com:9443`), `mock`은 모의투자(`openapivts.koreainvestment.com:29443`) |
+| `HARNESS_STOCK_CHECK_TIME` | `15:35` | 평일 주가 확인 시각 (`HH:MM`, +09:00). 새로 만드는 관심 종목 예약에 적용된다 |
+| `HARNESS_STOCK_DROP_PCT` | `0.0` | 전일 종가 대비 하락률 기준(%). 현재가가 전일 종가보다 낮고 하락률이 이 값 이상일 때만 알린다 |
+
+## 들은 종목의 주가 알림
+
+먼저 `harness/`에서 `DATABASE_URL=postgresql://... .venv/bin/python dev/load_stock_master.py`를 실행한다. `HARNESS_DATABASE_URL`도 받으며 둘 다 있으면 이 값이 우선이다. KIS 공식 [KOSPI](https://github.com/koreainvestment/open-trading-api/blob/main/stocks_info/kis_kospi_code_mst.py)·[KOSDAQ](https://github.com/koreainvestment/open-trading-api/blob/main/stocks_info/kis_kosdaq_code_mst.py) 종목 마스터 ZIP을 내려받아 CP949 고정폭 이름·코드를 읽고 `harness.stock_master`에 갱신한다. 키는 필요 없다. 종목 이름 변경·신규 상장을 반영하려면 다시 실행한다.
+
+AOM의 `interest` 이벤트에서 들은 상장 회사 이름을 `stock_watch`로 저장하면 유저·종목마다 평일 예약 하나를 만든다. 이름이 여러 종목과 맞으면 저장하지 않고 후보를 돌려주며, 모델은 버튼으로 종목을 확인한다. 예약 턴은 `stock_check`가 `should_alert=true`를 돌려줄 때만 `notify_text`를 그대로 `send_chat(notify="alert")` 한 번으로 보낸다. 알림 한 개 안에 종목명, 가격, 전일 종가 대비 하락률, 시세 시각이 들어간다. 하루·유저·종목마다 한 번 기록하며 같은 트리거 재실행에는 같은 시세를 돌려준다.
+
+키가 없을 때 쓰는 다음 금융(`https://finance.daum.net/api/quotes/A<코드>`)은 공개 문서가 없는 웹 API라 예고 없이 바뀌거나 막힐 수 있다. `Referer: https://finance.daum.net/` 헤더가 없으면 403을 준다. `tradePrice`와 `tradeTime`은 20:00까지 이어지는 넥스트레이드 시간외 거래를 포함하므로, 가격은 정규장 가격인 `regularTradePrice`, 전일 종가는 `prevClosingPrice`, 시세 시각은 `tradeDate`·`tradeTime`과 그날 15:30 중 이른 쪽을 쓴다. 15:30이 지났는데 `regularTradePrice`가 없으면 보내지 않는다. `.venv/bin/python dev/daum_smoke.py --code 005930`으로 실제 조회를 확인한다(DB·키 필요 없음).
+
+KIS의 [현재가](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_price/chk_inquire_price.py)에는 체결 시각이 없고 `stck_sdpr`는 전일 종가가 아닌 기준가다. [당일분봉](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_time_itemchartprice/chk_inquire_time_itemchartprice.py)의 `stck_prdy_clpr`, `stck_bsop_date`, `stck_cntg_hour`로 전일 종가와 실제 시세 분을 확인한다. 요청 시각을 시세 시각으로 꾸미지 않는다. 현재가와 최신 분봉 가격이 다르거나 조회가 실패하면 보내지 않는다. 15:30 이후 분봉은 `HH:MM 종가`, 그 전은 `HH:MM 기준`으로 표시한다. 휴장일의 지난 영업일 시세도 알리지 않는다. 평일 예약은 공휴일 달력을 따로 갖지 않는다.
+
+키가 있는 환경에서 `DATABASE_URL=postgresql://... HARNESS_KIS_APP_KEY=... HARNESS_KIS_APP_SECRET=... .venv/bin/python dev/kis_smoke.py --code 005930`로 실제 조회를 확인한다. 모의 키라면 `HARNESS_KIS_ENV=mock`을 붙인다. `PASS` / `FAIL <이유>` / `SKIP no HARNESS_KIS_APP_KEY`를 출력하며 비밀값은 출력하지 않는다. 토큰은 환경·키별로 메모리와 `harness.kis_tokens`에 만료까지 보관해 재시작마다 재발급하지 않는다. 이 표에는 접근 토큰이 있으므로 DB 접근 권한을 비밀값과 같은 수준으로 제한한다.
 
 ## 비밀값과 설정 출처
 

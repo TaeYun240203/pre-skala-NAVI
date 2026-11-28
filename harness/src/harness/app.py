@@ -28,7 +28,8 @@ from harness.turn import CHAT_SERVER, make_run_turn, now_kst
 log = logging.getLogger("harness.app")
 
 # In-process tool modules: each may expose `register(registry, *, pool, settings, clock)`.
-TOOL_MODULES = ("harness.scheduler", "harness.adapters.aom", "harness.memory_tools", "harness.adapters.maps")
+TOOL_MODULES = ("harness.scheduler", "harness.adapters.aom", "harness.memory_tools", "harness.adapters.maps",
+                "harness.stock_tools")
 TEST_BLOCK_TOOL = "test_block"
 
 
