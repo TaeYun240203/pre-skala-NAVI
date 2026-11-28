@@ -140,7 +140,7 @@ def parse_coords(text: str) -> Place | None:
 
 async def station_search(client: httpx.AsyncClient, keys: Keys, query: str, near: Place | None) -> Place | None:
     name = query.strip().removesuffix("역").strip() or query.strip()
-    params = {"stationName": name, "stationClass": "2", "displayCnt": "5", "startNO": "1", "apiKey": keys.odsay}
+    params = {"stationName": name, "stationClass": "2", "apiKey": keys.odsay}
     if near:
         params["myLocation"] = f"{near.lng}:{near.lat}"
     stations = odsay_check(await get_json(client, "ODsay searchStation", f"{ODSAY}/searchStation", params)).get("station") or []
