@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from urllib.parse import urlencode
@@ -12,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .google_access import GoogleAccess, GoogleFailure
 from .harness import harness
+from .mail_watch import MailWatch
 from .settings import ROOT, load_local_settings
 from .slack_access import SlackAccess, SlackFailure
 from .storage import Store, public_account, sessions, token_digest, users
@@ -67,7 +70,19 @@ def create_app():
         try:
             store.prepare()
             async with mcp.session_manager.run():
-                yield
+                watch = MailWatch(store, google, env)
+                stop = asyncio.Event()
+                task = None
+                if not watch.token:
+                    logging.getLogger(__name__).warning("mail poller disabled: INTERNAL_TOKEN is empty")
+                elif watch.seconds > 0:
+                    task = asyncio.create_task(watch.run(stop), name="mail-poller")
+                try:
+                    yield
+                finally:
+                    stop.set()
+                    if task is not None:
+                        await task
         finally:
             store.engine.dispose()
 

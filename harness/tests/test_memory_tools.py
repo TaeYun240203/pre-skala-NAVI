@@ -113,6 +113,17 @@ async def test_search_is_per_user(pool, tools) -> None:
     assert as_u3.data == {"memories": []}
 
 
+async def test_mail_memory_uses_received_at(tools) -> None:
+    # Given a mail-anchored turn and the real memory store.
+    body = {"type": "mail", "message_id": "mail-1", "received_at": "2026-11-29T02:15:41.000+09:00"}
+    # When the model remembers a fact from that mail.
+    result = await tools["memory_add"].handler(ctx(body), {"text": "Reply due today"})
+    # Then both ends of the memory's time span use the received timestamp.
+    assert not result.is_error
+    assert result.data["trigger_id"] == "t_1"
+    assert (result.data["when_start"], result.data["when_end"]) == (body["received_at"], body["received_at"])
+
+
 async def test_model_cannot_choose_user(pool, embedder) -> None:
     registry = registered(pool, embedder=embedder)
     await registry.dispatch(await open_turn(pool, "u_1"), "memory_add", {"text": "u_1 fact", "user_id": "u_2"})

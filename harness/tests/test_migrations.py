@@ -1,6 +1,7 @@
 """Startup migrations: every migrations/*.sql, in order, idempotent, with or without pgvector."""
 
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import asyncpg
 import pytest
@@ -52,3 +53,29 @@ async def test_all_migrations_apply_and_are_idempotent(scratch: asyncpg.Connecti
     assert await harness_tables(scratch) == CORE | ({"memory"} if vector else set())
     if vector:
         assert await scratch.fetchval("SELECT count(*) FROM harness.memory") == 1
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["fresh", "old-check"])
+async def test_mail_migration_applies_and_replays_with_existing_mail(scratch, legacy):
+    # Given an empty schema or the original CHECK that rejects mail.
+    if legacy:
+        initial = Path(store.__file__).with_name("migrations") / "001_init.sql"
+        await scratch.execute(initial.read_text())
+        await store.admit_trigger(scratch, "u_1", "chat", "1", {})
+        with pytest.raises(asyncpg.CheckViolationError):
+            async with scratch.transaction():
+                await store.admit_trigger(scratch, "u_1", "mail", "m1", {})
+    # When startup applies all migrations, stores mail, and replays the migrations at restart.
+    await store.migrate(scratch)
+    trigger_id, duplicate = await store.admit_trigger(scratch, "u_1", "mail", "m1", {})
+    await store.migrate(scratch)
+    await store.migrate(scratch)
+    # Then the mail row survives and the final CHECK is validated, not merely skipped.
+    assert not duplicate
+    assert await scratch.fetchval("SELECT type FROM harness.triggers WHERE trigger_id=$1", trigger_id) == "mail"
+    assert await scratch.fetchval(
+        "SELECT convalidated FROM pg_constraint WHERE conrelid='harness.triggers'::regclass AND conname='triggers_type_check'"
+    ) is True
+    with pytest.raises(asyncpg.CheckViolationError):
+        async with scratch.transaction():
+            await store.admit_trigger(scratch, "u_1", "unknown", "x", {})

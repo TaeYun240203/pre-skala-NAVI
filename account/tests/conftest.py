@@ -18,6 +18,11 @@ def google_reply(body=None, status=200):
     return response
 
 
+@pytest.fixture(autouse=True)
+def disable_mail_polling(monkeypatch):
+    monkeypatch.setenv("MAIL_POLL_SECONDS", "0")
+
+
 @pytest.fixture
 def google_backend(monkeypatch, tmp_path):
     database = "sqlite:///" + str(tmp_path / "writes.db")
