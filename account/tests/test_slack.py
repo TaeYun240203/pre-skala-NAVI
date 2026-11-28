@@ -13,7 +13,7 @@ from service import slack_access
 from service.main import create_app
 from service.storage import Store, slack_connections
 
-REDIRECT_URI = "https://app.example.org/oauth/slack"
+REDIRECT_URI = "https://app.example.org/api/integrations/slack/callback"
 PUBLIC_CHANNEL = {
     "id": "CPUBLIC",
     "name": "general",
@@ -121,6 +121,13 @@ def test_slack_connection_is_session_bound_and_single_use(service, monkeypatch):
     other, _ = sign_in(client, "Second")
     assert client.post("/api/integrations/slack/authorize").status_code == 401
     payload = start(client, auth)
+    payload["code"] = "one+time&code=1"
+    callback = client.get(REDIRECT_URI, params=payload, follow_redirects=False)
+    assert callback.status_code == 302
+    target = urlsplit(callback.headers["Location"])
+    assert target._replace(query="").geturl() == "mrskala://slack/callback"
+    assert parse_qs(target.query) == {key: [value] for key, value in payload.items()}
+    assert events == []
     route = "/api/integrations/slack"
     assert client.post(route, headers=other, json=payload).status_code == 400
     assert events == []
@@ -136,7 +143,7 @@ def test_slack_connection_is_session_bound_and_single_use(service, monkeypatch):
     }
     assert created.json()["google"]["connected"] is False
     assert client.post(route, headers=auth, json=payload).status_code == 400
-    assert events == ["one-time-code"]
+    assert events == ["one+time&code=1"]
     assert not client.get("/api/integrations", headers=other).json()["slack"][
         "connected"
     ]
@@ -154,6 +161,29 @@ def test_slack_connection_is_session_bound_and_single_use(service, monkeypatch):
         assert b"test-access" not in created.content
     finally:
         store.engine.dispose()
+
+
+@pytest.mark.parametrize("state", [None, "returned-state"])
+def test_slack_callback_forwards_denial_to_app(service, state):
+    client, _ = service
+    params = {"error": "access_denied"}
+    if state is not None:
+        params["state"] = state
+    response = client.get(
+        REDIRECT_URI, params={**params, "extra": "ignored"}, follow_redirects=False
+    )
+    assert response.status_code == 302
+    target = urlsplit(response.headers["Location"])
+    assert target._replace(query="").geturl() == "mrskala://slack/callback"
+    assert parse_qs(target.query) == {key: [value] for key, value in params.items()}
+
+
+@pytest.mark.parametrize("params", [{}, {"code": "code-only"}, {"state": "state-only"}])
+def test_incomplete_slack_callback_returns_bad_request(service, params):
+    client, _ = service
+    response = client.get(REDIRECT_URI, params=params, follow_redirects=False)
+    assert response.status_code == 400
+    assert "Location" not in response.headers
 
 
 def test_slack_mcp_lists_and_reads_public_channels_after_rotation(service, monkeypatch):

@@ -32,6 +32,15 @@ def backend(monkeypatch, tmp_path):
         yield client
 
 
+def test_dev_login_disabled(monkeypatch, tmp_path):
+    monkeypatch.setattr("service.settings.ROOT", tmp_path)
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///" + str(tmp_path / "isolated.db"))
+    monkeypatch.setenv("DEV_LOGIN_ENABLED", "false")
+    with TestClient(create_app()) as client:
+        response = client.post("/api/auth/dev", json={"name": "테스터"})
+    assert response.status_code == 404
+
+
 def test_session_isolation_and_logout(backend):
     one, two = [
         backend.post("/api/auth/dev", json={"name": "동명이인"}).json()

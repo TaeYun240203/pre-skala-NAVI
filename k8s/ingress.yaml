@@ -21,6 +21,12 @@ spec:
               service:
                 name: account
                 port: { number: 80 }
+          - path: /api/auth/dev
+            pathType: Exact
+            backend:
+              service:
+                name: account
+                port: { number: 80 }
           - path: /api/auth/logout
             pathType: Exact
             backend:

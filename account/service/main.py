@@ -1,11 +1,12 @@
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
+from urllib.parse import urlencode
 
 import sqlalchemy as sa
 from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -192,6 +193,22 @@ def create_app():
     @app.post("/api/integrations/slack/authorize")
     def authorize_slack(identity=authenticated):
         return slack.authorize(identity[0]["id"], identity[1])
+
+    @app.get("/api/integrations/slack/callback")
+    def slack_callback(
+        code: str | None = None, state: str | None = None, error: str | None = None
+    ):
+        if error:
+            params = {"error": error}
+        elif code and state:
+            params = {"code": code}
+        else:
+            raise HTTPException(400, "Slack 동의 결과를 확인해 주세요.")
+        if state:
+            params["state"] = state
+        return RedirectResponse(
+            f"mrskala://slack/callback?{urlencode(params)}", status_code=302
+        )
 
     @app.post("/api/integrations/slack")
     def connect_slack(body: SlackConsent, identity=authenticated):

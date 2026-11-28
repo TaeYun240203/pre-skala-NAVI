@@ -29,6 +29,7 @@ cd account
 | 요청 | 동작 |
 | --- | --- |
 | `POST /api/auth/google` | 검증된 Google 계정에 7일 세션 발급 |
+| `POST /api/auth/dev` | 개발용 로그인을 켰을 때 이름으로 세션 발급 |
 | `GET /api/me` | 사용자 ID, 이름, 이메일, 사진, 플랜, 프로필 조회 |
 | `PATCH /api/me` | 보낸 필드만 수정. `age`, `phone`, `income`은 `null`로 삭제 가능 |
 | `POST /api/auth/logout` | 요청에 사용한 세션 폐기 |
@@ -36,6 +37,7 @@ cd account
 | `POST /api/integrations/google` | `{"service":"gmail","code":"..."}` 또는 `calendar` 연결 |
 | `POST /api/integrations/google/disconnect` | Google 권한을 철회하고 저장된 연결을 삭제 |
 | `POST /api/integrations/slack/authorize` | Slack 사용자 동의 URL 발급 |
+| `GET /api/integrations/slack/callback` | Slack 동의·거절 결과를 앱으로 302 리디렉션 |
 | `POST /api/integrations/slack` | `{"code":"...","state":"..."}`으로 Slack 연결 |
 | `POST /api/integrations/slack/disconnect` | Slack 토큰을 폐기하고 연결을 해제 |
 | `POST /mcp` | 하네스에서 프로필·일정·메일·Slack 공개 채널 읽기 |
@@ -47,11 +49,12 @@ Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버�
 
 ## Slack 연동
 
-Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `channels:history`와 앱이 처리할 HTTPS 리디렉션 URL을 등록합니다. 서버는 `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_REDIRECT_URI`, `ENCRYPTION_KEY`를 사용합니다. [Slack OAuth 문서](https://docs.slack.dev/authentication/installing-with-oauth/)
+Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `channels:history`를 등록합니다. Redirect URLs와 서버의 `SLACK_REDIRECT_URI`에 같은 주소 `https://hack2026-team14.pre-skala.com/api/integrations/slack/callback`을 설정합니다. 서버에는 `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `ENCRYPTION_KEY`도 필요합니다. [Slack OAuth 문서](https://docs.slack.dev/authentication/installing-with-oauth/)
 
-1. 로그인한 앱은 `POST /api/integrations/slack/authorize`의 `authorization_url`을 열어 사용자의 동의를 받습니다.
-2. 앱은 등록된 URL에서 받은 `code`와 `state`를 같은 Bearer 세션으로 `POST /api/integrations/slack`에 보냅니다. `state`는 발급 후 10분 동안 한 번만 사용할 수 있습니다.
-3. `GET /api/integrations`의 `slack`에 연결 상태, 워크스페이스 ID와 이름, Slack 사용자 ID가 표시됩니다. 계정당 워크스페이스 하나를 연결할 수 있습니다.
+1. 로그인한 앱은 콜백 스킴이 `mrskala`인 `ASWebAuthenticationSession`에서 `POST /api/integrations/slack/authorize`가 반환한 `authorization_url`을 엽니다.
+2. 백엔드 콜백은 동의 시 `code`와 `state`를, 거절 시 `error=access_denied`와 Slack이 함께 보낸 `state`를 `mrskala://slack/callback`에 붙여 302로 돌려보냅니다. 거절하면 앱은 연결 실패를 표시합니다.
+3. 동의한 경우 앱은 `code`와 `state`를 동의를 시작한 Bearer 세션으로 `POST /api/integrations/slack`에 보냅니다. 서버는 `state`를 확인하고 코드를 토큰으로 교환합니다. `state`는 발급 후 10분 동안 한 번만 사용할 수 있습니다.
+4. `GET /api/integrations`의 `slack`에 연결 상태, 워크스페이스 ID와 이름, Slack 사용자 ID가 표시됩니다. 계정당 워크스페이스 하나를 연결할 수 있습니다.
 
 앱은 `slack.status`에 따라 다음 동작을 표시합니다.
 
@@ -80,7 +83,7 @@ Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `ch
 
 `account` 변경 PR은 자동 테스트를 실행합니다. `main`에 병합되면 GitHub Actions가 팀 ECR의 `psh-14`에 `account-<commit>` 이미지를 올립니다. 빌드한 이미지 digest를 `k8s/account-deployment.yaml`에 기록하면 Argo CD가 반영합니다. 운영 컨테이너에서는 `DEV_LOGIN_ENABLED=false`를 사용합니다.
 
-공개 Ingress는 `/api/health`, `/api/auth/google`, `/api/auth/logout`, `/api/me`, `/api/integrations`와 그 하위 경로를 라우팅합니다. `/mcp`는 클러스터 내부 Service에서 제공하고 공개 주소에서 `/mcp`와 `/api/auth/dev`가 `404`인지 확인합니다.
+공개 Ingress는 `/api/health`, `/api/auth/google`, `/api/auth/logout`, `/api/auth/dev`, `/api/me`, `/api/integrations`와 그 하위 경로를 계정 서비스로 보냅니다. 개발용 로그인이 꺼져 있으면 유효한 이름으로 `POST /api/auth/dev`를 호출해도 `404`를 반환합니다. `/mcp`는 클러스터 내부 Service에서 제공하며 공개 주소에서는 `404`입니다.
 
 iPhone에서 테스트 계정으로 로그인합니다. `GET /api/me`의 `user_id`를 확인하고 Gmail·캘린더의 읽기 권한에 동의합니다. 하네스가 내부 `/mcp`에서 해당 `user_id`의 메일과 일정을 읽을 수 있는지 확인합니다.
 
