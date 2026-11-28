@@ -149,6 +149,7 @@ async def open_session(ws: WebSocket) -> Session:
     if not isinstance(audio, dict) or {k: audio.get(k) for k in AUDIO_V1} != AUDIO_V1:
         raise Close(1003, "unsupported_audio", "v1은 pcm_s16le 16000Hz 1채널만 받는다")
 
+    user_name = detect.clean_name(msg.get("user_name"))  # Q8. STT 문맥과 판단 입력에 쓴다
     try:
         await db.insert_session(
             session_id, msg["user_id"], msg["device_id"], started_at, datetime.now(timezone.utc)
@@ -158,7 +159,7 @@ async def open_session(ws: WebSocket) -> Session:
         raise Close(1011, "internal", "세션을 저장하지 못했다")
 
     try:
-        stream = await stt.open_stt()
+        stream = await stt.open_stt(user_name)
     except Exception:
         log.exception("STT 열기 실패 (session %s)", session_id)
         try:
@@ -167,7 +168,6 @@ async def open_session(ws: WebSocket) -> Session:
             log.exception("sessions 종료 저장 실패 (session %s)", session_id)
         raise Close(1011, "internal", "STT를 열지 못했다")
 
-    user_name = msg.get("user_name") if isinstance(msg.get("user_name"), str) else None  # Q8
     s = Session(session_id, msg["user_id"], msg["device_id"], started_at, stream,
                 detect.Detector(user_name, None, *await load_context(msg["user_id"], started_at)))
 

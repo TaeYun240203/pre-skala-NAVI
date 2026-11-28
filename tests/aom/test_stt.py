@@ -51,6 +51,11 @@ def test_config():
     assert c["enable_speaker_diarization"] is True
     assert c["enable_endpoint_detection"] is False  # VAD 뒤 finalize (A-8 2.3)
     assert "api_key" not in c
+    assert c["context"] == {"terms": ["나비", "나비야"]}
+
+
+def test_config_puts_user_name_in_context():
+    assert stt.soniox_config("김민수")["context"]["terms"] == ["나비", "나비야", "김민수"]
 
 
 def test_api_key_env_first(db_url, monkeypatch):

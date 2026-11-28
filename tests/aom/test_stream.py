@@ -56,7 +56,8 @@ class FakeStt:
 def fake_stt(monkeypatch):
     fake = FakeStt()
 
-    async def open_fake():
+    async def open_fake(user_name=None):
+        fake.user_name = user_name
         return fake
 
     monkeypatch.setattr(stt, "open_stt", open_fake)
@@ -324,7 +325,7 @@ def test_last_sentence_before_close(client, fake_stt):
 
 
 def test_stt_open_fails_internal(client, query, monkeypatch):
-    async def broken():
+    async def broken(user_name=None):
         raise SttError("키 없음")
 
     monkeypatch.setattr(stt, "open_stt", broken)
@@ -374,6 +375,7 @@ def test_user_name_in_input(client, fake_stt, fake_ask):
         ws.receive_json()
         expect_close(ws, 1000)
     assert "김민수" in fake_ask.inputs[0]
+    assert fake_stt.user_name == "김민수"  # STT 문맥에도 간다
 
 
 def test_location_move_detects(client, fake_stt, fake_ask):

@@ -499,3 +499,47 @@ def test_wake_name_only_takes_next_sentence():
 
 def test_wake_name_only_expires():
     assert wake("나비야.", "오늘 날씨 좋네요", gap=detect.WAKE_FOLLOW_S + 1)[1] == [None, None]
+
+
+@pytest.mark.parametrize("raw,name", [("김민수", "김민수"), (" 김\n민수 ", "김 민수"), ("", None), ("  ", None), (None, None),
+                                      (123, None), ("가" * (detect.NAME_MAX + 1), None)])
+def test_clean_name(raw, name):
+    assert detect.clean_name(raw) == name
+
+
+@pytest.mark.parametrize("text", ["민수야, 금요일 저녁에 시간 돼?", "민수 씨, 이 보고서 목요일까지 부탁해요.", "김민수 님, 예약이 바뀌었습니다.",
+                                  "김민수씨 계세요?", "야 김민수!", "저기 민수야"])
+def test_name_called(text):
+    assert Detector("김민수").named(text)
+
+
+@pytest.mark.parametrize("text", ["그건 민수한테 물어봐.", "우리 팀에는 민수라는 사람이 있었어.", "민수 씨가 그랬어요.", "민수야말로 잘하지",
+                                  "김민수 씨는 안 왔어요.", "김민수입니다.", "정민수야, 이리 와", "민수 아직 안 왔어?", "내일 회의 있어요"])
+def test_name_not_called(text):
+    assert not Detector("김민수").named(text)
+
+
+def test_name_is_escaped_and_optional():
+    assert not Detector(None).named("민수야")
+    assert not Detector(".*").named("아무 말이나 씨")  # 자유 입력을 정규식으로 읽지 않는다
+    assert Detector("민수").named("민수야") and not Detector("민수").named("민수, 이거 봐")  # 성 없이 넣은 이름은 토씨가 있어야
+
+
+def test_input_marks_name_call_and_user_speaker():
+    d = Detector("김민수")
+    d.add(T0, T0 + timedelta(seconds=2), "3", "민수야, 금요일 저녁에 시간 돼?")
+    assert "유저로 보이는 화자: 모름" in d.build_input()
+    d.add(T0 + timedelta(seconds=3), T0 + timedelta(seconds=4), "1", "그날은 안 돼.")
+    text = d.build_input()
+    assert f"화자 3 ({detect.NAME_MARK}): 민수야" in text and "화자 1: 그날은" in text
+    assert "유저로 보이는 화자: 1" in text
+
+
+def test_user_speaker_needs_another_speaker_soon():
+    d = Detector("김민수")
+    d.add(T0, T0 + timedelta(seconds=2), "3", "민수 씨, 잠깐만요.")
+    d.add(T0 + timedelta(seconds=3), T0 + timedelta(seconds=4), "3", "이거 보세요.")  # 부른 사람이 이어 말함
+    assert d.user_speaker is None
+    d.add(T0 + timedelta(seconds=5), T0 + timedelta(seconds=6), "3", "민수 씨?")
+    d.add(T0 + timedelta(seconds=7 + detect.NAME_REPLY_S), T0 + timedelta(seconds=8 + detect.NAME_REPLY_S), "1", "점심 뭐 먹지")
+    assert d.user_speaker is None

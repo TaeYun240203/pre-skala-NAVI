@@ -63,8 +63,10 @@ class SentenceAssembler:
         return [Sentence(text, ts[0]["start_ms"], ts[-1]["end_ms"], ts[0].get("speaker"))]
 
 
-def soniox_config() -> dict:
+def soniox_config(user_name: str | None = None) -> dict:
+    # 고유 낱말을 문맥으로 준다. 유저 이름은 자유 입력이라 detect.clean_name을 거친 값만 받는다
     return {
+        "context": {"terms": ["나비", "나비야"] + ([user_name] if user_name else [])},
         "model": "stt-rt-v6",
         "audio_format": "pcm_s16le",
         "sample_rate": 16000,
@@ -88,9 +90,9 @@ class SonioxStream:
     def __init__(self):
         self.vad = Vad()
 
-    async def open(self, key: str) -> None:
+    async def open(self, key: str, user_name: str | None = None) -> None:
         self.ws = await connect(SONIOX_URL, additional_headers={"Authorization": f"Bearer {key}"})
-        await self.ws.send(json.dumps(soniox_config()))
+        await self.ws.send(json.dumps(soniox_config(user_name)))
 
     async def send(self, data: bytes) -> None:
         await self.ws.send(data)
@@ -122,7 +124,7 @@ class SonioxStream:
             yield s
 
 
-async def open_stt() -> SonioxStream:
+async def open_stt(user_name: str | None = None) -> SonioxStream:
     s = SonioxStream()
-    await s.open(await api_key())
+    await s.open(await api_key(), user_name)
     return s
