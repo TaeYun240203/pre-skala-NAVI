@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import pytest
 from conftest import FakeConn, mcp_call, mcp_list, mcp_request
@@ -166,3 +167,14 @@ def test_t15_malformed_executor_results(client, executor):
         assert_error(call(client, "shell", target="workspace", command="ls"), "failed")
     executor.answers["screenshot"] = {"ok": True, "data": SCREEN}
     assert_error(call(client, "screenshot", target="workspace"), "failed")
+
+
+def test_t16_internal_token_when_configured(client, monkeypatch):
+    monkeypatch.setattr(state, "settings", replace(state.settings, internal_token="internal-key"))
+    headers, body = mcp_request("computer_status", {}, "u_1")
+    for value in (None, "other-key"):
+        sent = headers if value is None else {**headers, "X-Internal-Token": value}
+        response = client.post("/computer/mcp", headers=sent, json=body)
+        assert response.status_code == 401 and response.json()["detail"]
+    response = client.post("/computer/mcp", headers={**headers, "X-Internal-Token": "internal-key"}, json=body)
+    assert response.status_code == 200 and not response.json()["result"].get("isError")

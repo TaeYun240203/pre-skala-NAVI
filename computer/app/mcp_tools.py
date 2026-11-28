@@ -6,9 +6,10 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import BaseModel, Field, ValidationError
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from app import state
+from app.auth import INTERNAL_DENIED, internal_allowed
 from app.hub import FAILED, NOT_CONNECTED, CallError, deadline_for
 from app.validate import (
     ArgError,
@@ -215,6 +216,9 @@ def build_mcp_app():
             request = Request(scope)
             if "X-Amz-Cf-Id" in request.headers:
                 await Response(status_code=404)(scope, receive, send)
+                return
+            if not internal_allowed(request.headers):
+                await JSONResponse({"detail": INTERNAL_DENIED}, status_code=401)(scope, receive, send)
                 return
             if request.method != "POST":
                 await Response(status_code=405)(scope, receive, send)

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from app import state
+from app.auth import INTERNAL_DENIED, internal_allowed
 from app.hub import FAILED, NOT_CONNECTED, CallError, deadline_for
 from app.validate import ArgError, check_browse
 
@@ -16,6 +17,8 @@ async def health():
 async def browse(request: Request):
     if "X-Amz-Cf-Id" in request.headers:
         return Response(status_code=404)
+    if not internal_allowed(request.headers):
+        raise HTTPException(401, INTERNAL_DENIED)
     user_id = request.headers.get("X-User-Id", "")
     if not user_id.strip():
         raise HTTPException(422, "bad_argument: X-User-Id 헤더가 필요합니다.")

@@ -1,6 +1,7 @@
 import argparse
 import base64
 import json
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlencode
@@ -14,7 +15,7 @@ PROTOCOL = "2026-07-28"
 
 def _parser():
     parser = argparse.ArgumentParser(description="컴퓨터 중계의 개발용 호출 도구")
-    parser.add_argument("--server", default="http://localhost:8020", help="중계 주소")
+    parser.add_argument("--server", default=os.environ.get("SERVER_URL", "http://localhost:8020"), help="중계 주소")
     parser.add_argument("--user", default="u_1", help="요청할 사용자 아이디")
     commands = parser.add_subparsers(dest="operation", required=True)
     tool = commands.add_parser("tool", help="MCP 도구를 호출합니다.")
@@ -112,7 +113,10 @@ def _view(http, args):
 def main():
     args = _parser().parse_args()
     try:
-        with httpx.Client(base_url=args.server, headers={"X-User-Id": args.user}, timeout=800) as http:
+        headers = {"X-User-Id": args.user}
+        if os.environ.get("INTERNAL_TOKEN"):
+            headers["X-Internal-Token"] = os.environ["INTERNAL_TOKEN"]
+        with httpx.Client(base_url=args.server, headers=headers, timeout=800) as http:
             if args.operation == "tool":
                 return _tool(http, args)
             if args.operation == "browse":

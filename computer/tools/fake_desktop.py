@@ -9,7 +9,7 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description="실행기의 로컬 승인 통로를 시험합니다.")
     parser.add_argument("executor", type=Path)
-    parser.add_argument("--server", default="http://localhost:8020")
+    parser.add_argument("--server", default=os.environ.get("SERVER_URL", "http://localhost:8020"))
     parser.add_argument("--token", default=os.environ.get("ACCESS_TOKEN"))
     parser.add_argument("--mode", required=True, choices=("allow", "deny", "ignore", "close"))
     args = parser.parse_args()

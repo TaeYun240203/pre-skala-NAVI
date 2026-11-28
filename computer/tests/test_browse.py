@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from conftest import FakeConn
 
 from app import hub, state
@@ -60,3 +62,10 @@ def test_b4_executor_error_and_timeout(client, monkeypatch):
 def test_b5_cloudfront_is_rejected(client):
     response = post(client, headers={**HEADERS, "X-Amz-Cf-Id": "proxy"})
     assert response.status_code == 404 and not response.content
+
+
+def test_b6_internal_token_when_configured(client, monkeypatch):
+    monkeypatch.setattr(state, "settings", replace(state.settings, internal_token="internal-key"))
+    assert post(client).status_code == 401
+    assert post(client, headers={**HEADERS, "X-Internal-Token": "other-key"}).status_code == 401
+    assert_error(post(client, headers={**HEADERS, "X-Internal-Token": "internal-key"}), 503, "not_connected")
