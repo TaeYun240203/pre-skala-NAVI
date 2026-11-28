@@ -41,7 +41,6 @@ spec:
                 secretKeyRef:
                   name: account-env
                   key: INTERNAL_TOKEN
-                  optional: true
             - name: WORKSPACE_SUPERVISOR_URL
               value: http://workspace:8100
             - name: WORKSPACE_PROVISION_TOKEN
@@ -62,11 +61,11 @@ spec:
             periodSeconds: 10
           resources:
             requests:
-              cpu: 250m
-              memory: 256Mi
+              cpu: 50m
+              memory: 192Mi
             limits:
-              cpu: 500m
-              memory: 512Mi
+              cpu: 250m
+              memory: 384Mi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

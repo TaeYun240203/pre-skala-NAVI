@@ -304,11 +304,11 @@ async def test_enqueue_run_reruns_open_run_with_same_id(pool, queues, turns, fin
 
 
 async def test_app_wires_queue_into_trigger_route(pool) -> None:
-    app = create_app(Settings(database_url=URL, llm_provider="scripted"), run_turn=run_turn_silent)
+    app = create_app(Settings(database_url=URL, llm_provider="scripted", internal_token="t"), run_turn=run_turn_silent)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             response = await client.post(
-                "/harness/v1/triggers", headers={"X-User-Id": "u_1"},
+                "/harness/v1/triggers", headers={"X-User-Id": "u_1", "X-Internal-Token": "t"},
                 json={"type": "chat", "message_id": 1, "text": "hi", "at": "2026-11-28T12:00:00.000+09:00"},
             )
         assert response.status_code == 202

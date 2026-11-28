@@ -39,6 +39,8 @@ WAIT = 15
 NOW = datetime(2026, 11, 28, 12, 41, 30, tzinfo=KST)
 NEVER_DUE = datetime(2099, 1, 1, tzinfo=KST)
 USER = "u_1"
+TOKEN = "test-internal-token"
+AUTH = {"X-Internal-Token": TOKEN}
 
 
 def chat(message_id: int, text: str = "hi") -> dict:
@@ -97,6 +99,7 @@ class Restarts:
         self.monkeypatch.setattr(app_module, "TOOL_MODULES", (module.__name__,))
         app = create_app(Settings(
             database_url=URL, llm_provider="scripted", chat_mcp_url=self.chat_base + "/chat/mcp", backend_mcp_url=None,
+            internal_token=TOKEN,
         ))
         async with app.router.lifespan_context(app):
             yield app
@@ -125,7 +128,7 @@ async def restarts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIter
 
 async def post(app: FastAPI, body: dict, user_id: str = USER) -> httpx.Response:
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        return await client.post("/harness/v1/triggers", headers={"X-User-Id": user_id}, json=body)
+        return await client.post("/harness/v1/triggers", headers={"X-User-Id": user_id, **AUTH}, json=body)
 
 
 async def settle(app: FastAPI, user_id: str = USER) -> None:
@@ -451,7 +454,7 @@ async def test_triggers_get_503_until_recovery_done(pool: asyncpg.Pool, monkeypa
     async def run_turn(ctx: TurnContext) -> str:
         ran.append(ctx.trigger_ids)
         return "silent"
-    app = create_app(Settings(database_url=URL, llm_provider="scripted"), run_turn=run_turn)
+    app = create_app(Settings(database_url=URL, llm_provider="scripted", internal_token=TOKEN), run_turn=run_turn)
     started, stop = asyncio.Event(), asyncio.Event()
 
     async def process() -> None:
@@ -464,12 +467,12 @@ async def test_triggers_get_503_until_recovery_done(pool: asyncpg.Pool, monkeypa
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             # While recovery runs, health and the trigger entry refuse.
             assert (await client.get("/harness/health")).status_code == 503
-            assert (await client.post("/harness/v1/triggers", headers={"X-User-Id": USER}, json=chat(2))).status_code == 503
+            assert (await client.post("/harness/v1/triggers", headers={"X-User-Id": USER, **AUTH}, json=chat(2))).status_code == 503
             release.set()
             await asyncio.wait_for(started.wait(), WAIT)
             # After it, both accept, and the leftover runs before the new trigger.
             assert (await client.get("/harness/health")).status_code == 200
-            response = await client.post("/harness/v1/triggers", headers={"X-User-Id": USER}, json=chat(3))
+            response = await client.post("/harness/v1/triggers", headers={"X-User-Id": USER, **AUTH}, json=chat(3))
             await settle(app)
     finally:
         release.set()
