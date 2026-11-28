@@ -17,6 +17,7 @@ on:
       - "vault/**"
       - ".github/workflows/deploy-vault.yaml"
       - "computer/**"
+      - ".github/workflows/deploy-computer.yaml"
       - "ios/**"
       - "desktop/**"
   workflow_dispatch:

@@ -54,6 +54,24 @@ spec:
               service:
                 name: account
                 port: { number: 80 }
+          - path: /computer/v1/connect
+            pathType: Exact
+            backend:
+              service:
+                name: computer
+                port: { number: 80 }
+          - path: /computer/v1/stream
+            pathType: Exact
+            backend:
+              service:
+                name: computer
+                port: { number: 80 }
+          - path: /workspace/v1
+            pathType: Prefix
+            backend:
+              service:
+                name: computer
+                port: { number: 80 }
           - path: /chat/v1
             pathType: Prefix
             backend:

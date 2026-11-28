@@ -54,6 +54,8 @@ spec:
               value: http://account
             - name: CHAT_MCP_URL
               value: http://chat/chat/mcp
+            - name: COMPUTER_MCP_URL
+              value: http://computer/computer/mcp
             - name: VAULT_MCP_URL
               value: http://vault/vault/mcp
             - name: HARNESS_PORT
