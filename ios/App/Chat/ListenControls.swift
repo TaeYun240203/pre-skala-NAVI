@@ -10,26 +10,21 @@ struct ListenControls: View {
     private var locationOn: Bool { listening.locationWanted && listening.locationPermission == .granted }
 
     var body: some View {
-        HStack(spacing: Space.xs) {
+        HStack(spacing: Space.s) {
             Toggle(isOn: micBinding.animation(.snappy)) {
                 Label("마이크", systemImage: micOn ? "mic.fill" : "mic.slash")
                     .labelStyle(.iconOnly)
-                    .frame(width: Size.hit, height: Size.hit)
-                    .foregroundStyle(micOn ? Color.accentColor : Color.secondary)
-                    .contentShape(Rectangle())
             }
             .accessibilityIdentifier("listen.mic")
             Toggle(isOn: locationBinding.animation(.snappy)) {
                 Label("위치", systemImage: locationOn ? "location.fill" : "location.slash")
                     .labelStyle(.iconOnly)
-                    .frame(width: Size.hit, height: Size.hit)
-                    .foregroundStyle(locationOn ? Color.accentColor : Color.secondary)
-                    .contentShape(Rectangle())
             }
             .accessibilityIdentifier("listen.location")
         }
-        .toggleStyle(.button)
-        .buttonStyle(.plain)
+        .toggleStyle(.switch)
+        .fixedSize()
+        .tint(.accentColor)
         .alert("권한을 켤까요?", isPresented: Binding(
             get: { settingsPermission != nil },
             set: { if !$0 { settingsPermission = nil } }
