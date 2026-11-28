@@ -13,9 +13,9 @@ app.state.delay_seconds = 0.0
 @app.post("/computer/browse")
 async def browse(request: Request) -> dict[str, bool | str]:
     user_id = request.headers.get("X-User-Id", "")
-    internal_token = request.headers.getlist("X-Internal-Token")
+    token_state = "present" if request.headers.getlist("X-Internal-Token") else "absent"
     body = (await request.body()).decode("utf-8", errors="replace")
-    print(user_id, f"X-Internal-Token={internal_token}", body, flush=True)
+    print(user_id, f"X-Internal-Token={token_state}", body, flush=True)
     if app.state.delay_seconds:
         await asyncio.sleep(app.state.delay_seconds)
     return {"ok": True, "result": "가짜 결과"}
