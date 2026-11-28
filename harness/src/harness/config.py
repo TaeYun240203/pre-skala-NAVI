@@ -31,6 +31,9 @@ class Settings(BaseModel):
     ncp_maps_key_id: str | None = None
     ncp_maps_key: str | None = None
     odsay_api_key: str | None = None
+    # Proactive defaults: seed 아침 브리핑·저녁 정리 per user; check upcoming events every watch_every_s (0 = off).
+    briefings: bool = False
+    watch_every_s: float = Field(default=0, ge=0)
     max_steps: int = Field(default=12, gt=0)
     turn_timeout_s: float = Field(default=120, gt=0)
     max_tokens: int = Field(default=4096, gt=0)

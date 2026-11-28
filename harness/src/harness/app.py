@@ -12,7 +12,7 @@ from typing import Any, Literal, TypedDict
 import asyncpg
 from fastapi import FastAPI, HTTPException
 
-from harness import recovery, scheduler
+from harness import recovery, scheduler, watch
 from harness.adapters.mcp import McpServer, ToolResult
 from harness.api import router as trigger_router
 from harness.backend_tools import backend_server
@@ -125,6 +125,7 @@ def create_app(
         application.state.pool = None
         application.state.queues = None
         application.state.schedule_clock = None
+        application.state.watch_clock = None
         application.state.recovery_complete = False
         application.state.startup_error = "Startup recovery incomplete"
         app_clock = application.state.clock
@@ -173,6 +174,14 @@ def create_app(
                     clock=app_clock,
                 )
                 application.state.schedule_clock.start()
+                if run_turn is None and application.state.settings.watch_every_s > 0 and application.state.settings.backend_mcp_url:
+                    application.state.watch_clock = watch.WatchClock(
+                        application.state.pool,
+                        backend_server(application.state.settings.backend_mcp_url, application.state.settings.internal_token),
+                        lambda user_id, trigger_id: application.state.enqueue(user_id, trigger_id),
+                        clock=app_clock, every_s=application.state.settings.watch_every_s,
+                    )
+                    application.state.watch_clock.start()
                 if application.state.wake_scheduler is wake_nothing:
                     application.state.wake_scheduler = application.state.schedule_clock.wake
                 application.state.recovery_complete = True
@@ -180,6 +189,8 @@ def create_app(
             yield
         finally:
             application.state.recovery_complete = False
+            if application.state.watch_clock is not None:
+                await application.state.watch_clock.stop()
             if application.state.schedule_clock is not None:
                 await application.state.schedule_clock.stop()
                 if application.state.wake_scheduler == application.state.schedule_clock.wake:

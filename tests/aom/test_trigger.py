@@ -122,3 +122,8 @@ def test_body_address():
     assert trigger.body(change(address="서울특별시 강남구"))["location"]["address"] == "서울특별시 강남구"
     assert "address" not in trigger.body(change(address=None))["location"]
     assert "location" not in trigger.body(change(location=None, address="서울특별시 강남구"))
+
+
+def test_body_moment():
+    assert trigger.body(change(kind="state", moment="leave"))["moment"] == "leave"
+    assert "moment" not in trigger.body(change(moment="none"))

@@ -121,6 +121,26 @@ async def schedule_create(ctx: TurnContextLike, args: dict, *, conn: Any = None,
     return ToolResult(data=schedule_item(row))
 
 
+BRIEFINGS = (
+    ("아침 브리핑", "아침 브리핑: 오늘 일정과 오늘까지 할 일을 알려 줘.", 7, 30),
+    ("저녁 정리", "저녁 정리: 오늘 정해진 일과 내일 할 일을 알려 줘.", 22, 0),
+)
+
+
+async def seed_briefings(connection: asyncpg.Connection, user_id: str, now: datetime) -> bool:
+    """Once per user: add the two daily briefing schedules (the user may turn them off). True when added."""
+    if await connection.fetchval(
+        "INSERT INTO harness.briefing_seeds (user_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING user_id", user_id,
+    ) is None:
+        return False
+    local = now.astimezone(KST)
+    for title, task, hour, minute in BRIEFINGS:
+        at = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        await store.create_schedule(connection, user_id, title, task, "daily", at if at > local else at + timedelta(days=1))
+    log.info("briefing schedules seeded user_id=%s", user_id)
+    return True
+
+
 async def schedule_list(ctx: TurnContextLike, args: dict, *, conn: Any = None, pool: asyncpg.Pool, clock: Clock) -> ToolResult:
     async with _connection(pool, conn) as connection:
         rows = await store.list_schedules(connection, ctx.user_id)
