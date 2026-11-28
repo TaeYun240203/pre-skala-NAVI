@@ -24,14 +24,22 @@ class Sentence:
     speaker: str | None
 
 
+@dataclass
+class Partial:
+    """아직 확정되지 않은 전사. 요청한 앱의 화면에만 쓰고 저장하지 않는다."""
+    text: str
+
+
 class SentenceAssembler:
     """Soniox 확정 토큰을 문장으로 묶는다. 표시 토큰이나 화자 바뀜에서 끊는다."""
 
     def __init__(self):
         self.tokens = []
+        self.tail = ""  # 마지막 메시지의 미확정 토큰
 
     def feed(self, tokens: list[dict]) -> list[Sentence]:
         out = []
+        self.tail = "".join(t["text"] for t in tokens if not t.get("is_final") and t["text"] not in MARKERS)
         for t in tokens:
             if not t.get("is_final"):
                 continue
@@ -42,6 +50,10 @@ class SentenceAssembler:
                 out += self.flush()
             self.tokens.append(t)
         return out
+
+    def pending(self) -> str:
+        """아직 문장으로 내지 않은 말: 확정됐지만 안 끊긴 토큰 + 미확정 토큰."""
+        return ("".join(t["text"] for t in self.tokens) + self.tail).strip()
 
     def flush(self) -> list[Sentence]:
         if not self.tokens:
@@ -90,12 +102,20 @@ class SonioxStream:
 
     async def sentences(self):
         assembler = SentenceAssembler()
+        last = ""
         async for raw in self.ws:
             msg = json.loads(raw)
             if msg.get("error_code"):
                 raise SttError(f"{msg['error_code']} {msg.get('error_type')}: {msg.get('error_message')}")
+            done = False
             for s in assembler.feed(msg.get("tokens", [])):
+                done = True
                 yield s
+            text = assembler.pending()
+            # 미확정 말이 문장 없이 사라지면 빈 값을 보내 앱이 지우게 한다. 문장이 나왔으면 transcript가 지운다
+            if text != last and (text or not done):
+                yield Partial(text)
+            last = text
             if msg.get("finished"):
                 break
         for s in assembler.flush():

@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 
@@ -68,3 +69,49 @@ def test_api_key_missing(db_url, monkeypatch):
     monkeypatch.delenv("SONIOX_API_KEY", raising=False)
     with pytest.raises(stt.SttError):
         asyncio.run(stt.api_key())
+
+
+def test_pending_is_unflushed_final_plus_nonfinal():
+    """아직 문장으로 내지 않은 말 = 확정됐지만 안 끊긴 토큰 + 미확정 토큰."""
+    a = SentenceAssembler()
+    a.feed([tok("내일", 0, 300), tok(" 세 시", 300, 700, final=False)])
+    assert a.pending() == "내일 세 시"
+    a.feed([tok(" 세 시에", 300, 800), {"text": "<fin>", "is_final": True}])
+    assert a.pending() == ""
+
+
+class FakeWs:
+    def __init__(self, messages):
+        self.messages = messages
+
+    async def __aiter__(self):
+        for m in self.messages:
+            yield json.dumps(m)
+
+
+def test_stream_yields_partials_between_sentences():
+    """미확정 전사가 바뀔 때마다 Partial을 낸다. 같으면 다시 내지 않고, 문장이 끝나면 문장만 낸다."""
+    s = stt.SonioxStream()
+    s.ws = FakeWs([
+        {"tokens": [tok("내일", 0, 300, final=False)]},
+        {"tokens": [tok("내일", 0, 300), tok(" 세 시", 300, 700, final=False)]},
+        {"tokens": [tok(" 세 시", 300, 700, final=False)]},
+        {"tokens": [tok(" 세 시", 300, 700), {"text": "<fin>", "is_final": True}], "finished": True},
+    ])
+
+    async def collect():
+        return [x async for x in s.sentences()]
+
+    assert asyncio.run(collect()) == [
+        stt.Partial("내일"), stt.Partial("내일 세 시"), Sentence("내일 세 시", 0, 700, "1")]
+
+
+def test_stream_clears_partial_when_pending_disappears():
+    """미확정 말이 문장 없이 사라지면 빈 Partial로 지우라고 알린다. 한 번만."""
+    s = stt.SonioxStream()
+    s.ws = FakeWs([{"tokens": [tok("어", 0, 300, final=False)]}, {"tokens": []}, {"tokens": []}])
+
+    async def collect():
+        return [x async for x in s.sentences()]
+
+    assert asyncio.run(collect()) == [stt.Partial("어"), stt.Partial("")]

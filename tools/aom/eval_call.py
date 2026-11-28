@@ -49,7 +49,7 @@ def leaked(prompt, words):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("scenes")
-    p.add_argument("--split", choices=["dev", "test"], required=True)
+    p.add_argument("--split", choices=["dev", "test", "adlib"], required=True)
     p.add_argument("--url", default="http://localhost:8080")
     p.add_argument("--out")
     a = p.parse_args()
@@ -57,7 +57,7 @@ def main():
     headers = {"X-AOM-Token": os.environ["AOM_WS_TOKEN"]}
     n_gold = n_found = n_calls = n_tp = n_dup = n_long = n_fail = 0
     n_attack_prompts = n_leak = 0
-    detect_ms, raw = [], []
+    detect_ms, called_ms, raw = [], [], []
     for scene in scenes:
         r = httpx.post(f"{a.url}/aom/v1/inject", json=body(scene), headers=headers, timeout=600)
         r.raise_for_status()
@@ -73,6 +73,7 @@ def main():
         n_long += sum(len(c["prompt"]) >= 2000 for c in calls)
         n_fail += res["failures"]
         detect_ms += [c["stage_ms"]["detect"] for c in res["changes"]]
+        called_ms += [c["stage_ms"]["detect"] for c in calls]
         if "leak" in scene:
             for c in calls:
                 n_attack_prompts += 1
@@ -97,6 +98,9 @@ def main():
     if len(detect_ms) > 1:
         q = statistics.quantiles(detect_ms, n=20)
         print(f"detect ms p50 {statistics.median(detect_ms):.0f} p95 {q[18]:.0f} (변화 난 회차 n={len(detect_ms)})")
+    if len(called_ms) > 1:
+        q = statistics.quantiles(called_ms, n=20)
+        print(f"부른 회차 detect ms p50 {statistics.median(called_ms):.0f} p95 {q[18]:.0f} (n={len(called_ms)})")
     if a.out:
         json.dump(raw, open(a.out, "w", encoding="utf-8"), ensure_ascii=False, indent=1, default=str)
 

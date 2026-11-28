@@ -18,6 +18,11 @@ from aom import db, detect, stt, trigger
 from aom.session import BYTES_PER_SECOND, device_time, received_at
 
 log = logging.getLogger("aom")
+if not log.handlers:  # uvicorn은 루트 로거를 두지 않아 aom 로그가 버려진다
+    log.addHandler(logging.StreamHandler())
+    log.handlers[0].setFormatter(logging.Formatter("%(asctime)s %(levelname)s aom %(message)s"))
+    log.handlers[0].addFilter(lambda record: not logging.getLogger().handlers)  # 루트가 설정되면 그쪽에 맡긴다 (두 번 찍지 않게)
+    log.setLevel(os.environ.get("AOM_LOG_LEVEL", "WARNING"))  # 회차 지연 로그(INFO)는 잴 때만 켠다
 _warm_task = None
 
 
@@ -94,6 +99,7 @@ class Session:
     # (누적 바이트, 받은 서버 시각). 발화 끝 t0를 짚는다(A-8 5.2). 0.1초 프레임이면 약 5분
     frames: deque = field(default_factory=lambda: deque(maxlen=3000))
     triggers: set = field(default_factory=set)  # 보내는 중인 트리거 task
+    partial: bool = False  # 앱이 start에서 미확정 전사를 달라고 했다
 
 
 def parse_time(value) -> datetime:
@@ -167,7 +173,7 @@ async def open_session(ws: WebSocket) -> Session:
 
     async def on_change(change):  # 처리 줄: LLM → ⑥-a → 저장 → 트리거 (A-8 4절)
         await save_event(s.user_id, s.session_id, change, {"stt": stt.STT_NAME, "detect": detect.MODEL})
-        if change["called"]:  # 재시도가 처리 줄을 막지 않게 따로 돌린다 (A-8 4절)
+        if change["kind"] == "event":  # 재시도·채우기가 처리 줄을 막지 않게 따로 돌린다 (A-8 4절)
             task = asyncio.create_task(finish_event(s.user_id, change))
             s.triggers.add(task)
             task.add_done_callback(s.triggers.discard)
@@ -177,6 +183,7 @@ async def open_session(ws: WebSocket) -> Session:
             await ws.send_json({"type": "state", "at": iso(change["when_end"]), "summary": change["current_state"]})
 
     s.detector.on_change = on_change
+    s.partial = msg.get("partial") is True
     await ws.send_json({"type": "ready", "session_id": str(session_id)})
     return s
 
@@ -203,19 +210,25 @@ async def save_event(user_id: str, session_id: uuid.UUID, change: dict, models: 
 
 
 async def finish_event(user_id: str, change: dict) -> None:
-    """⑧ 저장된 부른 일이면 트리거를 보내고, save·trigger 시간과 결과를 한 번에 고친다 (A-8 2.8·6.5)."""
+    """⑧ 저장된 사건의 나머지 칸을 채우고, 부른 일이면 그동안 트리거를 보낸다. 트리거 결과를 먼저 적고 채운 칸은 뒤에 따로 고친다 (A-8 2.8·6.5)."""
+    text = change.pop("input", None)  # LLM 입력은 응답에 싣지 않는다
     if change["event_id"] is None:
         return
     status = trigger_id = None
-    if change["called"]:
+    payload = trigger.body(change) if change["called"] else None  # 채우기 전 칸으로 굳힌다. 재시도도 같은 본문이다
+    fill = asyncio.create_task(detect.fill(change, text)) if text else None  # 트리거는 채우기를 기다리지 않는다
+    if payload:
         t = time.perf_counter()
-        status, trigger_id = await trigger.send(user_id, change)
+        status, trigger_id = await trigger.send(user_id, payload)
         change["stage_ms"]["trigger"] = round((time.perf_counter() - t) * 1000)  # 재시도 기다림 포함
         change["trigger_status"], change["trigger_id"] = status, trigger_id
-    try:
-        await db.finish_event(change["event_id"], change["stage_ms"], status, trigger_id)
-    except Exception:
-        log.exception("events 고치기 실패 (%s)", change["event_id"])
+    for filled in (None, change) if fill else (None,):
+        if filled:
+            await fill
+        try:
+            await db.finish_event(change["event_id"], change["stage_ms"], status, trigger_id, filled)
+        except Exception:
+            log.exception("events 고치기 실패 (%s)", change["event_id"])
 
 
 async def save_location(s: Session, msg: dict) -> None:
@@ -234,28 +247,39 @@ async def save_location(s: Session, msg: dict) -> None:
 
 
 async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
-    """STT 확정 문장을 저장하고 앱에 보낸다. 단어 시각은 STT 스트림 시작 기준이다 (A-8 2.2)."""
+    """STT 확정 문장을 앱에 보내고 저장한다. 단어 시각은 STT 스트림 시작 기준이다 (A-8 2.2)."""
     base = device_time(s.started_at, stt_offset)
     async for sentence in s.stt.sentences():
+        if isinstance(sentence, stt.Partial):
+            if s.partial:
+                try:
+                    await ws.send_json({"type": "partial", "text": sentence.text})
+                except Exception:
+                    log.debug("partial 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
+            continue
         t0 = received_at(s.frames, stt_offset + sentence.end_ms * BYTES_PER_SECOND // 1000)
         stt_ms = round((time.perf_counter() - t0) * 1000) if t0 else None  # A-8 5.2 stt
         start = base + timedelta(milliseconds=sentence.start_ms)
         end = base + timedelta(milliseconds=sentence.end_ms)
+        if sentence.text:  # 앱 → 변화 감지 → 저장 순서. state가 transcript보다 먼저 가지 않게 앱에 먼저 보낸다
+            try:
+                await ws.send_json({"type": "transcript", "text": sentence.text, "start": iso(start), "end": iso(end)})
+            except Exception:
+                log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
+        if detect.passes(sentence.text):  # 저장을 기다리지 않고 먼저 건다. 저장은 거르개와 무관하게 한다 (A-8 2.4)
+            s.detector.add(start, end, sentence.speaker, sentence.text, stt_ms, t0)
+            if called := s.detector.wake():  # 호명은 처리 줄을 기다리지 않고 바로 저장·트리거
+                task = asyncio.create_task(s.detector.on_change(called))
+                s.triggers.add(task)
+                task.add_done_callback(s.triggers.discard)
+            else:
+                s.detector.poke()
         try:
             await db.insert_transcript(
                 s.user_id, s.session_id, s.device_id, start, end, sentence.speaker, sentence.text, stt.STT_NAME
             )
         except Exception:
             log.exception("transcripts 저장 실패")  # 흐름은 이어 간다 (A-8 6.5)
-        if sentence.text:
-            try:
-                await ws.send_json({"type": "transcript", "text": sentence.text, "start": iso(start), "end": iso(end)})
-            except Exception:
-                log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
-        if detect.passes(sentence.text):  # 저장은 거르개와 무관하게 위에서 했다 (A-8 2.4)
-            s.detector.add(start, end, sentence.speaker, sentence.text, stt_ms)
-            s.detector.poke()
-
 
 async def close(ws: WebSocket, c: Close) -> None:
     if c.error:
@@ -382,7 +406,7 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
             continue
         d.add(s.start, s.end, s.speaker, s.text)
         t = time.perf_counter()
-        change = await d.round()
+        change = d.wake() or await d.round()
         if change:
             ms = round((time.perf_counter() - t) * 1000)
             await save_event(body.user_id, sid, change, {"stt": "inject", "detect": detect.MODEL})

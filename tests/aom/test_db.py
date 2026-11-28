@@ -65,7 +65,12 @@ def test_event_roundtrip(query):
     assert ctx == {"who": "교수", "where": "강의실", "what": "12월 3일(목) 휴강", "how": "", "why": "학회", "detail": ""}
     assert stage["save"] == 12 and mods == models
     assert (status, tid, called) == (None, None, True)
-    run(db.finish_event(e1, {"save": 12, "trigger": 30}, "sent", "t_8812"))  # UPDATE 하나로 셋 다
+    filled = event(reason="채운 까닭", current_state="채운 상태") | {"who": "채운 사람"}
+    run(db.finish_event(e1, {"save": 12}, "sent", "t_1", filled))  # 채운 칸도 같은 UPDATE로
+    assert query("select context->>'who', current_state, reason, trigger_id from aom.events where event_id = %s",
+                 e1) == [("채운 사람", "채운 상태", "채운 까닭", "t_1")]
+    run(db.finish_event(e1, {"save": 12, "trigger": 30}, "sent", "t_8812"))  # UPDATE 하나로 셋 다. 채운 칸은 그대로
+    assert query("select context->>'who' from aom.events where event_id = %s", e1) == [("채운 사람",)]
     assert query("select stage_ms, trigger_status, trigger_id from aom.events where event_id = %s", e1) == [
         ({"save": 12, "trigger": 30}, "sent", "t_8812")]
 

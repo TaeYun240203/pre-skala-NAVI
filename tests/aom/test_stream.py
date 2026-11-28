@@ -81,8 +81,9 @@ def fake_ask(monkeypatch):
 
 
 def no_change(**over):
+    call = over.pop("call", False)  # 부를지는 verdict에서 나온다
     out = {k: "" for k in detect.SCHEMA["properties"]}
-    out.update(call=False, kind="none", category="other", evidence=[])
+    out.update(verdict="user_schedule" if call else "nothing_new", kind="none", category="other", evidence=[])
     out.update(over)
     return out
 
@@ -356,7 +357,7 @@ def test_short_sentence_saved_not_detected(client, fake_stt, fake_ask, query):
 
 def test_state_sent(client, fake_stt, fake_ask):
     fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
-    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    fake_ask.replies = [no_change(kind="state", what="강의를 듣는 중", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         open_session(ws)
         ws.send_json({"type": "stop"})
@@ -377,7 +378,7 @@ def test_user_name_in_input(client, fake_stt, fake_ask):
 
 def test_location_move_detects(client, fake_stt, fake_ask):
     fake_stt.emit = [(FRAME, Sentence("이제 출발하자", 0, 900, "1"))]
-    fake_ask.replies = [no_change(kind="state", current_state="출발 준비", evidence=[1])]
+    fake_ask.replies = [no_change(kind="state", what="출발 준비", evidence=[1])]
     loc = {"type": "location", "at": "2026-11-28T12:40:00.000+09:00", "lat": 37.5665, "lng": 126.978}
     with client.websocket_connect(URL) as ws:
         open_session(ws)
@@ -394,19 +395,20 @@ def test_location_move_detects(client, fake_stt, fake_ask):
 
 def test_stream_saves_event(client, fake_stt, fake_ask, query):
     fake_stt.emit = [(FRAME, Sentence("다음 주 목요일은 휴강입니다", 0, 90, "1"))]
-    fake_ask.replies = [no_change(call=True, kind="event", category="person", what="교수 소개", prompt="메모",
-                                  evidence=[1])]
+    fake_ask.replies = [no_change(call=True, kind="event", category="person", what="교수 소개", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         sid = open_session(ws)
         ws.send_bytes(bytes(FRAME))
         assert ws.receive_json()["type"] == "transcript"
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
-    [(eid, called, reason, prompt, stage, models)] = query(
-        "select event_id, called, reason, prompt, stage_ms, models from aom.events where session_id = %s", sid)
+    [(eid, called, reason, prompt, who, stage, models)] = query(
+        "select event_id, called, reason, prompt, context->>'who', stage_ms, models from aom.events"
+        " where session_id = %s", sid)
     assert eid.startswith("e_")
-    assert (called, reason, prompt) == (False, "MVP 기준 밖", "")  # ⑥-a 뒤 값
-    assert set(stage) == {"stt", "detect", "gate", "save"} and isinstance(stage["stt"], int)
+    assert (called, reason, prompt) == (False, "MVP 기준 밖", "")  # ⑥-a 뒤 값. 채우기가 까닭을 덮지 않는다
+    assert who == "채운 사람"  # 부르지 않은 사건도 나머지 칸을 채운다
+    assert set(stage) == {"stt", "detect", "gate", "save", "fill"} and isinstance(stage["stt"], int)
     assert models == {"stt": STT_NAME, "detect": detect.MODEL}
 
 
@@ -416,7 +418,7 @@ def test_stream_event_save_fails_state_still_sent(client, fake_stt, fake_ask, mo
 
     monkeypatch.setattr(routes.db, "insert_event", broken)
     fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
-    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    fake_ask.replies = [no_change(kind="state", what="강의를 듣는 중", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         open_session(ws)
         ws.send_json({"type": "stop"})
@@ -428,7 +430,7 @@ def test_stream_event_save_fails_state_still_sent(client, fake_stt, fake_ask, mo
 def test_stream_loads_prev_state(client, fake_stt, fake_ask):
     """직전 상태는 세션이 바뀌어도 이어진다 (A-8 2.5)."""
     fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
-    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    fake_ask.replies = [no_change(kind="state", what="강의를 듣는 중", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         open_session(ws)
         ws.send_json({"type": "stop"})
@@ -444,7 +446,7 @@ def test_stream_loads_prev_state(client, fake_stt, fake_ask):
     assert "직전 상태: 강의를 듣는 중 (11-28 12:40)" in fake_ask.inputs[1]
 
 
-CALL = dict(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", prompt="메모", evidence=[1])
+CALL = dict(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", evidence=[1])
 
 
 def test_stream_sends_trigger(client, fake_stt, fake_ask, query, harness):
@@ -457,10 +459,12 @@ def test_stream_sends_trigger(client, fake_stt, fake_ask, query, harness):
         assert ws.receive_json()["type"] == "transcript"
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
-    [(eid, status, tid, stage)] = query(
-        "select event_id, trigger_status, trigger_id, stage_ms from aom.events where session_id = %s", sid)
+    [(eid, status, tid, stage, who, state)] = query(
+        "select event_id, trigger_status, trigger_id, stage_ms, context->>'who', current_state from aom.events"
+        " where session_id = %s", sid)
     assert (status, tid) == ("sent", "t_1")  # 닫기 전에 남은 트리거를 기다렸다
-    assert set(stage) == {"stt", "detect", "gate", "save", "trigger"}
+    assert set(stage) == {"stt", "detect", "gate", "save", "trigger", "fill"}
+    assert (who, state) == ("채운 사람", "채운 상태")  # 트리거와 같이 돌려 채운 칸
     [req] = harness.requests
     sent = json.loads(req.content)
     assert req.headers["X-User-Id"] == "u_1" and sent["event_id"] == eid
@@ -497,3 +501,53 @@ def test_stream_trigger_off_the_line(client, fake_stt, fake_ask, harness):
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
     assert order == ["ask", "ask", "trigger"]
+
+
+def test_detect_starts_before_transcript_saved(client, fake_stt, monkeypatch):
+    """저장을 기다리지 않고 변화 감지를 먼저 건다. 저장 시간만큼 선톡이 빨라진다."""
+    order = []
+    insert = routes.db.insert_transcript
+
+    async def slow_insert(*a):
+        await asyncio.sleep(0.05)
+        await insert(*a)
+        order.append("saved")
+
+    async def ask(user_input):
+        order.append("asked")
+        return no_change()
+
+    monkeypatch.setattr(routes.db, "insert_transcript", slow_insert)
+    monkeypatch.setattr(detect, "ask", ask)
+    fake_stt.emit = [(FRAME, Sentence("내일 세 시에 회의 있어요", 0, 100, "1"))]
+    with client.websocket_connect(URL) as ws:
+        ws.send_json(start_msg())
+        ws.receive_json()
+        ws.send_bytes(silent_wav_pcm(0.1))
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)  # 저장이 끝난 뒤에 닫힌다
+    assert order == ["asked", "saved"]
+
+
+def test_partial_sent_when_requested(client, fake_stt):
+    """start에 partial: true를 넣은 앱에만 미확정 전사를 보낸다."""
+    fake_stt.emit = [(FRAME, stt.Partial("내일 세")), (FRAME, Sentence("내일 세 시에 회의 있어요", 0, 100, "1"))]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws, partial=True)
+        ws.send_bytes(silent_wav_pcm(0.1))
+        assert ws.receive_json() == {"type": "partial", "text": "내일 세"}
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+
+
+def test_partial_off_by_default(client, fake_stt, query):
+    fake_stt.emit = [(FRAME, stt.Partial("내일 세")), (FRAME, Sentence("내일 세 시에 회의 있어요", 0, 100, "1"))]
+    with client.websocket_connect(URL) as ws:
+        sid = open_session(ws)
+        ws.send_bytes(silent_wav_pcm(0.1))
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    assert query("select count(*) from aom.transcripts where session_id = %s", sid) == [(1,)]  # 저장하지 않는다

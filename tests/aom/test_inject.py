@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -15,8 +16,9 @@ def token(monkeypatch):
 
 
 def change(**over):
+    call = over.pop("call", False)  # 부를지는 verdict에서 나온다
     out = {k: "" for k in detect.SCHEMA["properties"]}
-    out.update(call=False, kind="none", category="other", evidence=[])
+    out.update(verdict="user_schedule" if call else "nothing_new", kind="none", category="other", evidence=[])
     out.update(over)
     return out
 
@@ -68,14 +70,17 @@ def test_inject_returns_changes(monkeypatch, query, harness):
     assert isinstance(c["ms"], int)
     assert out["failures"] == 0
     assert c["called"] is True and c["event_id"].startswith("e_")
-    assert set(c["stage_ms"]) == {"stt", "detect", "gate", "save", "trigger"}
+    assert set(c["stage_ms"]) == {"stt", "detect", "gate", "save", "trigger", "fill"}
+    assert (c["who"], c["reason"], c["prompt"]) == ("채운 사람", detect.VERDICTS["user_schedule"], "") and "input" not in c
     [req] = harness.requests  # 저장 뒤 한 번 보낸다 (A-2 3.1)
     sent = json.loads(req.content)
     assert req.headers["X-User-Id"] == "u_1" and sent["event_id"] == c["event_id"]
     assert sent["location"] == {"lat": 37.5665, "lng": 126.978, "at": "2026-11-28T12:40:00.000+09:00"}
+    assert sent["context"]["what"] == "12월 3일(목) 휴강" and sent["context"]["who"] == ""  # 채우기를 기다리지 않는다
     assert (c["trigger_status"], c["trigger_id"]) == ("sent", "t_1")
-    assert query("select trigger_status, trigger_id, stage_ms ? 'trigger' from aom.events where event_id = %s",
-                 c["event_id"]) == [("sent", "t_1", True)]
+    assert query("select trigger_status, trigger_id, stage_ms ? 'trigger', context->>'who', current_state, reason"
+                 " from aom.events where event_id = %s",
+                 c["event_id"]) == [("sent", "t_1", True, "채운 사람", "채운 상태", detect.VERDICTS["user_schedule"])]
     [(sid, device, reason, dur)] = query(
         "select session_id, device_id, end_reason, ended_at - started_at from aom.sessions where user_id = 'u_1'")
     assert (device, reason, dur.total_seconds()) == ("inject", "stop", 7)
@@ -98,11 +103,11 @@ def post(monkeypatch, reply):
 CALL = dict(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", evidence=[1])
 
 
-def test_inject_not_called_no_trigger(monkeypatch, query, harness):
+def test_inject_not_called_no_trigger(monkeypatch, query, harness, filled):
     c = post(monkeypatch, change(**CALL | {"call": False}))
-    assert harness.requests == []
-    assert query("select trigger_status, trigger_id, stage_ms ? 'save', stage_ms ? 'trigger' from aom.events"
-                 " where event_id = %s", c["event_id"]) == [(None, None, True, False)]
+    assert harness.requests == [] and len(filled) == 1  # 보내지는 않지만 참은 까닭과 나머지 칸은 채운다
+    assert query("select trigger_status, trigger_id, stage_ms ? 'save', stage_ms ? 'trigger', reason from aom.events"
+                 " where event_id = %s", c["event_id"]) == [(None, None, True, False, detect.VERDICTS["nothing_new"])]
 
 
 def test_inject_save_fails_no_trigger(monkeypatch, db_url, harness):
@@ -113,6 +118,30 @@ def test_inject_save_fails_no_trigger(monkeypatch, db_url, harness):
     c = post(monkeypatch, change(**CALL))
     assert c["called"] is True and c["event_id"] is None
     assert harness.requests == []  # 저장에 실패하면 보내지 않는다 (A-8 6.5)
+    assert "input" not in c  # LLM 입력(직전 상태·최근 사건 포함)은 응답에 싣지 않는다
+
+
+def test_inject_retry_sends_same_body(monkeypatch, harness):
+    """503 뒤 재시도 사이에 채우기가 끝나도 같은 event_id로 같은 본문(채우기 전 칸)을 보낸다."""
+    harness.replies = [(503, {"detail": "바쁨"})]
+    c = post(monkeypatch, change(**CALL))
+    first, retry = harness.requests
+    assert c["who"] == "채운 사람" and json.loads(first.content)["context"]["who"] == ""
+    assert first.content == retry.content
+
+
+def test_inject_trigger_result_saved_before_fill(monkeypatch, query, harness):
+    """트리거 결과는 채우기를 기다리지 않고 적는다. 채우는 사이에 프로세스가 죽어도 남는다."""
+    seen = []
+
+    async def slow_fill(change, user_input):
+        await asyncio.sleep(0.3)
+        seen.append(query("select trigger_status, trigger_id from aom.events where event_id = %s", change["event_id"]))
+
+    monkeypatch.setattr(detect, "fill", slow_fill)
+    c = post(monkeypatch, change(**CALL))
+    assert seen == [[("sent", "t_1")]]
+    assert query("select trigger_status from aom.events where event_id = %s", c["event_id"]) == [("sent",)]
 
 
 def test_inject_trigger_failed(monkeypatch, query, harness):
@@ -122,3 +151,18 @@ def test_inject_trigger_failed(monkeypatch, query, harness):
     assert (c["trigger_status"], c["trigger_id"]) == ("failed", None)
     assert query("select trigger_status, trigger_id from aom.events where event_id = %s", c["event_id"]) == [
         ("failed", None)]
+
+
+def test_inject_wake_triggers_without_llm(monkeypatch, query, harness, filled):
+    async def never(user_input):
+        raise AssertionError("호명은 LLM을 부르지 않는다")
+
+    monkeypatch.setattr(detect, "ask", never)
+    b = body() | {"sentences": [{"speaker": "1", "text": "나비야, 내일 알람 뭐 있어?",
+                                 "start": "2026-11-28T12:40:01+09:00", "end": "2026-11-28T12:40:03+09:00"}]}
+    r = TestClient(app).post(URL, json=b, headers={"X-AOM-Token": "test-token"})
+    (c,) = r.json()["changes"]
+    sent = json.loads(harness.requests[0].content)
+    assert c["trigger_status"] == "sent" and filled == []
+    assert sent["context"]["what"] == "호명: 내일 알람 뭐 있어?" and sent["prompt"] == detect.WAKE_MEMO
+    assert query("SELECT called, reason FROM aom.events WHERE event_id = %s", c["event_id"]) == [(True, "호명")]

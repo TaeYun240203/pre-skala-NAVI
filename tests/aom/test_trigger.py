@@ -30,7 +30,7 @@ def change(**over):
 
 
 def send(**over):
-    return asyncio.run(trigger.send("u_1", change(**over)))
+    return asyncio.run(trigger.send("u_1", trigger.body(change(**over))))
 
 
 def test_body():

@@ -6,7 +6,7 @@ import httpx
 import psycopg
 import pytest
 
-from aom import db, trigger
+from aom import db, detect, trigger
 
 # psycopg async는 Windows 기본 ProactorEventLoop에서 돌지 않는다
 if sys.platform == "win32":
@@ -32,6 +32,23 @@ def query(db_url):
             return conn.execute(sql, params).fetchall()
 
     return run
+
+
+FILLED = {"who": "채운 사람", "where": "", "how": "", "why": "", "detail": "",
+          "current_state": "채운 상태"}
+
+
+@pytest.fixture(autouse=True)
+def filled(monkeypatch):
+    """부른 일의 나머지 칸을 채우는 LLM 호출 대신. 받은 입력은 list에 남는다. 테스트는 ask를 따로 바꿔 끼운다."""
+    inputs = []
+
+    async def fake(instructions, schema, user_input, timeout, stop=None, tier=None):
+        inputs.append(user_input)
+        return dict(FILLED)
+
+    monkeypatch.setattr(detect, "complete", fake, raising=False)
+    return inputs
 
 
 @pytest.fixture(autouse=True)
