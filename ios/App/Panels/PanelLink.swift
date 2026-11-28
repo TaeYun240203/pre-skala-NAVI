@@ -1,0 +1,109 @@
+import Foundation
+import Observation
+import SkalaCore
+
+@MainActor
+@Observable
+final class PanelLink {
+    private static let connectTimeout: Duration = .seconds(10)
+    private let panel: ChatPanel
+    private let api: WorkspaceAPI?
+    private var backoff = Backoff()
+    private var task: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+    private(set) var isDisposed = false
+
+    private(set) var state: PanelState
+    private(set) var stopReason: TicketStopReason?
+    private(set) var attempt = 0
+    private(set) var socketURL: URL?
+
+    init(panel: ChatPanel, api: WorkspaceAPI?) {
+        self.panel = panel
+        self.api = api
+        state = api == nil ? .notConfigured : .connecting
+    }
+
+    func start() {
+        guard state == .connecting, task == nil, socketURL == nil, !isDisposed else { return }
+        requestTicket()
+    }
+
+    func opened(attempt: Int) {
+        guard !isDisposed, self.attempt == attempt, state == .connecting, deadline != nil else { return }
+        deadline?.cancel()
+        deadline = nil
+        state = .connected
+        backoff.reset()
+    }
+
+    func lost(attempt: Int) {
+        guard !isDisposed, self.attempt == attempt,
+              state == .connecting && deadline != nil || state == .connected else { return }
+        deadline?.cancel()
+        deadline = nil
+        scheduleRetry()
+    }
+
+    func retryNow() {
+        guard !isDisposed, state == .waiting else { return }
+        task?.cancel()
+        requestTicket()
+    }
+
+    func retry() {
+        guard !isDisposed, state == .stopped else { return }
+        stopReason = nil
+        backoff.reset()
+        requestTicket()
+    }
+
+    func stop() {
+        isDisposed = true
+        task?.cancel()
+        task = nil
+        deadline?.cancel()
+        deadline = nil
+        socketURL = nil
+    }
+
+    private func requestTicket() {
+        guard let api, !isDisposed else { return }
+        state = .connecting
+        let target = panel == .monitor ? "screen" : "terminal"
+        task = Task { [weak self] in
+            let outcome = await api.ticket(for: target)
+            guard let self, !Task.isCancelled, !self.isDisposed else { return }
+            self.task = nil
+            switch outcome {
+            case let .ticket(ticket):
+                guard let address = api.socketBase?.appending(path: target)
+                    .appending(queryItems: [URLQueryItem(name: "ticket", value: ticket)]) else {
+                    self.scheduleRetry()
+                    return
+                }
+                self.attempt += 1
+                self.socketURL = address
+                let attempt = self.attempt
+                self.deadline = Task { [weak self] in
+                    do { try await Task.sleep(for: Self.connectTimeout) } catch { return }
+                    self?.lost(attempt: attempt)
+                }
+            case let .stop(reason):
+                self.stopReason = reason
+                self.state = .stopped
+            case .retry:
+                self.scheduleRetry()
+            }
+        }
+    }
+
+    private func scheduleRetry() {
+        state = .waiting
+        let delay = backoff.next()
+        task = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            self?.requestTicket()
+        }
+    }
+}
