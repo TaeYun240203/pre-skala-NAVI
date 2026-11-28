@@ -12,7 +12,6 @@ targets:
     platform: macOS
     deploymentTarget: '26.0'
     sources:
-      - path: ../shared/TerminalInput
       - path: App
         excludes:
           - Resources/web
@@ -22,6 +21,7 @@ targets:
       - path: ../computer/executor
         type: folder
         buildPhase: resources
+      - path: ../shared/TerminalInput
     configFiles:
       Debug: Local.xcconfig
       Release: Local.xcconfig
