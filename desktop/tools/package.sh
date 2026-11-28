@@ -3,6 +3,7 @@
 # 결과: desktop/dist/mr.skala-macos.zip (설치는 desktop/install.sh)
 set -eu
 cd "$(dirname "$0")/.."
+[ -f Local.xcconfig ] || cp Local.example.xcconfig Local.xcconfig   # CI에는 Local.xcconfig가 없다
 xcodegen generate >/dev/null
 xcodebuild -project MrSkalaDesktop.xcodeproj -scheme MrSkalaDesktop -configuration Release \
   -destination 'generic/platform=macOS' -xcconfig Local.example.xcconfig -derivedDataPath build/release \

@@ -20,6 +20,7 @@ on:
       - ".github/workflows/deploy-computer.yaml"
       - "ios/**"
       - "desktop/**"
+      - ".github/workflows/desktop-package.yaml"
   workflow_dispatch:
 
 concurrency:
