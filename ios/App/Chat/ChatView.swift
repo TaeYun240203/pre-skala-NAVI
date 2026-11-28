@@ -163,6 +163,11 @@ struct ChatView: View {
             }
             .safeAreaBar(edge: .bottom) {
                 VStack(spacing: 0) {
+                    if model.listening.isRecording {
+                        MicWaveform(capture: model.capture)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, Space.xs)
+                    }
                     ComposerBar(store: store)
                     if let dismissGuide { FirstRunGuide(onDismiss: dismissGuide) }
                 }
@@ -170,7 +175,7 @@ struct ChatView: View {
             .gesture(DrawerEdgeSwipe(isEnabled: canSwipeToOpenMenu, openMenu: onMenu))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: onMenu)
+                    ChatMenuButton(openMenu: onMenu)
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -202,7 +207,11 @@ struct ChatView: View {
                                 .buttonStyle(.borderless)
                                 .accessibilityIdentifier("chat.older")
                         }
-                        ForEach(store.timeline.messages, id: \.id) { message in
+                        let messages = store.timeline.messages
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            if let day = DayDivider.startDay(of: messages, at: index) {
+                                DayDivider(date: day)
+                            }
                             MessageRow(
                                 message: message, showsReplies: openReplies.contains(message.id),
                                 isSending: store.isSending, onReply: { store.press($0, replyTo: message.id) }

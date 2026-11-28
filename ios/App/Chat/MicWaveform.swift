@@ -1,9 +1,7 @@
 import SwiftUI
 
 @MainActor
-struct ChatMenuMeter: View {
-    let listening: ListeningController
-    let capture: AudioCapture
+struct ChatMenuButton: View {
     let openMenu: () -> Void
 
     var body: some View {
@@ -16,18 +14,11 @@ struct ChatMenuMeter: View {
         .glassEffect(.regular.interactive(), in: Circle())
         .accessibilityLabel("메뉴")
         .accessibilityIdentifier("chat.menu")
-        .overlay(alignment: .bottom) {
-            if listening.isRecording {
-                MicWaveform(capture: capture)
-                    .offset(y: MicWaveform.height + 4)
-                    .allowsHitTesting(false)
-            }
-        }
     }
 }
 
 @MainActor
-private struct MicWaveform: View {
+struct MicWaveform: View {
     static let height: CGFloat = 16
     let capture: AudioCapture
 

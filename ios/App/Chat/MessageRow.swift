@@ -14,7 +14,15 @@ struct MessageRow: View {
         VStack(alignment: fromUser ? .trailing : .leading, spacing: Space.s) {
             HStack(spacing: 0) {
                 if fromUser { Spacer(minLength: Space.xxl) }
-                MessageBubble(text: message.text, fromUser: fromUser)
+                VStack(alignment: fromUser ? .trailing : .leading, spacing: Space.xs) {
+                    MessageBubble(text: message.text, fromUser: fromUser)
+                    if let sentAt = SkalaTime.parse(message.at) {
+                        Text(sentAt, format: Self.timeFormat)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, Space.xs)
+                    }
+                }
                 if !fromUser { Spacer(minLength: Space.xxl) }
             }
             if showsReplies {
@@ -22,6 +30,40 @@ struct MessageRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: fromUser ? .trailing : .leading)
+    }
+
+    private static let timeFormat = Date.FormatStyle(date: .omitted, time: .shortened)
+        .locale(Locale(identifier: "en_US"))
+}
+
+@MainActor
+struct DayDivider: View {
+    let date: Date
+
+    static func startDay(of messages: [ChatMessage], at index: Int) -> Date? {
+        guard let date = SkalaTime.parse(messages[index].at) else { return nil }
+        guard index > 0, let previous = SkalaTime.parse(messages[index - 1].at) else { return date }
+        return Calendar.current.isDate(previous, inSameDayAs: date) ? nil : date
+    }
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            line
+            Text(date, format: .dateTime.month().day().weekday(.wide))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+            line
+        }
+        .padding(.vertical, Space.xs)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat.dayDivider")
+    }
+
+    private var line: some View {
+        Rectangle()
+            .fill(Color.accentColor)
+            .frame(height: 1)
     }
 }
 
