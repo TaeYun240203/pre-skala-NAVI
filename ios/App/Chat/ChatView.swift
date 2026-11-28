@@ -98,6 +98,9 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaBar(edge: .top) {
                 VStack(spacing: 0) {
+                    listenControls
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, Space.l)
                     listenControls.statusNote.padding(.horizontal, Space.l)
                     if let openPanel {
                         PanelCard {
@@ -134,9 +137,6 @@ struct ChatView: View {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     panelToggle(.location, id: "chat.location")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    listenControls
                 }
             }
             .navigationBarTitleDisplayMode(.inline)

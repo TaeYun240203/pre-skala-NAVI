@@ -10,7 +10,7 @@ struct ListenControls: View {
     private var locationOn: Bool { listening.locationWanted && listening.locationPermission == .granted }
 
     var body: some View {
-        HStack(spacing: Space.s) {
+        VStack(alignment: .trailing, spacing: Space.xs) {
             Toggle(isOn: micBinding.animation(.snappy)) {
                 Label("마이크", systemImage: micOn ? "mic.fill" : "mic.slash")
                     .labelStyle(.iconOnly)
