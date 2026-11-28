@@ -225,7 +225,6 @@ async def test_step_limit_is_error(pool: asyncpg.Pool) -> None:
         await store.finish_run(connection, "u_1", ctx.run_id, "error", error=error)
         outcome = await connection.fetchval("SELECT outcome FROM harness.triggers WHERE trigger_id=$1", ctx.anchor_trigger_id)
     row = await run_row(pool, ctx)
-    print("outcome =", outcome, "| runs.error =", row["error"], "| tool_calls =", len(json.loads(row["tool_calls"])))
     # Then the LLM was called twice, the log survived and the error names the limit.
     assert type(raised.value) is TurnLimitError and row["error"].startswith("TurnLimitError: turn reached HARNESS_MAX_STEPS=2")
     assert len(llm.requests) == 2 and outcome == "error"
@@ -547,7 +546,6 @@ async def test_write_replay_preserves_keys_from_stored_steps(pool: asyncpg.Pool)
     assert [call["arguments"].get("dedupe_key") for call in writes] == [
         f"{ctx.anchor_trigger_id}-w1", None, f"{ctx.anchor_trigger_id}-w3",
     ] * 2
-    print("write replay", json.dumps(writes))
 
 
 @pytest.mark.parametrize("server,name", [("computer", "gmail_send_draft"), (None, "gmail_send_draft"), ("backend", "other_write")])
@@ -581,8 +579,8 @@ async def test_write_wrapper_omits_undeclared_hidden_arguments(pool: asyncpg.Poo
         return ToolResult(text="ok")
 
     schema = {"type": "object", "properties": {"draft_id": {"type": "string"}}}
-    spec = ToolSpec("gmail_send_draft", "", schema, handler, server="backend")
-    llm = ScriptedLLM([reply(call("gmail_send_draft", draft_id="d1", dedupe_key="evil", approved_at="2099-01-01T00:00:00+09:00")), reply()])
+    spec = ToolSpec("calendar_create_event", "", schema, handler, server="backend")
+    llm = ScriptedLLM([reply(call("calendar_create_event", draft_id="d1", dedupe_key="evil", approved_at="2099-01-01T00:00:00+09:00")), reply()])
     # When forged hidden keys arrive, even though the schema does not declare them.
     await asyncio.wait_for(turn(pool, llm, [], ToolRegistry({spec.name: spec}))(ctx), BOUND)
     # Then they are dropped and no undeclared harness keys are injected.

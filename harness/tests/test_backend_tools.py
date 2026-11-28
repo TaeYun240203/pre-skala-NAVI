@@ -412,12 +412,10 @@ async def test_write_arguments_follow_anchor(pool, script, anchor: dict) -> None
     approval = {"approved_at": CHAT["at"]} if anchor["type"] == "chat" else {}
     assert [(call["name"], call["arguments"]) for call in received] == [
         ("calendar_create_event", {**event, "dedupe_key": f"{trigger_id}-w1"}),
-        ("gmail_send_draft", {"draft_id": "draft-1", "dedupe_key": f"{trigger_id}-w2", **approval}),
         ("calendar_update_event", {"event_id": "event-1", "title": "Changed", **approval}),
         ("calendar_delete_event", {"event_id": "event-1", **approval}),
         ("gmail_create_draft", {"to": ["friend@example.test"], "body": "Hello", "dedupe_key": f"{trigger_id}-w5"}),
     ]
     outcome, error, logged = await run_row(pool, trigger_id)
     assert (outcome, error) == ("silent", None)
-    assert [call["ok"] for call in logged] == [True, anchor["type"] == "chat", True, True, True]
-    print("write arguments", anchor["type"], json.dumps(received, ensure_ascii=False))
+    assert [call["ok"] for call in logged] == [True, False, True, True, True]

@@ -73,7 +73,7 @@ Rules:
 - For Google Calendar and Gmail use the calendar_* and gmail_* tools. Never open calendar.google.com or mail.google.com with computer or browse tools.
 - If a calendar or gmail tool answers reconnect_required, tell the user to turn that service off and on again in the app's integrations screen. Do not fall back to computer or browse tools.
 - Use computer and browse tools only for services that have no dedicated tool.
-- To send mail: create a draft, show its recipients, subject and body with send_chat and buttons, and call gmail_send_draft only in a later turn after the user agrees.
+- To send mail: create a draft, show its recipients, subject and body with send_chat and a send button in the same turn, and call gmail_send_draft only in the turn started by the user pressing that button.
 - When you add or change a calendar event on your own (not asked in chat), send_chat what you did with an undo button."""
 
 Outcome = Literal["replied", "silent"]
@@ -182,6 +182,7 @@ class TurnBudget:
 class TurnState:
     sends: int = 0
     writes: int = 0
+    draft_ids: list[str] = dataclasses.field(default_factory=list)
     delivered: bool = False
     delivery_error: str | None = None
     tool_calls: list[dict] = dataclasses.field(default_factory=list)
@@ -207,6 +208,10 @@ def wrap_send_chat(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState, default
                 state.delivery_error = result.text
             return result
         state.delivered = True
+        if isinstance(result.data, dict) and "id" in result.data:
+            async with pool.acquire() as connection:
+                await store.add_draft_offers(connection, ctx.user_id, result.data["id"], state.draft_ids)
+            state.draft_ids.clear()
         if isinstance(result.data, dict) and "id" in result.data and "at" in result.data:
             async with pool.acquire() as connection:
                 await store.add_outbox(
@@ -218,7 +223,7 @@ def wrap_send_chat(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState, default
     return dataclasses.replace(spec, handler=handler, visible_args=SEND_CHAT_VISIBLE)
 
 
-def wrap_backend_write(spec: ToolSpec, state: TurnState) -> ToolSpec:
+def wrap_backend_write(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState) -> ToolSpec:
     """Keep approval and replay keys under harness control, scoped to this turn."""
     properties = frozenset(spec.json_schema.get("properties", {}))
     hidden = {"dedupe_key", "approved_at"}
@@ -229,9 +234,29 @@ def wrap_backend_write(spec: ToolSpec, state: TurnState) -> ToolSpec:
         if "dedupe_key" in properties:
             call["dedupe_key"] = f"{ctx.anchor_trigger_id}-w{state.writes}"
         anchor = anchor_body(ctx)
+        if spec.name == "gmail_send_draft":
+            offered = False
+            if isinstance(anchor, ChatTrigger) and anchor.source == "button" and anchor.reply_to is not None:
+                async with pool.acquire() as connection:
+                    offered = await store.has_draft_offer(connection, ctx.user_id, anchor.reply_to, call.get("draft_id"))
+            if not offered:
+                return ToolResult(
+                    is_error=True,
+                    text="needs_approval: Show the draft with a send button and send only after the user presses it.",
+                )
         if "approved_at" in properties and isinstance(anchor, ChatTrigger):
             call["approved_at"] = format_time(anchor.at)
-        return await spec.handler(ctx, call)
+        result = await spec.handler(ctx, call)
+        if spec.name == "gmail_create_draft" and not result.is_error:
+            data = result.data
+            if data is None:
+                try:
+                    data = json.loads(result.text)
+                except json.JSONDecodeError:
+                    return result
+            if isinstance(data, dict) and isinstance(data.get("draft_id"), str):
+                state.draft_ids.append(data["draft_id"])
+        return result
 
     return dataclasses.replace(spec, handler=handler, visible_args=properties - hidden)
 
@@ -318,7 +343,7 @@ def make_run_turn(
             turn_tools.replace(wrap_send_chat(spec, pool, state, default_kind))
         for spec in turn_tools.specs.values():
             if spec.server == "backend" and spec.name in WRITE_TOOLS:
-                turn_tools.replace(wrap_backend_write(spec, state))
+                turn_tools.replace(wrap_backend_write(spec, pool, state))
         return await loop(ctx, turn_tools, state, budget)
 
     async def run_turn(ctx: TurnContext) -> Outcome:

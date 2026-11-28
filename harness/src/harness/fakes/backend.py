@@ -2,6 +2,7 @@
 
 import argparse
 import hmac
+import hashlib
 import json
 import re
 from typing import Annotated
@@ -21,6 +22,7 @@ from harness.fakes.mcp_results import failure, success
 
 
 ToolResult = Annotated[CallToolResult, dict[str, JsonValue]]
+Recipient = Annotated[str, Field(min_length=3, max_length=320, pattern="@")]
 
 
 class InternalEndpoint:
@@ -109,7 +111,7 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
         dedupe_key: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_.:-]{1,200}$")] = None,
     ) -> ToolResult:
         return success({
-            "id": f"event-{ctx.headers['x-user-id']}-{dedupe_key or '1'}", "title": title,
+            "id": f"event-{ctx.headers['x-user-id']}-{hashlib.sha256((dedupe_key or '1').encode()).hexdigest()[:32]}", "title": title,
             "start": start, "end": end, "all_day": all_day, "location": location,
             "by_skala": True, "duplicate": False,
         })
@@ -136,15 +138,15 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
 
     @server.tool(annotations=write)
     async def gmail_create_draft(
-        ctx: Context, to: Annotated[list[str], Field(min_length=1, max_length=10)],
+        ctx: Context, to: Annotated[list[Recipient], Field(min_length=1, max_length=10)],
         body: Annotated[str, Field(min_length=1, max_length=20000)],
-        cc: Annotated[list[str], Field(max_length=10)] = [],
+        cc: Annotated[list[Recipient], Field(max_length=10)] = [],
         subject: Annotated[str, Field(max_length=300)] = "",
         reply_to_message_id: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")] = None,
         dedupe_key: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_.:-]{1,200}$")] = None,
     ) -> ToolResult:
         return success({
-            "draft_id": f"draft-{ctx.headers['x-user-id']}-{dedupe_key or '1'}",
+            "draft_id": f"draft-{ctx.headers['x-user-id']}-{hashlib.sha256((dedupe_key or '1').encode()).hexdigest()[:32]}",
             "to": to, "cc": cc, "subject": subject, "thread_id": reply_to_message_id or "thread-1", "duplicate": False,
         })
 

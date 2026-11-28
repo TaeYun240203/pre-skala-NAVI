@@ -105,6 +105,22 @@ async def add_outbox(connection: asyncpg.Connection, user_id: str, message_id: i
     )
 
 
+async def add_draft_offers(connection: asyncpg.Connection, user_id: str, message_id: int, draft_ids: Sequence[str]) -> None:
+    await connection.execute(
+        """INSERT INTO harness.draft_offers (user_id,message_id,draft_id)
+           SELECT $1,$2,unnest($3::text[]) ON CONFLICT DO NOTHING""",
+        user_id, message_id, draft_ids,
+    )
+
+
+async def has_draft_offer(connection: asyncpg.Connection, user_id: str, message_id: int, draft_id: str) -> bool:
+    return await connection.fetchval(
+        """SELECT EXISTS (SELECT 1 FROM harness.draft_offers
+           WHERE user_id=$1 AND message_id=$2 AND draft_id=$3)""",
+        user_id, message_id, draft_id,
+    )
+
+
 async def recent_proactive(connection: asyncpg.Connection, user_id: str, *, now: datetime | None = None) -> list[asyncpg.Record]:
     return await connection.fetch(
         """SELECT * FROM harness.outbox WHERE user_id=$1 AND kind='proactive'
