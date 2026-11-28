@@ -60,6 +60,20 @@ def test_send_url_env(harness, monkeypatch):
     assert str(harness.requests[0].url) == "http://harness:8000/harness/v1/triggers"
 
 
+def test_send_internal_token(harness, monkeypatch):
+    monkeypatch.setenv("INTERNAL_TOKEN", "it_1")
+    send()
+    assert harness.requests[0].headers["X-Internal-Token"] == "it_1"
+
+
+def test_send_no_internal_token(harness, monkeypatch):
+    monkeypatch.setenv("INTERNAL_TOKEN", "")
+    send()
+    monkeypatch.delenv("INTERNAL_TOKEN")
+    send()
+    assert ["X-Internal-Token" in r.headers for r in harness.requests] == [False, False]
+
+
 def test_send_duplicate(harness):
     harness.replies = [(200, {"trigger_id": "t_7", "duplicate": True})]
     assert send() == ("duplicate", "t_7")

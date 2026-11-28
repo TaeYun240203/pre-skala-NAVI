@@ -41,11 +41,14 @@ async def send(user_id: str, change: dict) -> tuple[str, str | None]:
     """(trigger_status, trigger_id). 503·무응답이면 1·2·4초 뒤 다시 보낸다. 예외를 내지 않는다."""
     url = os.environ.get("HARNESS_TRIGGER_URL") or DEFAULT_URL
     event_id = change["event_id"]
+    headers = {"X-User-Id": user_id}
+    if token := os.environ.get("INTERNAL_TOKEN"):
+        headers["X-Internal-Token"] = token
     try:
         async with client() as c:
             for wait in (*RETRY_S, None):
                 try:
-                    r = await c.post(url, json=body(change), headers={"X-User-Id": user_id})
+                    r = await c.post(url, json=body(change), headers=headers)
                 except httpx.HTTPError as e:
                     log.warning("트리거 응답 없음 (%s): %r", event_id, e)
                 else:

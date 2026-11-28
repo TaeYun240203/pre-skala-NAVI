@@ -28,13 +28,13 @@ AOM이 건드린 공용 파일(이것뿐): `app/main.py`(import 1줄 + `include_
 
 ## 다른 모듈과 닿는 곳
 
-- **하네스**: 부른 일(`called = true`)마다 `POST {HARNESS_TRIGGER_URL}`(기본 `http://localhost:8080/harness/v1/triggers`), 헤더 `X-User-Id`, 본문은 `하네스 계약` 3.4. 5초 대기, 503·무응답이면 1·2·4초 뒤 다시. 결과는 `aom.events.trigger_status`(`sent`·`duplicate`·`failed`)·`trigger_id`. 하네스가 다른 주소에 뜨면 `k8s/deployment.yaml` env에 `HARNESS_TRIGGER_URL`만 넣으면 된다.
+- **하네스**: 부른 일(`called = true`)마다 `POST {HARNESS_TRIGGER_URL}`(기본 `http://localhost:8080/harness/v1/triggers`), 헤더 `X-User-Id`(`INTERNAL_TOKEN`이 있으면 `X-Internal-Token`도), 본문은 `하네스 계약` 3.4. 5초 대기, 503·무응답이면 1·2·4초 뒤 다시. 결과는 `aom.events.trigger_status`(`sent`·`duplicate`·`failed`)·`trigger_id`. 하네스가 다른 주소에 뜨면 `k8s/deployment.yaml` env에 `HARNESS_TRIGGER_URL`만 넣으면 된다.
 - **하네스가 읽는 표**: `aom.events`, `aom.transcripts`, `aom.locations`, `aom.sessions`(스키마는 `db.py` `SCHEMA`). 저장 뒤에 트리거를 보내므로 받자마자 `event_id`로 찾을 수 있다.
 - **앱**: 웹소켓으로 `ready`·`transcript`·`state`·`error`를 보낸다.
 
 ## 환경변수
 
-`DATABASE_URL`(필수), `AOM_WS_TOKEN`(필수), `HARNESS_TRIGGER_URL`(선택), `SONIOX_API_KEY`·`OPENAI_API_KEY`(없으면 `aom.config`에서 읽음).
+`DATABASE_URL`(필수), `AOM_WS_TOKEN`(필수), `HARNESS_TRIGGER_URL`(선택), `INTERNAL_TOKEN`(하네스 트리거 헤더 `X-Internal-Token`, 클러스터에서는 Secret `account-env`), `SONIOX_API_KEY`·`OPENAI_API_KEY`(없으면 `aom.config`에서 읽음).
 
 ## 시험
 
