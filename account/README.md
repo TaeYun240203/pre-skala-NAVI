@@ -81,7 +81,9 @@ Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `ch
 | Secret `account-env` | `GOOGLE_CLIENT_SECRET`, `ENCRYPTION_KEY`, `INTERNAL_TOKEN`을 넣습니다. Slack 연동에는 `SLACK_CLIENT_SECRET`도 넣습니다. 하네스와 계정 서비스에는 같은 `INTERNAL_TOKEN`을 사용합니다. |
 | ConfigMap `account-config` | `GOOGLE_SERVER_CLIENT_ID`와 iOS 설정에 사용할 `GOOGLE_IOS_CLIENT_ID`를 넣습니다. Slack 연동에는 `SLACK_CLIENT_ID`, `SLACK_REDIRECT_URI`도 넣습니다. |
 
-`account` 변경 PR은 자동 테스트를 실행합니다. `main`에 병합되면 GitHub Actions가 팀 ECR의 `psh-14`에 `account-<commit>` 이미지를 올립니다. 빌드한 이미지 digest를 `k8s/account-deployment.yaml`에 기록하면 Argo CD가 반영합니다. 운영 컨테이너에서는 `DEV_LOGIN_ENABLED=false`를 사용합니다.
+`account` 변경 PR은 자동 테스트를 실행합니다. `main`에 병합되면 GitHub Actions가 팀 ECR의 `psh-14`에 `account-<commit>` 이미지를 올립니다. 빌드한 이미지 digest를 `k8s/account-deployment.yaml`에 기록하면 Argo CD가 반영합니다.
+
+실기기에서 구글 로그인을 확인할 때까지 시연 배포는 `DEV_LOGIN_ENABLED=true`로 이름 로그인을 엽니다. 구글 로그인을 확인하면 `account/deploy/deployment.yaml`의 값을 `"false"`로 바꿔 다시 배포합니다.
 
 공개 Ingress는 `/api/health`, `/api/auth/google`, `/api/auth/logout`, `/api/auth/dev`, `/api/me`, `/api/integrations`와 그 하위 경로를 계정 서비스로 보냅니다. 개발용 로그인이 꺼져 있으면 유효한 이름으로 `POST /api/auth/dev`를 호출해도 `404`를 반환합니다. `/mcp`는 클러스터 내부 Service에서 제공하며 공개 주소에서는 `404`입니다.
 
