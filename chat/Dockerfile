@@ -9,11 +9,13 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /srv
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev
+RUN uv sync --locked --no-dev && useradd -u 10001 -m chat
 
 COPY app/ app/
 
 ENV PATH="/srv/.venv/bin:$PATH"
+
+USER 10001
 
 EXPOSE 8000
 
