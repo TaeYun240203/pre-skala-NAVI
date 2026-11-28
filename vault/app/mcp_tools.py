@@ -1,6 +1,7 @@
 import json
 import logging
 from asyncio import timeout
+from hmac import compare_digest
 from typing import Annotated
 
 import httpx
@@ -9,7 +10,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 from pydantic import Field
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from . import access, sites, state
 from .errors import VaultError, error_result, exception_location
@@ -71,12 +72,15 @@ async def vault_sites(ctx: Context) -> CallToolResult:
 async def _call_relay(
     url: str, user_id: str, task: str, site: str, placeholders: list[str]
 ) -> str:
+    headers = {b"X-User-Id": user_id.encode("latin-1")}
+    if state.settings.internal_token is not None:
+        headers[b"X-Internal-Token"] = state.settings.internal_token.encode("utf-8")
     number = access.open_browse(user_id, placeholders)
     try:
         async with timeout(_BROWSE_TIMEOUT):
             response = await state.http.post(
                 url,
-                headers={b"X-User-Id": user_id.encode("latin-1")},
+                headers=headers,
                 json={"task": task, "site": site, "placeholders": placeholders},
                 timeout=httpx.Timeout(_BROWSE_TIMEOUT, connect=5),
                 follow_redirects=False,
@@ -179,6 +183,19 @@ def build_mcp_app():
             if request.method != "POST":
                 await Response(status_code=405)(scope, receive, send)
                 return
+            if not _internal_token_ok(request):
+                await JSONResponse(
+                    {"detail": "internal_token_required"}, status_code=401
+                )(scope, receive, send)
+                return
         await inner(scope, receive, send)
 
     return guarded
+
+
+def _internal_token_ok(request: Request) -> bool:
+    expected = state.settings.internal_token
+    received = request.headers.getlist("x-internal-token")
+    if expected is None or len(received) != 1:
+        return False
+    return compare_digest(received[0].encode("latin-1"), expected.encode("utf-8"))

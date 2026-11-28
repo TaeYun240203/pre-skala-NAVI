@@ -14,7 +14,7 @@ docker compose up -d
 cd ../account && DEV_LOGIN_ENABLED=true ../.venv/bin/uvicorn service.main:app --host 127.0.0.1 --port 8001
 ```
 
-main에는 아직 `/computer/browse` 중계가 없습니다. `browse`를 손으로 확인할 때만 가짜 중계를 별도 터미널에서 실행합니다. 중계는 받은 본문을 출력하므로 시연용 데이터만 보내세요.
+main에는 아직 `/computer/browse` 중계가 없습니다. `browse`를 손으로 확인할 때만 가짜 중계를 별도 터미널에서 실행합니다. 중계는 받은 본문과 `X-Internal-Token`을 출력하므로 시연용 데이터와 로컬 전용 토큰만 쓰세요.
 
 ```sh
 uv run python tools/fake_relay.py 30
@@ -36,6 +36,7 @@ export VAULT_KEY="$(uv run python -c 'from base64 import b64encode; from secrets
 export DATABASE_URL='postgresql://postgres:postgres@localhost:5434/postgres'
 export BACKEND_URL='http://127.0.0.1:8001'
 export COMPUTER_BROWSE_URL='http://127.0.0.1:8006/computer/browse'
+export INTERNAL_TOKEN='local-internal-token'
 uv run uvicorn app.main:app --host 0.0.0.0 --port "${VAULT_PORT:-8003}" --workers 1
 ```
 
@@ -50,7 +51,7 @@ docker run -d --rm --name vault-local --platform linux/amd64 \
   -e DATABASE_URL='postgresql://postgres:postgres@host.docker.internal:5434/postgres' \
   -e BACKEND_URL='http://host.docker.internal:8001' \
   -e COMPUTER_BROWSE_URL='http://host.docker.internal:8006/computer/browse' \
-  -e VAULT_KEY vault:local
+  -e INTERNAL_TOKEN -e VAULT_KEY vault:local
 ```
 
 두 실행 방식 모두 다음 GET 요청으로 상태를 확인합니다. 응답은 `200`과 `{"ok":true}`입니다.
@@ -71,7 +72,7 @@ uv run ruff check
 
 ## 손으로 확인
 
-위의 실행 절차대로 계정 서비스, 가짜 중계, 로컬 볼트를 띄웁니다. 요청은 다른 터미널의 Bash에서 보냅니다. 명령은 `jq`와 `nc`를 사용합니다.
+위의 실행 절차대로 계정 서비스, 가짜 중계, 로컬 볼트를 띄웁니다. 요청은 다른 터미널의 Bash에서 보냅니다. 그 터미널에도 볼트와 같은 `INTERNAL_TOKEN`을 설정합니다. 명령은 `jq`와 `nc`를 사용합니다.
 
 1. 계정 서비스의 개발용 로그인으로 토큰을 받고, 같은 합성 로그인 항목을 두 번 넣습니다. 목록에 남은 한 항목의 번호와 필드 이름을 확인합니다.
 
@@ -119,7 +120,7 @@ jq -cn --arg site "$site" '{
 }' | curl -fsS "$vault_url/vault/mcp" \
   -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
   -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' \
-  -H 'Mcp-Name: browse' -H "X-User-Id: $uid" --data-binary @- |
+  -H 'Mcp-Name: browse' -H "X-User-Id: $uid" -H "X-Internal-Token: $INTERNAL_TOKEN" --data-binary @- |
   jq -er '.result | select(.isError == false) | .content[0].text' &
 browse_pid=$!
 ```
@@ -157,7 +158,8 @@ resolve_request "$site" -w '\n%{http_code}\n' |
 | `VAULT_KEY` | 항목을 암호화하는 32바이트 키의 표준 base64 인코딩 | 필수 |
 | `BACKEND_URL` | 사용자 확인에 쓰는 계정 서비스의 기본 주소. `GET /api/me`를 부릅니다 | `http://account` (클러스터 안의 계정 서비스) |
 | `APP_TOKEN` | 앱이 `X-App-Token`에 붙이는 팀 고정 문자열 | 선택. 설정하면 `/vault/v1/items`에서 없거나 다를 때 `401 bad_app_token` |
-| `COMPUTER_BROWSE_URL` | `/computer/browse`까지 포함한 중계 주소 | 선택. 비어 있으면 `browse`는 `internal` 오류를 반환합니다. |
+| `COMPUTER_BROWSE_URL` | `/computer/browse`까지 포함한 중계 주소 | 선택. 비어 있으면 `browse`는 `internal` 오류를 반환합니다. 배포에서는 `http://computer/computer/browse` |
+| `INTERNAL_TOKEN` | 클러스터 내부 호출용 공유 토큰. `/vault/mcp`는 `X-Internal-Token` 헤더 하나가 이 값과 같을 때만 받고, 중계 호출에도 붙입니다 | 사실상 필수. 비어 있으면 `/vault/mcp`는 모든 요청을 `401 internal_token_required`로 거절합니다. 배포에서는 Secret `account-env`의 `INTERNAL_TOKEN` |
 | `FAKE_BACKEND_PORT` | 가짜 백엔드의 루프백 포트 | `8005` |
 | `FAKE_RELAY_PORT` | 가짜 중계의 루프백 포트 | `8006` |
 
@@ -182,6 +184,7 @@ resolve_request "$site" -w '\n%{http_code}\n' |
 | StatefulSet·Service `vault-postgres` | `k8s/vault-postgres.yaml`. 볼트 전용 `postgres:17-alpine`을 UID 70으로 돌리고 데이터는 PVC `data-vault-postgres-0`(`hack-gp3`, 5Gi)에 둡니다. 사용자와 DB 이름은 `vault`입니다 |
 | Secret `vault-pg` | `POSTGRES_PASSWORD`. 없으면 `vault-postgres`가 시작하지 않습니다 |
 | Secret `vault-db` | 볼트 전용 PostgreSQL 주소를 `DATABASE_URL`에 넣습니다. 값은 `postgresql://vault:<vault-pg 비밀번호>@vault-postgres:5432/vault?sslmode=disable` 꼴입니다. 볼트가 시작할 때 `vault` 스키마와 표를 만듭니다 |
-| Secret `vault-env` | `VAULT_KEY`. 앱에 팀 토큰을 쓰기로 하면 `APP_TOKEN`도, 중계가 생기면 `COMPUTER_BROWSE_URL`도 넣습니다 |
+| Secret `vault-env` | `VAULT_KEY`. 앱에 팀 토큰을 쓰기로 하면 `APP_TOKEN`도 넣습니다 |
+| Secret `account-env` | 키 `INTERNAL_TOKEN`을 `INTERNAL_TOKEN`으로 읽습니다. 키가 없으면 파드가 시작하지 않습니다 |
 
-공개 Ingress에는 `/vault/v1`만 잇습니다. `/vault/mcp`와 `/vault/health`는 클러스터 안에서만 부릅니다. 하네스는 `VAULT_MCP_URL=http://vault/vault/mcp`로 붙입니다.
+공개 Ingress에는 `/vault/v1`만 잇습니다. `/vault/mcp`와 `/vault/health`는 클러스터 안에서만 부릅니다. 하네스는 `VAULT_MCP_URL=http://vault/vault/mcp`로 붙이고 `X-Internal-Token`을 보냅니다. `COMPUTER_BROWSE_URL`은 매니페스트에 `http://computer/computer/browse`로 들어 있습니다.
