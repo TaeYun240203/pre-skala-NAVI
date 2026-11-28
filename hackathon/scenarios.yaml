@@ -43,6 +43,11 @@ scenarios:
     path: /no-such-page
     expect_status: 404
 
+  - name: 하네스 예약 API는 로그인이 필요하다
+    method: GET
+    path: /harness/v1/schedules
+    expect_status: 401
+
 #  POST 예시
 #  - name: 항목 등록
 #    method: POST

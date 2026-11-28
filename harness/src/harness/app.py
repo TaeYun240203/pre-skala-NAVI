@@ -34,6 +34,11 @@ TEST_BLOCK_TOOL = "test_block"
 
 class Health(TypedDict):
     status: Literal["ok"]
+    llm: Literal["openai", "anthropic", "scripted", "unconfigured"]
+
+
+def llm_state(settings: Settings) -> Literal["openai", "anthropic", "scripted", "unconfigured"]:
+    return "unconfigured" if settings.llm_provider == "none" else settings.llm_provider
 
 
 async def enqueue_nothing(user_id: str, trigger_id: str) -> None:
@@ -55,7 +60,9 @@ def mcp_servers(settings: Settings) -> list[McpServer]:
         servers.append(backend_server(settings.backend_mcp_url, settings.internal_token))
     try:
         from harness.optional_servers import optional_servers
-    except ImportError:
+    except ModuleNotFoundError as error:
+        if error.name != "harness.optional_servers":
+            raise
         return servers
     return servers + optional_servers(settings)
 
@@ -107,6 +114,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.settings = settings or Settings.from_env()
+        if application.state.settings.llm_provider == "none":
+            log.warning(
+                "no LLM provider: neither OPENAI_API_KEY nor ANTHROPIC_API_KEY is set; "
+                "every turn ends in error until a key is set and the service restarts"
+            )
         application.state.llm = None if run_turn is not None else build_llm(application.state.settings)
         application.state.pool = None
         application.state.queues = None
@@ -183,6 +195,9 @@ def create_app(
     application.state.wake_scheduler = wake_nothing
     application.include_router(trigger_router)
     application.include_router(schedule_router)
+    if os.environ.get("HARNESS_DEV_ROUTES") == "1":
+        from harness.dev_routes import router as dev_router
+        application.include_router(dev_router)
 
     @application.get("/harness/health")
     async def health() -> Health:
@@ -193,7 +208,7 @@ def create_app(
                 await connection.fetchval("SELECT 1", timeout=5)
         except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError, TimeoutError) as error:
             raise HTTPException(503, "Database query failed") from error
-        return {"status": "ok"}
+        return {"status": "ok", "llm": llm_state(application.state.settings)}
 
     return application
 

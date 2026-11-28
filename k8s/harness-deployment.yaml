@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: harness
+  namespace: psh-14
+  labels:
+    app: harness
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: harness
+  template:
+    metadata:
+      labels:
+        app: harness
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: harness
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:32b9cfad25b93180a3e215eea432b8e85a1e33343443922272584faddc484bd2
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: rds-credentials
+            - secretRef:
+                name: openai-credentials
+                optional: true
+            - secretRef:
+                name: harness-env
+                optional: true
+            - configMapRef:
+                name: harness-config
+                optional: true
+          env:
+            - name: INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: account-env
+                  key: INTERNAL_TOKEN
+                  optional: true
+            - name: BACKEND_MCP_URL
+              value: http://account/mcp
+            - name: BACKEND_URL
+              value: http://account
+            - name: CHAT_MCP_URL
+              value: http://chat/chat/mcp
+            - name: HARNESS_PORT
+              value: "8000"
+          readinessProbe:
+            httpGet:
+              path: /harness/health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]

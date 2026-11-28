@@ -1,0 +1,94 @@
+# Pre-SKALA 계정 백엔드
+
+팀 앱이 호출하는 계정 API와 하네스가 호출하는 MCP 도구를 한 서버에서 제공합니다. 소스는 `service/` 아래에 있습니다.
+
+## 실행
+
+프로젝트 최상위 폴더에서 다음 명령으로 API 서버를 시작합니다.
+
+```bash
+cd account
+../.venv/bin/uvicorn service.main:app --host 127.0.0.1 --port 8001
+```
+
+다른 터미널에서 `curl -fsS http://127.0.0.1:8001/api/health`를 실행하면 `{"status":"ok"}`가 반환됩니다. 로컬 데이터는 `account/data/accounts.db`에 저장합니다. 개발 환경을 설치하려면 프로젝트 최상위에서 `uv venv --python 3.12 .venv`와 `uv pip install -r account/requirements-dev.txt`를 실행합니다.
+
+## Google OAuth 설정
+
+1. 사용할 Google 계정으로 Google Cloud Console에 로그인해 프로젝트를 만듭니다. Google Auth Platform에서 앱 이름, 대상 사용자, 연락처를 설정합니다. 외부 앱을 테스트하는 동안은 사용할 계정을 테스트 사용자로 등록합니다.
+2. 같은 프로젝트에서 iOS OAuth 클라이언트와 서버용 웹 애플리케이션 OAuth 클라이언트를 만듭니다. iOS 클라이언트에는 팀 앱의 실제 Bundle ID를 입력합니다.
+3. 이 폴더의 `.env`에 OAuth 클라이언트 정보를 입력합니다. iOS 클라이언트 ID는 `GOOGLE_IOS_CLIENT_ID`, 서버 클라이언트 ID는 `GOOGLE_SERVER_CLIENT_ID`, 서버 클라이언트의 비밀값은 `GOOGLE_CLIENT_SECRET`에 넣습니다. `ENCRYPTION_KEY`는 Google 갱신 토큰을 암호화하는 키입니다. 하네스와 백엔드는 `INTERNAL_TOKEN`으로 내부 호출을 인증합니다.
+4. 앱의 Google Sign-In 설정에 같은 iOS 클라이언트 ID와 서버 클라이언트 ID를 지정합니다. 앱이 로그인에서 받은 ID 토큰을 `POST /api/auth/google`에 `{"id_token":"..."}`로 보냅니다. 이후 앱은 응답의 `access_token`을 `Authorization: Bearer <access_token>`에 붙입니다.
+5. Gmail·캘린더까지 연결할 때는 같은 프로젝트에서 Gmail API와 Google Calendar API를 켭니다. 각 서비스의 읽기 범위는 `https://www.googleapis.com/auth/gmail.readonly`, `https://www.googleapis.com/auth/calendar.readonly`입니다. 앱이 사용자 동의 후 받은 `serverAuthCode`를 연동 API의 `code`로 보냅니다. iOS 전용 서버 인증 코드의 기본 `GOOGLE_REDIRECT_URI`는 빈 값입니다.
+6. 설정을 저장한 뒤 서버를 재시작합니다. 실기기 로그인 성공 여부는 앱에서 테스트 사용자 계정으로 로그인한 뒤 `GET /api/me`의 이메일로 확인합니다.
+
+[Google iOS 백엔드 인증](https://developers.google.com/identity/sign-in/ios/backend-auth) · [iOS 서버 인증 코드 교환](https://developers.google.com/identity/sign-in/ios/offline-access)
+
+## API
+
+| 요청 | 동작 |
+| --- | --- |
+| `POST /api/auth/google` | 검증된 Google 계정에 7일 세션 발급 |
+| `POST /api/auth/dev` | 개발용 로그인을 켰을 때 이름으로 세션 발급 |
+| `GET /api/me` | 사용자 ID, 이름, 이메일, 사진, 플랜, 프로필 조회 |
+| `PATCH /api/me` | 보낸 필드만 수정. `age`, `phone`, `income`은 `null`로 삭제 가능 |
+| `POST /api/auth/logout` | 요청에 사용한 세션 폐기 |
+| `GET /api/integrations` | 현재 계정의 Google·Slack 연결 상태 조회 |
+| `POST /api/integrations/google` | `{"service":"gmail","code":"..."}` 또는 `calendar` 연결 |
+| `POST /api/integrations/google/disconnect` | Google 권한을 철회하고 저장된 연결을 삭제 |
+| `POST /api/integrations/slack/authorize` | Slack 사용자 동의 URL 발급 |
+| `GET /api/integrations/slack/callback` | Slack 동의·거절 결과를 앱으로 302 리디렉션 |
+| `POST /api/integrations/slack` | `{"code":"...","state":"..."}`으로 Slack 연결 |
+| `POST /api/integrations/slack/disconnect` | Slack 토큰을 폐기하고 연결을 해제 |
+| `POST /mcp` | 하네스에서 프로필·일정·메일·Slack 공개 채널 읽기 |
+| `GET /health` | DB 연결 확인. `/api/health`로도 호출 가능 |
+
+Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버를 실행한 뒤 `POST /api/auth/dev`에 `{"name":"테스터"}`를 보냅니다. 이 경로는 호출할 때마다 독립된 개발 계정을 생성합니다.
+
+하네스는 내부 주소 `http://account/mcp`로 요청하며 매번 `X-Internal-Token`과 `X-User-Id`를 넣습니다. 도구는 `profile_get`, `calendar_list_events`, `gmail_search`, `gmail_read`, `slack_list_channels`, `slack_read_channel`입니다. 도구 실행 오류는 `isError: true`와 `코드: 설명` 형식의 텍스트를 반환합니다.
+
+## Slack 연동
+
+Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `channels:history`를 등록합니다. Redirect URLs와 서버의 `SLACK_REDIRECT_URI`에 같은 주소 `https://hack2026-team14.pre-skala.com/api/integrations/slack/callback`을 설정합니다. 서버에는 `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `ENCRYPTION_KEY`도 필요합니다. [Slack OAuth 문서](https://docs.slack.dev/authentication/installing-with-oauth/)
+
+1. 로그인한 앱은 콜백 스킴이 `mrskala`인 `ASWebAuthenticationSession`에서 `POST /api/integrations/slack/authorize`가 반환한 `authorization_url`을 엽니다.
+2. 백엔드 콜백은 동의 시 `code`와 `state`를, 거절 시 `error=access_denied`와 Slack이 함께 보낸 `state`를 `mrskala://slack/callback`에 붙여 302로 돌려보냅니다. 거절하면 앱은 연결 실패를 표시합니다.
+3. 동의한 경우 앱은 `code`와 `state`를 동의를 시작한 Bearer 세션으로 `POST /api/integrations/slack`에 보냅니다. 서버는 `state`를 확인하고 코드를 토큰으로 교환합니다. `state`는 발급 후 10분 동안 한 번만 사용할 수 있습니다.
+4. `GET /api/integrations`의 `slack`에 연결 상태, 워크스페이스 ID와 이름, Slack 사용자 ID가 표시됩니다. 계정당 워크스페이스 하나를 연결할 수 있습니다.
+
+앱은 `slack.status`에 따라 다음 동작을 표시합니다.
+
+| 상태 | 앱 동작 |
+| --- | --- |
+| `disconnected` | Slack 연결을 시작할 수 있습니다. |
+| `connected` | 공개 채널을 조회하거나 연결을 해제할 수 있습니다. |
+| `reconnect_required` | 채널 조회나 토큰 갱신에서 권한 만료·철회를 확인했습니다. 다시 동의하거나 연결을 해제할 수 있습니다. |
+| `disconnect_pending` | Slack이 토큰 폐기를 확인하지 못했습니다. 앱은 연결 해제를 다시 요청합니다. 서버는 남은 토큰만 폐기하며 이 동안 채널 읽기를 중지합니다. |
+
+`slack.connected`는 `connected`와 `disconnect_pending`에서 참입니다. 해제를 요청하면 해당 계정의 모든 세션에서 기존 동의 링크가 무효화됩니다.
+
+하네스에서 `slack_list_channels`로 공개 채널 목록을 조회하고, `slack_read_channel`에 해당 `channel_id`를 전달해 최근 메시지를 읽습니다. 두 도구 모두 응답에 `next_cursor`가 있으면 다음 호출의 `cursor`로 넘깁니다. [Slack Conversations API](https://docs.slack.dev/apis/web-api/using-the-conversations-api/)
+
+## 배포
+
+`account/`를 빌드 컨텍스트로 사용해 독립 컨테이너를 빌드합니다. Kubernetes Service 이름은 `account`, 포트는 `80`, 대상 포트는 `8000`입니다. 프로브는 `GET /health`를 호출합니다.
+
+클러스터 네임스페이스 `psh-14`에 다음 리소스를 준비합니다.
+
+| 리소스 | 설정 |
+| --- | --- |
+| Secret `account-db` | 계정 전용 PostgreSQL 로그인 주소를 `DATABASE_URL`에 넣습니다. 이 역할에 `account` 스키마 소유권을 주면 앱이 시작할 때 테이블을 생성합니다. |
+| Secret `account-env` | `GOOGLE_CLIENT_SECRET`, `ENCRYPTION_KEY`, `INTERNAL_TOKEN`을 넣습니다. Slack 연동에는 `SLACK_CLIENT_SECRET`도 넣습니다. 하네스와 계정 서비스에는 같은 `INTERNAL_TOKEN`을 사용합니다. |
+| ConfigMap `account-config` | `GOOGLE_SERVER_CLIENT_ID`와 iOS 설정에 사용할 `GOOGLE_IOS_CLIENT_ID`를 넣습니다. Slack 연동에는 `SLACK_CLIENT_ID`, `SLACK_REDIRECT_URI`도 넣습니다. |
+
+`account` 변경 PR은 자동 테스트를 실행합니다. `main`에 병합되면 GitHub Actions가 팀 ECR의 `psh-14`에 `account-<commit>` 이미지를 올립니다. 빌드한 이미지 digest를 `k8s/account-deployment.yaml`에 기록하면 Argo CD가 반영합니다.
+
+실기기에서 구글 로그인을 확인할 때까지 시연 배포는 `DEV_LOGIN_ENABLED=true`로 이름 로그인을 엽니다. 구글 로그인을 확인하면 `account/deploy/deployment.yaml`의 값을 `"false"`로 바꿔 다시 배포합니다.
+
+공개 Ingress는 `/api/health`, `/api/auth/google`, `/api/auth/logout`, `/api/auth/dev`, `/api/me`, `/api/integrations`와 그 하위 경로를 계정 서비스로 보냅니다. 개발용 로그인이 꺼져 있으면 유효한 이름으로 `POST /api/auth/dev`를 호출해도 `404`를 반환합니다. `/mcp`는 클러스터 내부 Service에서 제공하며 공개 주소에서는 `404`입니다.
+
+iPhone에서 테스트 계정으로 로그인합니다. `GET /api/me`의 `user_id`를 확인하고 Gmail·캘린더의 읽기 권한에 동의합니다. 하네스가 내부 `/mcp`에서 해당 `user_id`의 메일과 일정을 읽을 수 있는지 확인합니다.
+
+## 로컬 검증
+
+`account`에서 `../.venv/bin/python -m pytest -q`로 테스트를 실행합니다. 테스트는 임시 DB와 테스트 서명 키를 사용합니다.

@@ -46,7 +46,18 @@ def text_argument(args: dict, name: str) -> str | None:
 
 
 def tool_specs(memory: PgvectorMemory) -> list[ToolSpec]:
-    async def memory_add(ctx: TurnContextLike, args: dict, *, conn: Any = None) -> ToolResult:
+    async def embed_text(ctx: TurnContextLike, args: dict) -> ToolResult | str:
+        text = text_argument(args, "text")
+        if text is None:
+            return bad_argument(f"text must be a string of 1-{MAX_TEXT:,} characters")
+        try:
+            return await memory.embed(text)
+        except MemoryUnavailable as error:
+            return unavailable(error)
+
+    async def memory_add(ctx: TurnContextLike, args: dict, *, conn: Any = None, prepared: ToolResult | str | None = None) -> ToolResult:
+        if isinstance(prepared, ToolResult):
+            return prepared
         text = text_argument(args, "text")
         if text is None:
             return bad_argument(f"text must be a string of 1-{MAX_TEXT:,} characters")
@@ -54,7 +65,7 @@ def tool_specs(memory: PgvectorMemory) -> list[ToolSpec]:
         # A re-run turn keeps its run_id, so the same fact in the same run maps to one row.
         idem = ctx.run_id + ":" + hashlib.sha256(text.encode()).hexdigest()
         try:
-            saved = await memory.add(ctx.user_id, text, when_start, when_end, ctx.anchor_trigger_id, idem, conn=conn)
+            saved = await memory.add(ctx.user_id, text, when_start, when_end, ctx.anchor_trigger_id, idem, conn=conn, embedding=prepared)
         except MemoryUnavailable as error:
             return unavailable(error)
         return ToolResult(data=saved.as_data())
@@ -84,6 +95,7 @@ def tool_specs(memory: PgvectorMemory) -> list[ToolSpec]:
             },
             memory_add,
             journal=True,
+            prepare=embed_text,
         ),
         ToolSpec(
             "memory_search",

@@ -13,7 +13,8 @@ Each reply may also set the other `LLMReply` fields (`raw_assistant_content`, `t
 `tokens_out`, `stop`); omitted fields take their defaults.
 
 `openai` / `anthropic` construct `OpenAILLM(settings)` / `AnthropicLLM(settings)` from
-`harness.adapters.llm` (todo 10).
+`harness.adapters.llm` (todo 10). `none` (no provider chosen and no key) builds
+`UnconfiguredLLM`, whose every call raises `LLMNotConfigured`.
 """
 
 import os
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from harness.adapters.llm import LLM, LLMReply
+from harness.adapters.llm import LLM, LLMReply, UnconfiguredLLM
 from harness.config import ConfigurationError, Settings
 from harness.fakes.scripted_llm import ScriptedLLM
 
@@ -41,6 +42,8 @@ def load_script(path: str | None) -> list[LLMReply]:
 def build_llm(settings: Settings) -> LLM:
     if settings.llm_provider == "scripted":
         return ScriptedLLM(load_script(os.environ.get("HARNESS_SCRIPT_PATH")))
+    if settings.llm_provider == "none":
+        return UnconfiguredLLM()
     name = PROVIDER_CLASSES[settings.llm_provider]
     from harness.adapters import llm as adapters  # lazy: provider SDKs load only when selected
 

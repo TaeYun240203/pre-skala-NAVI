@@ -43,6 +43,18 @@ class LLM(Protocol):
 
 
 RETRY_DELAY_S = 1.0
+MISSING_KEYS = "set OPENAI_API_KEY or ANTHROPIC_API_KEY"
+
+
+class LLMNotConfigured(RuntimeError):
+    """No model provider is configured; the turn cannot call a model."""
+
+
+class UnconfiguredLLM:
+    """`HARNESS_LLM_PROVIDER=none`: every model call fails, so every turn ends in error."""
+
+    async def complete(self, system: str, messages: list, tools: list) -> LLMReply:
+        raise LLMNotConfigured(MISSING_KEYS)
 
 
 def api_key(name: str, provider: str) -> str:

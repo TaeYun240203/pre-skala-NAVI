@@ -38,7 +38,7 @@ async def backend_url(token: str = "t1") -> AsyncIterator[str]:
 
 
 def probe_app(release: asyncio.Event, drop: dict | None = None) -> Starlette:
-    tools = [Tool(name=name, input_schema={"type": "object"}) for name in ("hang", "picture", "slow")]
+    tools = [Tool(name=name, input_schema={"type": "object"}) for name in ("hang", "picture")]
 
     async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
         return ListToolsResult(tools=tools)
@@ -46,9 +46,6 @@ def probe_app(release: asyncio.Event, drop: dict | None = None) -> Starlette:
     async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
         if params.name == "hang":
             await release.wait()
-        if params.name == "slow":
-            # The tool's own run time is the behavior under test, not a synchronization wait.
-            await asyncio.sleep(params.arguments["seconds"])
         return CallToolResult(content=[
             TextContent(type="text", text="a pixel"),
             ImageContent(type="image", data=PIXEL, mime_type="image/png"),
@@ -237,12 +234,19 @@ async def test_hung_call_on_default_timeout_keeps_session() -> None:
 
 
 async def test_call_override_above_server_default_is_not_cut_short() -> None:
-    # Given a server default of 0.3 s. When one call is allowed 10 s and takes 1 s.
-    async with serve_app(probe_app(asyncio.Event()), port=0) as base:
+    # Given a server default of 0.3 s. When one call is allowed 10 s and is held until released.
+    release = asyncio.Event()
+    async with serve_app(probe_app(release), port=0) as base:
         async with McpServer("probe", base + "/mcp", timeout_s=0.3).session("u_1") as session:
-            slow = await asyncio.wait_for(session.call_tool("slow", {"seconds": 1}, timeout_s=10), BOUND)
+            held = asyncio.create_task(session.call_tool("hang", {}, timeout_s=10))
+            try:
+                done, _ = await asyncio.wait({held}, timeout=1)
+                assert not done, held.result()
+            finally:
+                release.set()
+            slow = await asyncio.wait_for(held, BOUND)
             after = await asyncio.wait_for(session.call_tool("picture", {}), BOUND)
-    # Then neither the call limit nor the HTTP client cuts it short.
+    # Then it outlived the server default, and neither the call limit nor the HTTP client cut it short.
     assert not slow.is_error and slow.text == "a pixel"
     assert not after.is_error
 

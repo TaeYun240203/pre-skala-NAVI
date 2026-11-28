@@ -4,7 +4,7 @@ import copy
 import dataclasses
 import json
 import logging
-from collections.abc import Awaitable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -40,6 +40,9 @@ class Handler(Protocol):
     def __call__(self, ctx: TurnContextLike, args: dict, *, conn: Any = None) -> Awaitable[ToolResult]: ...
 
 
+Prepare = Callable[[TurnContextLike, dict], Awaitable[Any]]
+
+
 class ToolNameClash(ValueError):
     pass
 
@@ -57,6 +60,7 @@ class ToolSpec:
     visible_args: frozenset[str] | None = None  # None: every schema property except HIDDEN_ALWAYS
     journal: bool = False
     server: str | None = None
+    prepare: Prepare | None = None  # journaled specs only; the handler then also takes `prepared=`
 
     def shown_args(self) -> set[str]:
         properties = set(self.json_schema.get("properties", {}))
@@ -152,23 +156,34 @@ class ToolRegistry:
         """Run one call; `journal=True` specs go through the effect journal (C §3.6).
 
         Journal key `(run_id, tool, tool_seq)`, tool_seq = 1-based count of this tool's calls in
-        the run so far. A recorded key returns its stored result without running the handler,
-        whatever the arguments. Otherwise one transaction: handler(conn=...) writes its effect
-        through `conn`, the result is recorded, both commit together or not at all.
+        the run so far. A recorded key returns its stored result without running prepare or the
+        handler, whatever the arguments. Otherwise `prepare` (if any) runs with no connection held,
+        then one transaction: handler(conn=..., prepared=...) writes its effect through `conn`, the
+        result is recorded, both commit together or not at all.
         """
         if not spec.journal:
             return await spec.handler(ctx, args)
         if self.pool is None:
             logger.warning("Tool %s is journaled but this registry has no pool; running it unjournaled", spec.name)
-            return await spec.handler(ctx, args)
+            if spec.prepare is None:
+                return await spec.handler(ctx, args)
+            return await spec.handler(ctx, args, prepared=await spec.prepare(ctx, args))
         key = (ctx.run_id, spec.name)
         tool_seq = self._tool_seq[key] = self._tool_seq.get(key, 0) + 1
+        extra: dict[str, Any] = {}
+        if spec.prepare is not None:
+            async with self.pool.acquire() as conn:
+                stored = await store.get_effect(conn, ctx.user_id, ctx.run_id, spec.name, tool_seq)
+            if stored is not None:
+                logger.info("Tool %s #%d of %s replayed from the journal", spec.name, tool_seq, ctx.run_id)
+                return ToolResult(**stored)
+            extra["prepared"] = await spec.prepare(ctx, args)
         async with self.pool.acquire() as conn, conn.transaction():
             stored = await store.get_effect(conn, ctx.user_id, ctx.run_id, spec.name, tool_seq)
             if stored is not None:
                 logger.info("Tool %s #%d of %s replayed from the journal", spec.name, tool_seq, ctx.run_id)
                 return ToolResult(**stored)
-            result = await spec.handler(ctx, args, conn=conn)
+            result = await spec.handler(ctx, args, conn=conn, **extra)
             if not await store.put_effect(conn, ctx.user_id, ctx.run_id, spec.name, tool_seq, dataclasses.asdict(result)):
                 raise JournalError(f"Run {ctx.run_id} of {ctx.user_id} cannot record {spec.name} #{tool_seq}")
             return result

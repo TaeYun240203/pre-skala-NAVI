@@ -102,8 +102,11 @@ class PgvectorMemory:
             raise ValueError(f"embedder returned {len(values)} dims, expected {self.embedder.dims}")
         return vector_literal(values)
 
-    async def add(self, user_id: str, text: str, when_start: datetime, when_end: datetime, trigger_id: str, idem: str, *, conn: asyncpg.Connection | None = None) -> Memory:
-        """A repeated `idem` for the same user returns the stored row unchanged (no new embedding)."""
+    async def add(self, user_id: str, text: str, when_start: datetime, when_end: datetime, trigger_id: str, idem: str, *, conn: asyncpg.Connection | None = None, embedding: str | None = None) -> Memory:
+        """A repeated `idem` for the same user returns the stored row unchanged (no new embedding).
+
+        `embedding` (from `embed`) given: no remote call happens while `conn` is held.
+        """
         async with self.connection(conn) as connection:
             await self.require_table(connection)
             existing = await connection.fetchrow(
@@ -111,7 +114,8 @@ class PgvectorMemory:
             )
             if existing is not None:
                 return Memory.from_row(existing)
-            embedding = await self.embed(text)
+            if embedding is None:
+                embedding = await self.embed(text)
             row = await connection.fetchrow(
                 f"""INSERT INTO harness.memory (user_id, text, embedding, when_start, when_end, trigger_id, idem)
                     VALUES ($1, $2, $3::text::vector, $4, $5, $6, $7)
@@ -123,9 +127,9 @@ class PgvectorMemory:
             return Memory.from_row(row)
 
     async def search(self, user_id: str, query: str, limit: int, *, conn: asyncpg.Connection | None = None) -> list[Memory]:
+        embedding = await self.embed(query)
         async with self.connection(conn) as connection:
             await self.require_table(connection)
-            embedding = await self.embed(query)
             rows = await connection.fetch(
                 f"""SELECT {COLUMNS}, 1 - (embedding <=> $2::text::vector) AS score FROM harness.memory
                     WHERE user_id=$1 AND vector_dims(embedding)=$3

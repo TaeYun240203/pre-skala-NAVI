@@ -1,0 +1,9 @@
+.env*
+**/*.p8
+**/*.pem
+**/*.key
+**/client_secret*.json
+data/
+tests/
+**/__pycache__/
+.pytest_cache/

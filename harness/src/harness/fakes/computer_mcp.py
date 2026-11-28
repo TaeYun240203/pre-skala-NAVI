@@ -9,6 +9,7 @@ appended to `app.state.calls` as `{"user_id", "tool", "args"}`.
 """
 
 import argparse
+import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
@@ -189,5 +190,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--not-connected", action="store_true")
+    parser.add_argument("--shell-delay-s", type=float, default=0.0, help="QA: computer_shell answers after this many seconds")
     options = parser.parse_args()
-    uvicorn.run(create_app(not_connected=options.not_connected), host="127.0.0.1", port=options.port)
+
+    async def delayed_shell(user_id: str, args: dict) -> str:
+        await asyncio.sleep(options.shell_delay_s)
+        return await canned_shell(user_id, args)
+    shell = delayed_shell if options.shell_delay_s > 0 else canned_shell
+    uvicorn.run(create_app(not_connected=options.not_connected, shell=shell), host="127.0.0.1", port=options.port)

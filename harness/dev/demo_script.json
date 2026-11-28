@@ -1,0 +1,21 @@
+{
+  "_doc": [
+    "Template for dev/demo.py --provider scripted. The scripted LLM consumes ONE global reply list in order",
+    "across all turns, so `replies` follows the demo sequence exactly: chat turn (schedule_create, send_chat, stop),",
+    "aom turn (send_chat, stop), duplicate aom trigger (no turn, no reply consumed), schedule turn (send_chat, stop).",
+    "A static file cannot hold tomorrow's date, so demo.py replaces every \"$WAKE_AT\" with tomorrow 07:00 +09:00",
+    "(e.g. 2026-11-29T07:00:00.000+09:00), writes the result to a temp file and passes it as HARNESS_SCRIPT_PATH."
+  ],
+  "replies": [
+    {"text": null, "tool_calls": [{"id": "chat-1", "name": "schedule_create", "args": {
+      "title": "아침 7시 기상", "task": "유저를 깨우는 아침 인사를 send_chat으로 보낸다.", "at": "$WAKE_AT", "repeat": "once"}}]},
+    {"text": null, "tool_calls": [{"id": "chat-2", "name": "send_chat", "args": {"text": "내일 아침 7시에 깨워 드릴게요."}}]},
+    {"text": "done", "tool_calls": []},
+
+    {"text": null, "tool_calls": [{"id": "aom-1", "name": "send_chat", "args": {"text": "내일 일정은 오전 10시 회의 하나예요."}}]},
+    {"text": "done", "tool_calls": []},
+
+    {"text": null, "tool_calls": [{"id": "sched-1", "name": "send_chat", "args": {"text": "좋은 아침이에요! 7시입니다."}}]},
+    {"text": "done", "tool_calls": []}
+  ]
+}

@@ -8,8 +8,15 @@ on:
       - "docs/**"
       - "hackathon/**"
       - "k8s/**"
+      - "account/**"
+      - ".github/workflows/deploy-account.yaml"
       - "harness/**"
       - ".github/workflows/deploy-harness.yaml"
+      - "chat/**"
+      - "vault/**"
+      - "computer/**"
+      - "ios/**"
+      - "desktop/**"
   workflow_dispatch:
 
 concurrency:

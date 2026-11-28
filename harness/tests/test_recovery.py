@@ -372,6 +372,56 @@ async def test_replay_with_changed_args_returns_first_result(pool: asyncpg.Pool)
         assert [row["title"] for row in await connection.fetch("SELECT title FROM harness.schedules")] == ["a"]
 
 
+def prepared_tool(log: list[tuple[str, object]], *, fail: bool = False) -> ToolSpec:
+    """A journaled tool whose `prepare` result is written as the effect; `fail` makes prepare raise."""
+    async def prepare(ctx, args: dict) -> str:
+        log.append(("prepare", args["title"]))
+        if fail:
+            raise ConnectionError("remote step failed")
+        return args["title"].upper()
+
+    async def handler(ctx, args: dict, *, conn=None, prepared=None) -> ToolResult:
+        log.append(("handler", prepared))
+        row = await store.create_schedule(conn, ctx.user_id, prepared, "task", "once", NEVER_DUE)
+        return ToolResult(data={"schedule_id": row["schedule_id"], "title": prepared})
+    schema = {"type": "object", "properties": {"title": {"type": "string"}}}
+    return ToolSpec("ptool", "Prepared test tool.", schema, handler, journal=True, prepare=prepare)
+
+
+async def test_prepare_is_skipped_when_effect_is_recorded(pool: asyncpg.Pool) -> None:
+    # Given a prepared journaled call already recorded for this run.
+    ctx = await open_ctx(pool)
+    log: list[tuple[str, object]] = []
+    registry = ToolRegistry(pool=pool)
+    registry.add(prepared_tool(log))
+    first = await registry.copy().dispatch(ctx, "ptool", {"title": "a"})
+    assert not first.is_error and log == [("prepare", "a"), ("handler", "A")]
+    # When the replay makes the same call with other arguments.
+    replay = await registry.copy().dispatch(ctx, "ptool", {"title": "b"})
+    # Then it returns the stored result; neither prepare nor the handler runs again.
+    assert replay == first
+    assert log == [("prepare", "a"), ("handler", "A")]
+    assert (await count(pool, "schedules"), await count(pool, "tool_effects")) == (1, 1)
+
+
+async def test_prepare_failure_records_nothing(pool: asyncpg.Pool) -> None:
+    # Given a prepare step that raises.
+    ctx = await open_ctx(pool)
+    log: list[tuple[str, object]] = []
+    registry = ToolRegistry(pool=pool)
+    registry.add(prepared_tool(log, fail=True))
+    failed = await registry.copy().dispatch(ctx, "ptool", {"title": "a"})
+    # Then the model gets an error, the handler never ran and nothing is journaled.
+    assert failed.is_error and failed.text.startswith("internal:")
+    assert log == [("prepare", "a")]
+    assert (await count(pool, "schedules"), await count(pool, "tool_effects")) == (0, 0)
+    # And the replay of the same position runs it for good.
+    registry.replace(prepared_tool(log))
+    result = await registry.copy().dispatch(ctx, "ptool", {"title": "a"})
+    assert not result.is_error and log[1:] == [("prepare", "a"), ("handler", "A")]
+    assert (await count(pool, "schedules"), await count(pool, "tool_effects")) == (1, 1)
+
+
 async def test_journal_is_user_scoped(pool: asyncpg.Pool) -> None:
     # A context whose user does not own the run cannot read or write that run's journal.
     ctx = await open_ctx(pool)
