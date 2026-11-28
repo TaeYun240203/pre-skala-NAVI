@@ -1,3 +1,4 @@
+import DeskCore
 import SwiftUI
 
 struct SidebarView: View {
@@ -24,6 +25,11 @@ struct SidebarView: View {
                     .accessibilityIdentifier("sidebar.\(item.rawValue)")
                 }
             }
+
+            Section {
+                panelButton(.terminal, title: "터미널", symbol: Symbols.terminal, id: "chat.terminal")
+                panelButton(.screen, title: "워크스페이스 화면", symbol: Symbols.display, id: "chat.monitor")
+            }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -42,6 +48,28 @@ struct SidebarView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("sidebar.executor")
         }
+    }
+
+    private func panelButton(_ tab: PanelTab, title: String, symbol: String, id: String) -> some View {
+        let selected = model.panel.isOpen && model.panel.tab == tab
+
+        return Button {
+            model.pressPanel(tab)
+        } label: {
+            HStack {
+                Label(title, systemImage: symbol)
+                Spacer(minLength: Space.xs)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 }
 
