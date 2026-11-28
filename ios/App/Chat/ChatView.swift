@@ -49,11 +49,8 @@ struct ChatShell: View {
             }
             .overlay(alignment: .topLeading) {
                 if path.isEmpty && !drawerOpen {
-                    GeometryReader { area in
-                        ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: openDrawer)
-                            .padding(.leading, Space.l)
-                            .padding(.top, area.safeAreaInsets.top)
-                    }
+                    ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: openDrawer)
+                        .padding(.leading, Space.l)
                 }
             }
             if drawerOpen {
