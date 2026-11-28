@@ -26,6 +26,8 @@ spec:
           env:
             - name: AOM_WS_TOKEN                     # AOM 웹소켓 start.token (앱 바이너리에도 있는 값)
               value: "1JT4G_R1JLuo9Jbubtrvd0426XKmqd52"
+            - name: HARNESS_TRIGGER_URL              # 클러스터 안 하네스 (Service harness 80 -> 8000)
+              value: http://harness/harness/v1/triggers
           envFrom:
             - secretRef: { name: rds-credentials }   # DATABASE_URL, DB_HOST ...
             - configMapRef: { name: s3-config }      # S3_BUCKET, AWS_REGION
