@@ -124,6 +124,29 @@ final class MessagesCodingTests: XCTestCase {
         XCTAssertNil(schedules[1].nextAt)
     }
 
+    func testSlackIntegrationAndCallback() throws {
+        let integrations = try decode(IntegrationsResponse.self, """
+        {"google":{"connected":false,"services":[],"email":null},
+         "slack":{"connected":true,"status":"disconnect_pending","team_id":"T1","team_name":"팀","slack_user_id":"U1"}}
+        """)
+        let slack = try XCTUnwrap(integrations.slack)
+        XCTAssertTrue(slack.connected)
+        XCTAssertEqual(slack.status, "disconnect_pending")
+        XCTAssertEqual(slack.teamName, "팀")
+
+        let authorization = try decode(SlackAuthorization.self,
+            #"{"authorization_url":"https://slack.com/oauth/v2/authorize?state=x"}"#)
+        XCTAssertEqual(authorization.authorizationUrl, "https://slack.com/oauth/v2/authorize?state=x")
+
+        let consent = SlackCallback.parse(URL(string: "mrskala://slack/callback?code=c1&state=s1")!)
+        XCTAssertEqual(consent, .consent(SlackConsentBody(code: "c1", state: "s1")))
+        XCTAssertEqual(SlackCallback.parse(URL(string: "mrskala://slack/callback?error=access_denied&state=s1")!), .denied)
+        XCTAssertEqual(SlackCallback.parse(URL(string: "mrskala://slack/callback?code=c1")!), .invalid)
+        XCTAssertEqual(SlackCallback.parse(URL(string: "mrskala://other/callback?code=c1&state=s1")!), .invalid)
+        let body = String(decoding: try SkalaJSON.encoder().encode(SlackConsentBody(code: "c1", state: "s1")), as: UTF8.self)
+        XCTAssertTrue(body.contains(#""code":"c1""#) && body.contains(#""state":"s1""#))
+    }
+
     func testK42VaultAndTicketModels() throws {
         let cardJSON = """
         {"id":"v_7","site":"https://shop.example.com","kind":"card","label":"예시 상점","fields":["card_number","card_expiry","card_cvc"],"hint":"1234","updated_at":"\(time)"}

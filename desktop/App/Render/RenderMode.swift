@@ -239,7 +239,8 @@ enum RenderState: String, CaseIterable {
     """)
 
     private static let googleServices = decode(IntegrationsResponse.self, """
-    {"google":{"connected":true,"email":"minji@example.com","services":["calendar","gmail"]}}
+    {"google":{"connected":true,"email":"minji@example.com","services":["calendar","gmail"]},
+     "slack":{"connected":false,"status":"disconnected","team_id":null,"team_name":null,"slack_user_id":null}}
     """)
 
     private static let scheduleRows = decode([Schedule].self, """

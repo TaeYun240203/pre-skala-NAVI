@@ -109,6 +109,63 @@ public struct ProfilePatch: Codable {
 
 public struct IntegrationsResponse: Codable {
     public let google: GoogleIntegration
+    public let slack: SlackIntegration?
+}
+
+public struct SlackIntegration: Codable, Equatable {
+    public let connected: Bool
+    public let status: String
+    public let teamId: String?
+    public let teamName: String?
+    public let slackUserId: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case connected, status, teamId, teamName, slackUserId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        connected = try values.decode(Bool.self, forKey: .connected)
+        status = try values.decodeIfPresent(String.self, forKey: .status)
+            ?? (connected ? "connected" : "disconnected")
+        teamId = try values.decodeIfPresent(String.self, forKey: .teamId)
+        teamName = try values.decodeIfPresent(String.self, forKey: .teamName)
+        slackUserId = try values.decodeIfPresent(String.self, forKey: .slackUserId)
+    }
+}
+
+public struct SlackAuthorization: Codable {
+    public let authorizationUrl: String
+}
+
+public struct SlackConsentBody: Codable, Equatable {
+    public let code: String
+    public let state: String
+
+    public init(code: String, state: String) {
+        self.code = code
+        self.state = state
+    }
+}
+
+public enum SlackCallback: Equatable {
+    public static let scheme = "mrskala"
+
+    case consent(SlackConsentBody)
+    case denied
+    case invalid
+
+    public static func parse(_ url: URL) -> SlackCallback {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == scheme, parts.host == "slack", parts.path == "/callback"
+        else { return .invalid }
+        func item(_ name: String) -> String? {
+            parts.queryItems?.first { $0.name == name }?.value.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        if item("error") != nil { return .denied }
+        guard let code = item("code"), let state = item("state") else { return .invalid }
+        return .consent(SlackConsentBody(code: code, state: state))
+    }
 }
 
 public struct GoogleIntegration: Codable {

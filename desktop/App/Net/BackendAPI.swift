@@ -37,4 +37,23 @@ struct BackendAPI {
         let response = try await client.send("POST", endpoint, headers: .backend)
         return try client.decode(IntegrationsResponse.self, from: response)
     }
+
+    func authorizeSlack() async throws -> SlackAuthorization {
+        let endpoint = config.backendBase.appending(path: "api/integrations/slack/authorize")
+        let response = try await client.send("POST", endpoint, headers: .backend)
+        return try client.decode(SlackAuthorization.self, from: response)
+    }
+
+    func connectSlack(_ consent: SlackConsentBody) async throws -> IntegrationsResponse {
+        let body = try SkalaJSON.encoder().encode(consent)
+        let endpoint = config.backendBase.appending(path: "api/integrations/slack")
+        let response = try await client.send("POST", endpoint, body: body, headers: .backend)
+        return try client.decode(IntegrationsResponse.self, from: response)
+    }
+
+    func disconnectSlack() async throws -> IntegrationsResponse {
+        let endpoint = config.backendBase.appending(path: "api/integrations/slack/disconnect")
+        let response = try await client.send("POST", endpoint, headers: .backend)
+        return try client.decode(IntegrationsResponse.self, from: response)
+    }
 }
