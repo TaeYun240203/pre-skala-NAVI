@@ -7,7 +7,18 @@ from pathlib import Path
 from time import monotonic
 
 CAPTURE_LIMIT = 65_536
+CHILD_ENV_KEYS = ("PATH", "LANG", "DISPLAY", "XAUTHORITY", "TMPDIR")
 _background_drains = set()
+
+
+def child_env(*extra_keys):
+    seat = {"XAUTHORITY": os.environ.get("SEAT_XAUTHORITY"), "TMPDIR": os.environ.get("SEAT_TMPDIR")}
+    env = {}
+    for name in (*CHILD_ENV_KEYS, *extra_keys):
+        value = seat.get(name) or os.environ.get(name)
+        if value:
+            env[name] = value
+    return env
 
 
 class Capture:
@@ -67,12 +78,12 @@ async def _stop_group(pid):
 
 
 async def run_shell(command, timeout_s, as_user):
-    env = os.environ.copy()
-    for name in ("ACCESS_TOKEN", "SERVER_URL", "EXECUTOR_TARGET"):
-        env.pop(name, None)
     cwd = str(Path.home())
     identity = {}
-    if as_user is not None:
+    if as_user is None:
+        env = child_env("HOME", "USER", "LOGNAME")
+    else:
+        env = child_env()
         account = pwd.getpwnam(as_user)
         cwd = account.pw_dir
         env.update(HOME=cwd, USER=as_user, LOGNAME=as_user)

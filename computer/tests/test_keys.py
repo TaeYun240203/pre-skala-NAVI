@@ -1,4 +1,5 @@
 import asyncio
+import os
 from string import ascii_lowercase, digits
 
 import keys
@@ -104,3 +105,31 @@ def test_y6_linux_type_and_environment(monkeypatch):
     asyncio.run(type_text(mixed))
     clip = ("xclip", "-selection", "clipboard")
     assert calls == [(clip, mixed.encode()), (("xdotool", "key", "--", "ctrl+v"), None), 0.2, (clip, b"")]
+
+
+@pytest.mark.anyio
+async def test_screen_command_env_is_allowlist(monkeypatch, tmp_path):
+    seen = []
+
+    class FakeProcess:
+        returncode = 0
+
+        async def communicate(self, input=None):
+            return b"1280 800", b""
+
+    async def spawn(*args, env, **kwargs):
+        seen.append(env)
+        return FakeProcess()
+
+    for name in ("ACCESS_TOKEN", "OPENAI_API_KEY", "VAULT_URL", "WORKSPACE_PROVISION_TOKEN", "SERVER_URL"):
+        monkeypatch.setenv(name, "시험값")
+    monkeypatch.setenv("LANG", "C.UTF-8")
+    monkeypatch.setenv("DISPLAY", ":2")
+    monkeypatch.setenv("SEAT_XAUTHORITY", "/run/seats/2/Xauthority")
+    monkeypatch.setenv("SEAT_TMPDIR", str(tmp_path))
+    monkeypatch.setattr(screen_linux.asyncio, "create_subprocess_exec", spawn)
+    assert await screen_linux.real_size() == (1280, 800)
+    assert seen == [{
+        "PATH": os.environ["PATH"], "LANG": "C.UTF-8", "DISPLAY": ":2",
+        "XAUTHORITY": "/run/seats/2/Xauthority", "TMPDIR": str(tmp_path),
+    }]

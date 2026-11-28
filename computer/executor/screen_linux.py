@@ -1,20 +1,18 @@
 import asyncio
-import os
 from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from keys import parse_combo
+from shellrun import child_env
 
 _SCROLL_BUTTONS = {"up": "4", "down": "5", "left": "6", "right": "7"}
 
 
 async def _command(*args, data=None, quiet=False):
-    env = os.environ.copy()
+    env = child_env()
     if not env.get("DISPLAY"):
         raise RuntimeError("워크스페이스의 DISPLAY가 설정되지 않았습니다.")
-    env.pop("ACCESS_TOKEN", None)
-    env.pop("SERVER_URL", None)
     output = asyncio.subprocess.DEVNULL if quiet else asyncio.subprocess.PIPE
     process = await asyncio.create_subprocess_exec(
         *args, env=env,

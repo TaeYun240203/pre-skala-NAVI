@@ -127,11 +127,11 @@ docker run -d --name skala-workspace --hostname skala-workspace --init --shm-siz
 | 큰 프레임 | 호스트에 무압축 20,000,000바이트를 보냈을 때 해당 연결만 1009로 닫혔습니다. 새 연결, MCP 상태 조회, health가 이어서 통과했습니다 |
 | uv 실행기 | 인증 환경변수를 빼고 `executor/executor.py`를 바로 실행할 때 형제 모듈을 읽고 설정 오류와 코드 2로 끝나는지 확인합니다 |
 | 실행기 재연결 | L3에서 `websockets`의 `ConnectionClosed`와 `InvalidHandshake` 경로를 다룹니다. 오류 프레임과 HTTP 403 이후에도 다시 접속합니다 |
-| 컨테이너의 유저 | R9에서 셸 호출에 `as_user=skala`가 전달됩니다. 컨테이너에서 `id -un`과 `id -Gn`을 확인하고 실행기의 환경 파일에 접근할 수 없는지 검사합니다 |
+| 컨테이너의 유저 | R9에서 셸 호출에 `as_user=skala`가 전달되고, `SEAT_USER`가 있으면 그 계정이 쓰입니다. 셸과 화면 명령에는 `PATH`, `LANG`, `DISPLAY`, `XAUTHORITY`(`SEAT_XAUTHORITY` 우선), `TMPDIR`(`SEAT_TMPDIR` 우선)와 `HOME`, `USER`, `LOGNAME`만 넘어갑니다. 컨테이너에서 `id -un`과 `id -Gn`을 확인하고 실행기의 환경 파일에 접근할 수 없는지 검사합니다 |
 | 이미지의 파이썬과 의존성 | Debian 13 이미지 빌드에서 설정값 없이 실행기가 코드 2로 끝나야 합니다. 네트워크를 끈 컨테이너에서도 캐시된 의존성으로 `started`가 나오는지 확인합니다 |
 | 컨테이너 종료 | `--init`과 `--stop-timeout 10`을 준 뒤 중지합니다. 실행기에서 `sigterm`, `exit`을 확인하고 컨테이너 종료 코드 143을 확인합니다 |
 | X11 실행 계정과 메뉴 | 화면 프로세스 소유자가 `xdisplay`, X 소켓 디렉터리가 root 소유 1777, 화면 캐시가 `xdisplay` 소유 0700인지 확인합니다. 우클릭 시 빈 `label`로 등록한 메뉴가 오류 없이 열려야 합니다 |
-| VNC 주소와 화면 크기 | 5900번이 루프백에서만 열리고 `screen-probe`가 `RFB 003.008`을 받는지 확인합니다. `xdotool getdisplaygeometry`의 출력은 `1280 800`이며 `scrot -o -p`의 PNG가 1280×800인지 봅니다 |
+| VNC 주소와 화면 크기 | 5900번(`VNC_PORT`로 바꿈, `VNC_SOCKET`이 있으면 그 유닉스 소켓이 우선)이 루프백에서만 열리고 `screen-probe`가 `RFB 003.008`을 받는지 확인합니다. `xdotool getdisplaygeometry`의 출력은 `1280 800`이며 `scrot -o -p`의 PNG가 1280×800인지 봅니다 |
 | 입력과 화면 | VNC는 읽기 전용으로 두고 실행기가 XTEST로 넣은 클릭과 타이핑을 화면에서 봅니다. ASCII 2,000자는 입력 칸에서 길이와 SHA-256으로 확인합니다. 혼합 한글은 입력 원문과 비교하고 붙여넣기 직후 클립보드가 비는지 봅니다 |
 | VNC 연결 유지 | RFB 초기화 후 65초 동안 화면 요청을 멈췄다가 Pong과 1×1 Raw 갱신을 받는지 봅니다. VNC 클립보드 교환은 양쪽에서 막힙니다 |
 | Chromium | `skala` 계정으로 `browser https://example.com`을 띄웁니다. 브라우저의 `--no-sandbox` 경고와 프로필 보존을 확인합니다 |

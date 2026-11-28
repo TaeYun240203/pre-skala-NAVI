@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import os
 import sys
 from collections import deque
 from functools import partial
@@ -126,7 +127,7 @@ class Runner:
                 if answer != "allow":
                     return None
             if tool == "shell":
-                as_user = "skala" if self.target == "workspace" else None
+                as_user = os.environ.get("SEAT_USER", "skala") if self.target == "workspace" else None
                 data = await run_shell(args["command"], args["timeout_s"], as_user)
                 return wire.result_ok(id, data)
 
