@@ -6,6 +6,7 @@ on:
     paths:
       - "computer/**"
       - "k8s/computer-service.yaml"
+      - "k8s/workspace-service.yaml"
       - ".github/workflows/deploy-computer.yaml"
   push:
     branches: [main]
@@ -68,12 +69,25 @@ jobs:
           tags: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:computer-${{ github.sha }}
           cache-from: type=gha,scope=computer
           cache-to: type=gha,scope=computer,mode=max
-      - name: Publish the deployment manifest for Argo CD
+      - name: Build and publish workspace image
+        id: workspace_image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./computer
+          file: ./computer/workspace/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:workspace-${{ github.sha }}
+          cache-from: type=gha,scope=workspace
+          cache-to: type=gha,scope=workspace,mode=max
+      - name: Publish the deployment manifests for Argo CD
         env:
           COMPUTER_IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.image.outputs.digest }}
+          WORKSPACE_IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.workspace_image.outputs.digest }}
         run: |
           set -euo pipefail
           [[ "$COMPUTER_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+          [[ "$WORKSPACE_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
@@ -89,7 +103,11 @@ jobs:
             manifest=k8s/computer-deployment.yaml
             grep -q '^ *image: COMPUTER_IMAGE$' "$template"
             sed "s|image: COMPUTER_IMAGE$|image: $COMPUTER_IMAGE|" "$template" > "$manifest"
-            git add -- "$manifest"
+            workspace_template=computer/deploy/workspace-deployment.yaml
+            workspace_manifest=k8s/workspace-deployment.yaml
+            grep -q '^ *image: WORKSPACE_IMAGE$' "$workspace_template"
+            sed "s|image: WORKSPACE_IMAGE$|image: $WORKSPACE_IMAGE|" "$workspace_template" > "$workspace_manifest"
+            git add -- "$manifest" "$workspace_manifest"
             if git diff --cached --quiet; then
               exit 0
             fi
@@ -100,5 +118,5 @@ jobs:
             echo "Manifest push attempt $attempt failed."
           done
 
-          echo "Unable to publish the computer deployment manifest."
+          echo "Unable to publish the computer and workspace deployment manifests."
           exit 1

@@ -143,8 +143,11 @@ curl -fsS -H "X-Provision-Token: $WORKSPACE_PROVISION_TOKEN" -H 'Content-Type: a
 | 프로세스와 Pod | 워커와 Pod를 각각 하나로 유지합니다. 교체 시 기존 Pod를 내린 뒤 새 Pod를 올립니다 |
 | CloudFront | `/computer/*`과 `/workspace/*`에 `Managed-AllViewer`를 적용해 `Authorization`, `X-User-Id`, `X-App-Token`, `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol`, `Sec-WebSocket-Extensions`와 쿼리 `id`, `ticket`을 전달합니다 |
 | 호출 방향 | 앱과 실행기는 공개 주소를 사용합니다. 하네스와 개인정보 볼트는 내부 주소를 사용합니다. 중계는 백엔드의 `GET /api/me`를 호출합니다 |
+| 워크스페이스 | 같은 맥락에서 `workspace/Dockerfile`로 이미지를 따로 만듭니다(태그 `workspace-<sha>`). 배포 틀은 `deploy/workspace-deployment.yaml`이며 이미지 자리는 `WORKSPACE_IMAGE`입니다. CI가 중계와 함께 `k8s/workspace-deployment.yaml`을 한 커밋으로 만듭니다. Service는 `k8s/workspace-service.yaml`(`workspace:8100`)입니다 |
+| 워크스페이스 Pod | 관리자 포트 8100, `GET /healthz`. 자리는 최대 5개(`WORKSPACE_MAX_SEATS`)이고 자리 홈은 `team-data` 볼륨의 `/home/seats`에 둡니다. 그래서 Pod 하나, Recreate로 교체합니다. root로 실행하지만 모든 권한을 버리고 `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`, `KILL`, `AUDIT_WRITE`만 받습니다. ServiceAccount 토큰은 붙이지 않습니다 |
+| 워크스페이스 환경변수 | `SERVER_URL=http://computer`, `VAULT_URL=http://vault`, `BROWSE_MODEL`, Secret `workspace-env`의 `WORKSPACE_PROVISION_TOKEN`(필수), Secret `openai-credentials`의 `OPENAI_API_KEY`. `account-env`와 `rds-credentials`는 넣지 않습니다. 중계도 같은 `WORKSPACE_PROVISION_TOKEN`과 `WORKSPACE_SUPERVISOR_URL=http://workspace:8100`을 받습니다 |
 
-워크스페이스는 클러스터 밖에서 시작해 공개 중계에 연결합니다. 앱의 `WORKSPACE_HOST`는 중계 주소를 사용하며 배포에서는 HTTPS와 WSS를 씁니다.
+워크스페이스는 클러스터 안의 `workspace` Pod에서 돕니다. 중계가 로그인한 유저의 자리를 관리자에게 요청하고, 자리의 실행기는 내부 주소 `http://computer`로 중계에 연결합니다. 앱의 `WORKSPACE_HOST`는 중계 주소를 사용하며 배포에서는 HTTPS와 WSS를 씁니다.
 
 ## 하네스 연결
 
