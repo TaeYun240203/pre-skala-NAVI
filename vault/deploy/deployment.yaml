@@ -40,6 +40,13 @@ spec:
                   key: DATABASE_URL
             - name: BACKEND_URL
               value: http://account
+            - name: COMPUTER_BROWSE_URL
+              value: http://computer/computer/browse
+            - name: INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: account-env
+                  key: INTERNAL_TOKEN
           readinessProbe:
             httpGet:
               path: /vault/health

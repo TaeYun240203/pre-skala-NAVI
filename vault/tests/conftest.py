@@ -21,6 +21,8 @@ os.environ["VAULT_KEY"] = base64.b64encode(TEST_KEY).decode("ascii")
 os.environ["BACKEND_URL"] = "http://backend.test"
 os.environ["COMPUTER_BROWSE_URL"] = "http://relay.test/computer/browse"
 os.environ.pop("APP_TOKEN", None)
+INTERNAL_TOKEN = "internal-token-for-tests"
+os.environ["INTERNAL_TOKEN"] = INTERNAL_TOKEN
 
 _AUTHORIZATION = {"u_1": "Bearer token-u1", "u_2": "Bearer token-u2"}
 _FIELDS = {
@@ -130,6 +132,7 @@ def _mcp_request(method):
             "Accept": "application/json, text/event-stream",
             "MCP-Protocol-Version": _MCP_VERSION,
             "Mcp-Method": method,
+            "X-Internal-Token": INTERNAL_TOKEN,
         },
         {
             "jsonrpc": "2.0",

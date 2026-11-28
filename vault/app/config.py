@@ -11,6 +11,7 @@ class Settings:
     vault_key: bytes = field(repr=False)
     computer_browse_url: str | None
     app_token: str | None = field(default=None, repr=False)
+    internal_token: str | None = field(default=None, repr=False)
 
 
 _ACCOUNT_URL = "http://account"
@@ -40,4 +41,5 @@ def load_settings() -> Settings:
         vault_key=vault_key,
         computer_browse_url=os.getenv("COMPUTER_BROWSE_URL", "").strip() or None,
         app_token=os.getenv("APP_TOKEN", "").strip() or None,
+        internal_token=os.getenv("INTERNAL_TOKEN", "").strip() or None,
     )

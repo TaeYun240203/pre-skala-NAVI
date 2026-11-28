@@ -3,7 +3,8 @@ from dataclasses import replace
 
 import httpx
 import pytest
-from conftest import mcp_call, mcp_request, mcp_tools, put_row
+from conftest import INTERNAL_TOKEN, mcp_call, mcp_request, mcp_tools, put_row
+from fastapi import FastAPI, Request
 
 from app import state
 from app.access import running_browses
@@ -202,3 +203,66 @@ def test_t32_mcp_is_post_only_and_internal(client):
     )
     assert response.status_code == 404
     assert not response.content
+
+
+def _post_mcp(client, headers):
+    request_headers, body = mcp_request("vault_sites", {}, "u_1")
+    request_headers.pop("X-Internal-Token")
+    if isinstance(headers, list):
+        request_headers = list(request_headers.items()) + headers
+    else:
+        request_headers |= headers
+    return client.post(
+        "/vault/mcp", headers=request_headers, content=json.dumps(body).encode()
+    )
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-Internal-Token": ""},
+        {"X-Internal-Token": "wrong-token"},
+        {"X-Internal-Token": INTERNAL_TOKEN + "x"},
+        [("X-Internal-Token", INTERNAL_TOKEN), ("X-Internal-Token", INTERNAL_TOKEN)],
+        [("X-Internal-Token", INTERNAL_TOKEN), ("X-Internal-Token", "wrong-token")],
+    ],
+)
+def test_mcp_rejects_missing_token(client, relay, headers):
+    put_row("u_1", "login", _PORTAL, "학교 로그인", _LOGIN)
+    response = _post_mcp(client, headers)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "internal_token_required"}
+    assert not relay.requests
+
+
+def test_mcp_rejects_when_unconfigured(client, monkeypatch):
+    monkeypatch.setattr(state, "settings", replace(state.settings, internal_token=None))
+    for headers in ({}, {"X-Internal-Token": INTERNAL_TOKEN}):
+        response = _post_mcp(client, headers)
+        assert response.status_code == 401
+        assert response.json() == {"detail": "internal_token_required"}
+
+
+def test_mcp_accepts_internal_token(client):
+    response = _post_mcp(client, {"X-Internal-Token": INTERNAL_TOKEN})
+    assert response.status_code == 200
+    assert _text(response.json()["result"]) == json.dumps({"items": []})
+
+
+def test_browse_sends_internal_token(client, monkeypatch):
+    received = []
+    fake_relay = FastAPI()
+
+    @fake_relay.post("/computer/browse")
+    async def browse(request: Request):
+        received.append(request.headers.getlist("x-internal-token"))
+        return {"ok": True, "result": "중계 결과"}
+
+    http = httpx.AsyncClient(transport=httpx.ASGITransport(app=fake_relay))
+    monkeypatch.setattr(state, "http", http)
+    try:
+        assert _text(mcp_call(client, "u_1", "browse", _ARGS)) == "중계 결과"
+    finally:
+        client.portal.call(http.aclose)
+    assert received == [[INTERNAL_TOKEN]]
