@@ -56,7 +56,8 @@ async def _write_profile(ctx: Context, field: str, value: str, *, update: bool) 
     except VaultError as error:
         return fail_result(error)
     except Exception as error:
-        logger.exception("볼트 프로필 쓰기 중 예외가 발생했습니다. %s", exception_location(error), exc_info=False)
+        location = exception_location(error)
+        logger.exception("볼트 프로필 쓰기 중 예외가 발생했습니다. %s", location, exc_info=False)
         return error_result("internal", "프로필을 저장하지 못했습니다.")
 
 
