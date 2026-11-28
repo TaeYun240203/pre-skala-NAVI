@@ -414,7 +414,6 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
             changes.append(change | {"after": i, "ms": ms})
         elif d.verdict:  # 변화 없음으로 참은 회차의 까닭 (호명 문장은 판정이 없다)
             holds.append({"after": i, "verdict": d.verdict})
-            d.verdict = None
     try:
         await db.end_session(sid, max([s.end for s in body.sentences] + times), "stop")
     except Exception:
