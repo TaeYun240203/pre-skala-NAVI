@@ -59,9 +59,9 @@ def register(registry: ToolRegistry, *, pool: asyncpg.Pool, settings: Settings,
                 return ToolResult(data={"saved": False, "candidates": [dict(row) for row in candidates]})
             stock = candidates[0]
             watch = await connection.fetchrow("""INSERT INTO harness.stock_watches
-                (user_id,code,name,heard_context,trigger_id) VALUES ($1,$2,$3,$4,$5)
-                ON CONFLICT (user_id,code) DO UPDATE SET code=EXCLUDED.code RETURNING *""",
-                                             ctx.user_id, stock["code"], stock["name"], context, ctx.anchor_trigger_id)
+                (user_id,code,name,heard_context,trigger_id,seen_at) VALUES ($1,$2,$3,$4,$5,$6)
+                ON CONFLICT (user_id,code) DO UPDATE SET seen_at=EXCLUDED.seen_at RETURNING *""",
+                                             ctx.user_id, stock["code"], stock["name"], context, ctx.anchor_trigger_id, clock())
             schedule_id = watch["schedule_id"]
             if schedule_id is None:
                 now = clock().astimezone(KST)
@@ -119,11 +119,9 @@ def register(registry: ToolRegistry, *, pool: asyncpg.Pool, settings: Settings,
                  "a weekday price check. name is the actual listed company name, not a guessed ticker. "
                  "heard_context is a short phrase such as 회사에서. When candidates are ambiguous, ask the user "
                  "via send_chat buttons bearing the candidate names; save only after they choose. "
-                 "After a save, show the stock's chart on the user's workspace screen without asking: "
-                 "computer_shell(target='workspace', command='browser ' + chart_url). If it succeeds, send one short "
-                 "send_chat with notify='silent' and panel='monitor' (e.g. '삼성전자 차트를 띄웠어요.') so the app opens "
-                 "that screen; if it fails, say nothing about it. Otherwise a successful watch needs no immediate "
-                 "message; the scheduled check sends any drop alert.",
+                 "After a save, send one short send_chat with notify='silent' and panel='stock' (e.g. "
+                 "'삼성전자 차트를 띄웠어요.'); the app then opens its stock chart card on this stock. "
+                 "Otherwise a successful watch needs no immediate message; the scheduled check sends any drop alert.",
                  {"type": "object", "properties": {"name": {"type": "string"}, "heard_context": {"type": "string"}},
                   "required": ["name"], "additionalProperties": False}, stock_watch, journal=True),
         ToolSpec("stock_check",

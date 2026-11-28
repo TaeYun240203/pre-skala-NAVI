@@ -154,6 +154,12 @@ async def latest_route(connection: asyncpg.Connection, user_id: str, *, since: d
     return json.loads(route) if route is not None else None
 
 
+async def latest_stock(connection: asyncpg.Connection, user_id: str) -> asyncpg.Record | None:
+    return await connection.fetchrow(
+        "SELECT code,name,seen_at FROM harness.stock_watches WHERE user_id=$1 ORDER BY seen_at DESC LIMIT 1", user_id,
+    )
+
+
 async def create_schedule(connection: asyncpg.Connection, user_id: str, title: str, task: str, repeat: str, next_at: datetime, *, created_from: int | None = None) -> asyncpg.Record:
     return await connection.fetchrow(
         """INSERT INTO harness.schedules (user_id,title,task,repeat,next_at,created_from)

@@ -153,7 +153,9 @@ struct ChatView: View {
                             case .location:
                                 LocationPanel(api: model.harnessAPI, permission: model.listening.locationPermission,
                                               collapsed: keyboardUp)
-                            case .terminal, .monitor:
+                            case .stock:
+                                StockPanel(api: model.harnessAPI, collapsed: keyboardUp, refresh: store.panelRequest?.id)
+                            case .monitor:
                                 WorkspacePanel(panel: openPanel, api: model.workspaceAPI, collapsed: keyboardUp).id(openPanel)
                             }
                         }

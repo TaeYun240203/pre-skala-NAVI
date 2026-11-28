@@ -16,8 +16,9 @@ from fastapi.routing import APIRoute
 
 from harness import store
 from harness.adapters.maps import ROUTE_KEEP
-from harness.domain import KST
+from harness.domain import KST, format_time
 from harness.scheduler import next_occurrence, schedule_item
+from harness.stock_tools import CHART_URL
 
 log = logging.getLogger("harness.schedules")
 USER_ID = re.compile(r"u_[1-9][0-9]{0,18}")
@@ -190,3 +191,18 @@ async def latest_route(request: Request, user_id: AppUser) -> dict:
     if route is None:
         raise ScheduleApiError(404, "No route")
     return route
+
+
+@router.get("/harness/v1/stock")
+async def latest_stock(request: Request, user_id: AppUser) -> dict:
+    """The stock the user mentioned most recently, with its chart page, for the app's stock card."""
+    try:
+        async with _pool(request).acquire(timeout=5) as connection:
+            stock = await store.latest_stock(connection, user_id)
+    except DB_ERRORS as error:
+        log.warning("stock read failed user_id=%s: %s", user_id, type(error).__name__)
+        raise ScheduleApiError(503, "Database unavailable") from error
+    if stock is None:
+        raise ScheduleApiError(404, "No stock")
+    return {"code": stock["code"], "name": stock["name"], "chart_url": CHART_URL.format(code=stock["code"]),
+            "at": format_time(stock["seen_at"])}

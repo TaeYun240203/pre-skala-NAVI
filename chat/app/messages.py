@@ -10,7 +10,7 @@ MAX_DEDUPE_KEY = 100
 APP_KEY_PREFIX = "app:"
 KINDS = ("reply", "proactive")
 NOTIFIES = ("alert", "silent")
-PANELS = ("terminal", "monitor", "location")
+PANELS = ("stock", "monitor", "location")
 
 APP_FIELDS = ("id", "role", "kind", "source", "reply_to", "text", "buttons", "notify", "panel", "at")
 TOOL_FIELDS = ("id", "role", "kind", "source", "reply_to", "text", "at")
@@ -150,7 +150,7 @@ async def store_agent_message(
     if notify is not None and notify not in NOTIFIES:
         raise RuleError("bad_argument", "notify는 alert나 silent다")
     if panel is not None and panel not in PANELS:
-        raise RuleError("bad_argument", "panel은 terminal, monitor, location 중 하나다")
+        raise RuleError("bad_argument", "panel은 stock, monitor, location 중 하나다")
     if dedupe_key is not None and (
         not dedupe_key or len(dedupe_key) > MAX_DEDUPE_KEY or dedupe_key.startswith(APP_KEY_PREFIX)
     ):

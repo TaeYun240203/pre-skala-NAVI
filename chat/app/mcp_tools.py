@@ -105,7 +105,7 @@ async def send_chat(
     panel: Annotated[
         str | None,
         Field(
-            description="앱에서 이 메시지와 함께 열 패널. monitor(워크스페이스 화면), terminal, location. "
+            description="앱에서 이 메시지와 함께 열 패널. stock(마지막으로 말한 종목의 차트), monitor(워크스페이스 화면), location(지도). "
             "빼면 패널을 바꾸지 않는다."
         ),
     ] = None,

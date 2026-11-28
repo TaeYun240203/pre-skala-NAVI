@@ -18,6 +18,16 @@ struct HarnessAPI {
         }
     }
 
+    func latestStock() async throws -> StockSnapshot? {
+        do {
+            let response = try await http.send("GET", to: base.appending(path: "harness/v1/stock"),
+                                               headers: .backend)
+            return try http.decode(StockSnapshot.self, from: response)
+        } catch HTTPError.status(404, _) {
+            return nil
+        }
+    }
+
     func schedules() async throws -> [Schedule] {
         let response = try await http.send("GET", to: endpoint, headers: .backend)
         return try http.decode(SchedulesResponse.self, from: response).schedules

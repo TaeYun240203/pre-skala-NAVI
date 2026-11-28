@@ -26,9 +26,7 @@ enum ShotState: String {
     case panelWorkspaceWaiting = "panel-workspace-waiting"
     case panelWorkspaceStopped = "panel-workspace-stopped"
     case panelWorkspaceCollapsed = "panel-workspace-collapsed"
-    case panelTerminalNotconfigured = "panel-terminal-notconfigured"
-    case panelTerminalConnected = "panel-terminal-connected"
-    case panelTerminalScrolled = "panel-terminal-scrolled"
+    case panelStock = "panel-stock"
     case panelLocation = "panel-location"
     case panelLocationRoute = "panel-location-route"
     case settings
@@ -90,8 +88,8 @@ enum ShotState: String {
         case .panelWorkspaceNotconfigured, .panelWorkspaceConnecting, .panelWorkspaceConnected,
              .panelWorkspaceWaiting, .panelWorkspaceStopped, .panelWorkspaceCollapsed:
             return .monitor
-        case .panelTerminalNotconfigured, .panelTerminalConnected, .panelTerminalScrolled:
-            return .terminal
+        case .panelStock:
+            return .stock
         case .panelLocation, .panelLocationRoute:
             return .location
         default:
@@ -103,20 +101,12 @@ enum ShotState: String {
 
     var panelState: PanelState? {
         switch self {
-        case .panelWorkspaceNotconfigured, .panelTerminalNotconfigured: return .notConfigured
+        case .panelWorkspaceNotconfigured: return .notConfigured
         case .panelWorkspaceConnecting: return .connecting
-        case .panelWorkspaceConnected, .panelWorkspaceCollapsed, .panelTerminalConnected, .panelTerminalScrolled:
+        case .panelWorkspaceConnected, .panelWorkspaceCollapsed:
             return .connected
         case .panelWorkspaceWaiting: return .waiting
         case .panelWorkspaceStopped: return .stopped
-        default: return nil
-        }
-    }
-
-    var terminalText: String? {
-        switch self {
-        case .panelTerminalConnected: return ShotFixture.terminalText(lines: 3)
-        case .panelTerminalScrolled: return ShotFixture.terminalText(lines: 80)
         default: return nil
         }
     }
@@ -265,8 +255,9 @@ enum ShotFixture {
                     buttons: ["네", "아니요"], notify: "alert", at: "2026-11-28T12:46:00.000+09:00")
     }
 
-    static func terminalText(lines: Int) -> String {
-        (1...lines).map { "mrskala ~ > echo \($0)\n\($0)" }.joined(separator: "\n")
+    static var stock: StockSnapshot {
+        StockSnapshot(code: "005930", name: "삼성전자", chartUrl: "https://m.stock.naver.com/fchart/domestic/stock/005930",
+                      at: "2026-11-28T12:40:00.000+09:00")
     }
 
     static func vaultForm(_ shot: ShotState) -> VaultForm {

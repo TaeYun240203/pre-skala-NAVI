@@ -73,7 +73,7 @@ mkdir -p shots
 xcrun simctl io "${SHOTS_DEVICE_ID}" screenshot shots/ios-chat-messages-light.png
 ```
 
-`ShotState.swift`에 모든 촬영 상태 이름이 있습니다. 예를 들어 `login`, `login-error`, `chat-firstrun`, `chat-empty`, `chat-messages`, `chat-replies`, `chat-sending`, `chat-error`, `drawer`, `listen-mic-off`, `listen-gps-off`, `listen-both-off`, `listen-nomic`, `listen-noloc`, `listen-rejected`, `listen-interrupted`, `listen-none`, `panel-workspace-notconfigured`, `panel-terminal-notconfigured`가 있습니다. 서랍 화면은 `settings`·`settings-proactive`·`profile`·`profile-failed`·`vault-*`·`integrations`·`integrations-connected`·`schedules*`·`account`를 사용합니다.
+`ShotState.swift`에 모든 촬영 상태 이름이 있습니다. 예를 들어 `login`, `login-error`, `chat-firstrun`, `chat-empty`, `chat-messages`, `chat-replies`, `chat-sending`, `chat-error`, `drawer`, `listen-mic-off`, `listen-gps-off`, `listen-both-off`, `listen-nomic`, `listen-noloc`, `listen-rejected`, `listen-interrupted`, `listen-none`, `panel-workspace-notconfigured`, `panel-stock`이 있습니다. 서랍 화면은 `settings`·`settings-proactive`·`profile`·`profile-failed`·`vault-*`·`integrations`·`integrations-connected`·`schedules*`·`account`를 사용합니다.
 
 `panel-location`은 내 위치 패널을 엽니다. 지도는 촬영 모드에서도 실제 MapKit을 사용하므로 `simctl privacy <기기 ID> grant location <번들 ID>`와 `simctl location <기기 ID> set 37.4979,127.0276`으로 권한과 위치를 지정한 뒤 `-state panel-location`으로 실행합니다.
 
@@ -111,7 +111,9 @@ xcrun xcresulttool get test-results summary --path results/monkey-1.xcresult
 
 ## 워크스페이스 패널
 
-`WORKSPACE_HOST`에 워크스페이스 호스트와 포트를 넣습니다. 비어 있으면 두 패널에 설정 없음이 표시됩니다. 시뮬레이터에서는 빌드 명령에 `WORKSPACE_HOST=127.0.0.1:8004`를 추가합니다. 화면이나 터미널을 열 때마다 각각 새 연결 표를 받습니다. 입력이 준비된 터미널에서는 한글 명령도 입력해 Return으로 보낼 수 있고, `Ctrl+C`로 실행 중인 명령을 중단할 수 있습니다. 입력을 지원하지 않는 기존 실행기에 연결하면 출력만 표시합니다.
+`WORKSPACE_HOST`에 워크스페이스 호스트와 포트를 넣습니다. 비어 있으면 워크스페이스 화면 패널에 설정 없음이 표시됩니다. 시뮬레이터에서는 빌드 명령에 `WORKSPACE_HOST=127.0.0.1:8004`를 추가합니다. 화면을 열 때마다 새 연결 표를 받습니다.
+
+주식 차트 패널(서랍의 `주식 차트`)은 하네스 `GET /harness/v1/stock`에서 마지막으로 말한 종목을 받아 네이버 증권 차트 페이지를 보여 줍니다. 열려 있는 동안 15초마다 다시 확인하고, `panel: "stock"`이 붙은 새 메시지가 오면 바로 엽니다. 터미널 패널은 없앴습니다.
 
 로그인에 성공한 직후와, 저장된 로그인으로 앱이 시작되거나 다시 앞으로 올 때 앱은 `POST /workspace/v1/seat`로 워크스페이스 자리를 청합니다. 결과를 기다리지 않고, 실패하면 로그 한 줄만 남깁니다. 표를 청했을 때 `503 workspace_starting`이 오면 패널에 준비 중을 띄우고 2초마다 다시 청합니다. 열 번이 넘으면 보통의 다시 붙기 간격으로 돌아갑니다. `503 workspace_full`이면 "워크스페이스 자리가 모두 찼어요"를 띄우고 멈추며, `503 workspace_unavailable`은 붙지 못했을 때와 같은 안내로 다시 시도합니다. 가짜 워크스페이스는 `FAKE_WORKSPACE_FAIL`에 `starting`, `full`, `unavailable`을 넣으면 그 응답을 냅니다(`full`, `unavailable`은 자리 요청에도 같은 `503`).
 

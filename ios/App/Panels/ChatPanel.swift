@@ -3,11 +3,11 @@ import SkalaCore
 
 @MainActor
 enum ChatPanel: Hashable {
-    case terminal, monitor, location
+    case stock, monitor, location
 
     init?(wire: String) {
         switch wire {
-        case "terminal": self = .terminal
+        case "stock": self = .stock
         case "monitor": self = .monitor
         case "location": self = .location
         default: return nil
@@ -16,7 +16,7 @@ enum ChatPanel: Hashable {
 
     var symbol: String {
         switch self {
-        case .terminal: return "terminal"
+        case .stock: return "chart.xyaxis.line"
         case .monitor: return "display"
         case .location: return "location.circle"
         }
@@ -24,7 +24,7 @@ enum ChatPanel: Hashable {
 
     var title: String {
         switch self {
-        case .terminal: return "터미널"
+        case .stock: return "주식 차트"
         case .monitor: return "워크스페이스 화면"
         case .location: return "내 위치"
         }
@@ -108,13 +108,13 @@ struct PanelScreenBox<Content: View>: View {
             ProgressView("준비 중").accessibilityLabel("준비 중")
         case .waiting:
             unavailable(
-                panel == .monitor ? "화면에 붙지 못했어요" : "터미널에 붙지 못했어요",
+                "화면에 붙지 못했어요",
                 symbol: "wifi.slash", detail: "잠시 뒤에 스스로 다시 붙어요",
                 button: "지금 다시 시도", action: onRetryNow
             )
         case .stopped:
             unavailable(
-                panel == .monitor ? "화면을 열 수 없어요" : "터미널을 열 수 없어요",
+                "화면을 열 수 없어요",
                 symbol: "exclamationmark.triangle",
                 detail: stopDetail,
                 button: "다시 시도", action: onRetry

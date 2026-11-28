@@ -24,6 +24,12 @@ spec:
               service:
                 name: harness
                 port: { number: 80 }
+          - path: /harness/v1/stock
+            pathType: Exact
+            backend:
+              service:
+                name: harness
+                port: { number: 80 }
           - path: /api/health
             pathType: Exact
             backend:

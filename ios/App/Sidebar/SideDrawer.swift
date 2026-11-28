@@ -77,7 +77,7 @@ struct SideDrawer: View {
                         .accessibilityIdentifier("drawer.\(page.rawValue)")
                     }
                     Section {
-                        panelButton(.terminal, id: "chat.terminal")
+                        panelButton(.stock, id: "chat.stock")
                         panelButton(.monitor, id: "chat.monitor")
                         panelButton(.location, id: "chat.location")
                     }

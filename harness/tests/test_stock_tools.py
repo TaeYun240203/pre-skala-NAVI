@@ -96,8 +96,9 @@ async def watch(registry, user="u_1"):
     return await registry.dispatch(ctx(user=user), "stock_watch", {"name": "삼성전자", "heard_context": "회사에서"})
 
 
-async def test_watch_exact_match_creates_one_weekday_schedule(registry, pool):
+async def test_watch_exact_match_creates_one_weekday_schedule(registry, wire, pool):
     await watch(registry)
+    wire.now += timedelta(minutes=3)
     result = await watch(registry)
     async with pool.acquire() as conn:
         rows = await conn.fetch("SELECT * FROM harness.schedules")
@@ -106,6 +107,7 @@ async def test_watch_exact_match_creates_one_weekday_schedule(registry, pool):
     assert result.data["chart_url"] == "https://m.stock.naver.com/fchart/domestic/stock/005930"
     assert rows[0]["repeat"] == "weekdays" and rows[0]["next_at"] == datetime(2026, 12, 1, 15, 35, tzinfo=KST)
     assert watches[0]["trigger_id"] == "t_1" and watches[0]["schedule_id"] == rows[0]["schedule_id"]
+    assert watches[0]["seen_at"] == NOW + timedelta(minutes=3)
 
 
 @pytest.mark.parametrize("name,codes", [("삼성", ["005930", "005935"]), ("전자", ["005930", "005935"])])

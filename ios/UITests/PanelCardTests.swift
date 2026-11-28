@@ -8,7 +8,7 @@ final class PanelCardTests: XCTestCase {
         app.launch()
         let card = app.descendants(matching: .any)["panel.card"]
         let background = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-        for id in ["chat.location", "chat.terminal", "chat.monitor"] {
+        for id in ["chat.location", "chat.stock", "chat.monitor"] {
             let menu = app.buttons["chat.menu"]
             XCTAssertTrue(menu.waitForExistence(timeout: 5), id)
             menu.tap()
