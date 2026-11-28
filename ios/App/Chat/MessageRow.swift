@@ -4,11 +4,20 @@ import SkalaCore
 @MainActor
 struct MessageRow: View {
     let message: ChatMessage
+    let showsTime: Bool
     let showsReplies: Bool
     let isSending: Bool
     let onReply: (String) -> Void
+    let onIgnore: () -> Void
 
     private var fromUser: Bool { message.role == "user" }
+
+    static func showsTime(in messages: [ChatMessage], at index: Int) -> Bool {
+        guard messages.indices.contains(index + 1), messages[index + 1].role == messages[index].role,
+              let sentAt = SkalaTime.parse(messages[index].at),
+              let nextAt = SkalaTime.parse(messages[index + 1].at) else { return true }
+        return !Calendar.current.isDate(sentAt, equalTo: nextAt, toGranularity: .minute)
+    }
 
     var body: some View {
         VStack(alignment: fromUser ? .trailing : .leading, spacing: Space.s) {
@@ -16,7 +25,7 @@ struct MessageRow: View {
                 if fromUser { Spacer(minLength: Space.xxl) }
                 VStack(alignment: fromUser ? .trailing : .leading, spacing: Space.xs) {
                     MessageBubble(text: message.text, fromUser: fromUser)
-                    if let sentAt = SkalaTime.parse(message.at) {
+                    if showsTime, let sentAt = SkalaTime.parse(message.at) {
                         Text(sentAt, format: Self.timeFormat)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -26,7 +35,7 @@ struct MessageRow: View {
                 if !fromUser { Spacer(minLength: Space.xxl) }
             }
             if showsReplies {
-                ReplyButtonRow(buttons: message.buttons, isSending: isSending, onReply: onReply)
+                ReplyButtonRow(buttons: message.buttons, isSending: isSending, onReply: onReply, onIgnore: onIgnore)
             }
         }
         .frame(maxWidth: .infinity, alignment: fromUser ? .trailing : .leading)
@@ -91,6 +100,7 @@ struct ReplyButtonRow: View {
     let buttons: [String]
     let isSending: Bool
     let onReply: (String) -> Void
+    let onIgnore: () -> Void
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -100,12 +110,18 @@ struct ReplyButtonRow: View {
                         Button(buttons[index]) { onReply(buttons[index]) }
                             .buttonStyle(.glass)
                             .foregroundStyle(.primary)
+                            .disabled(isSending)
                             .accessibilityIdentifier("chat.reply")
+                    }
+                    if !buttons.contains("무시") {
+                        Button("무시", action: onIgnore)
+                            .buttonStyle(.glass)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("chat.reply.ignore")
                     }
                 }
             }
         }
         .scrollClipDisabled()
-        .disabled(isSending)
     }
 }

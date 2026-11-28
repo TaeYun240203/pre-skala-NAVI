@@ -6,6 +6,21 @@ struct ChatView: View {
     let store: ChatStore
     let executor: ExecutorController
     @Environment(\.renderMode) private var renderMode
+    @AppStorage private var ignoredReplies: String
+
+    init(store: ChatStore, executor: ExecutorController, userId: String?) {
+        self.store = store
+        self.executor = executor
+        _ignoredReplies = AppStorage(wrappedValue: "", "ignoredReplies.\(userId ?? "")")
+    }
+
+    private var ignoredReplyIDs: Set<Int> {
+        Set(ignoredReplies.split(separator: ",").compactMap { Int($0) })
+    }
+
+    private func ignoreReplies(of id: Int) {
+        ignoredReplies = ignoredReplyIDs.union([id]).sorted().map(String.init).joined(separator: ",")
+    }
 
     var body: some View {
         Group {
@@ -26,6 +41,13 @@ struct ChatView: View {
                 .frame(maxWidth: .infinity)
         }
         .safeAreaBar(edge: .bottom) { ComposerBar(store: store) }
+        .alert("대화를 모두 지울까요?", isPresented: Binding(get: { store.confirmingClear },
+                                                       set: { store.confirmingClear = $0 })) {
+            Button("지우기", role: .destructive) { Task { await store.clearHistory() } }
+            Button("취소", role: .cancel) {}
+        } message: {
+            Text("지금까지 나눈 채팅이 모든 기기에서 지워져요. NAVI의 기억과 알람은 그대로예요.")
+        }
     }
 
     @ViewBuilder
@@ -70,12 +92,14 @@ struct ChatView: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("chat.older")
         }
+        let openReplies = store.timeline.openButtonsMessageIDs.subtracting(ignoredReplyIDs)
         ForEach(feed, id: \.self) { item in
             switch item {
             case .message(let id):
                 if let message = messages[id] {
-                    MessageRow(message: message, showsButtons: store.timeline.openButtonsMessageIDs.contains(id),
-                               isSending: store.isSending, press: { store.press($0, replyTo: id) })
+                    MessageRow(message: message, showsButtons: openReplies.contains(id),
+                               isSending: store.isSending, press: { store.press($0, replyTo: id) },
+                               ignore: { ignoreReplies(of: id) })
                 }
             case .card(let seq):
                 if let card = cards[seq] {

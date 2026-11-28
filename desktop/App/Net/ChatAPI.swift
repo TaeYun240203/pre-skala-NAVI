@@ -27,4 +27,9 @@ struct ChatAPI {
         let response = try await client.send("POST", messagesURL, body: body, headers: .module)
         return try client.decode(MessageResponse.self, from: response).message
     }
+
+    func clear() async throws -> ClearResponse {
+        let response = try await client.send("POST", config.chatBase.appending(path: "chat/v1/clear"), headers: .module)
+        return try client.decode(ClearResponse.self, from: response)
+    }
 }

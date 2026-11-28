@@ -125,6 +125,7 @@ struct ChatView: View {
     let canSwipeToOpenMenu: Bool
     let onClosePanel: () -> Void
     @State private var keyboardUp = false
+    @AppStorage private var ignoredReplies: String
 
     init(model: AppModel, onMenu: @escaping () -> Void, openPanel: ChatPanel?,
          canSwipeToOpenMenu: Bool, onClosePanel: @escaping () -> Void) {
@@ -134,9 +135,18 @@ struct ChatView: View {
         self.canSwipeToOpenMenu = canSwipeToOpenMenu
         self.onClosePanel = onClosePanel
         _keyboardUp = State(initialValue: ShotState.current?.panelCollapsed ?? false)
+        _ignoredReplies = AppStorage(wrappedValue: "", "ignoredReplies.\(model.login.userId ?? "")")
     }
 
     private var store: ChatStore { model.chatStore }
+
+    private var ignoredReplyIDs: Set<Int> {
+        Set(ignoredReplies.split(separator: ",").compactMap { Int($0) })
+    }
+
+    private func ignoreReplies(of id: Int) {
+        ignoredReplies = ignoredReplyIDs.union([id]).sorted().map(String.init).joined(separator: ",")
+    }
 
     var body: some View {
         let listenControls = ListenControls(listening: model.listening)
@@ -175,6 +185,13 @@ struct ChatView: View {
                 }
             }
             .gesture(DrawerEdgeSwipe(isEnabled: canSwipeToOpenMenu, openMenu: onMenu))
+            .alert("대화를 모두 지울까요?", isPresented: Binding(get: { store.confirmingClear },
+                                                           set: { store.confirmingClear = $0 })) {
+                Button("지우기", role: .destructive) { Task { await store.clearHistory() } }
+                Button("취소", role: .cancel) {}
+            } message: {
+                Text("지금까지 나눈 채팅이 모든 기기에서 지워져요. NAVI의 기억과 알람은 그대로예요.")
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     ChatMenuButton(openMenu: onMenu)
@@ -199,7 +216,7 @@ struct ChatView: View {
             }
             .frame(maxHeight: .infinity)
         } else {
-            let openReplies = store.timeline.openButtonsMessageIDs
+            let openReplies = store.timeline.openButtonsMessageIDs.subtracting(ignoredReplyIDs)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: Space.m) {
@@ -215,8 +232,10 @@ struct ChatView: View {
                                 DayDivider(date: day)
                             }
                             MessageRow(
-                                message: message, showsReplies: openReplies.contains(message.id),
-                                isSending: store.isSending, onReply: { store.press($0, replyTo: message.id) }
+                                message: message, showsTime: MessageRow.showsTime(in: messages, at: index),
+                                showsReplies: openReplies.contains(message.id),
+                                isSending: store.isSending, onReply: { store.press($0, replyTo: message.id) },
+                                onIgnore: { ignoreReplies(of: message.id) }
                             )
                             .id(message.id)
                         }

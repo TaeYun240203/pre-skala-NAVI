@@ -15,6 +15,9 @@ public struct ChatTimeline {
             messages.append(contentsOf: added)
             if needsSort { messages.sort { $0.id < $1.id } }
         }
+        if let cleared = messages.last(where: { $0.kind == "clear" })?.id {
+            messages.removeAll { $0.id < cleared }
+        }
         return added
     }
 

@@ -18,6 +18,7 @@ final class ChatStore {
     var errorText: String?
     var hasOlder = true
     var pendingSend: PendingSend?
+    var confirmingClear = false
     private(set) var pendingGapAfter: Int?
     private(set) var panelRequest: ChatMessage?
 
@@ -228,6 +229,10 @@ final class ChatStore {
     @discardableResult
     func send(_ text: String) -> Bool {
         guard canUseNetwork, !isSending, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines) == "/clear" {
+            confirmingClear = true
+            return true
+        }
         guard text.unicodeScalars.count <= 2_000 else {
             errorText = "메시지는 2,000자까지 보낼 수 있어요."
             return false
@@ -257,6 +262,22 @@ final class ChatStore {
     func discardPending() {
         pendingSend = nil
         errorText = nil
+    }
+
+    func clearHistory() async {
+        guard canUseNetwork, !isSending else { return }
+        isSending = true
+        defer { isSending = false }
+        do {
+            let cleared = try await api.clear()
+            guard canUseNetwork else { return }
+            if let marker = cleared.message { timeline.merge([marker]) } else { timeline = ChatTimeline() }
+            hasOlder = false
+            pendingSend = nil
+            errorText = nil
+        } catch {
+            errorText = (error as? HTTPError)?.text(or: "대화를 지우지 못했어요.") ?? "대화를 지우지 못했어요."
+        }
     }
 
     private func beginSend(_ message: PendingSend) {

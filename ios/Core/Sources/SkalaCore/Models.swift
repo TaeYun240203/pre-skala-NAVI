@@ -58,6 +58,11 @@ public struct MessageResponse: Codable {
     public let message: ChatMessage
 }
 
+public struct ClearResponse: Codable {
+    public let deleted: Int
+    public let message: ChatMessage?
+}
+
 public struct SendMessageBody: Codable {
     public let text: String
     public let clientId: String

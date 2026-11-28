@@ -75,4 +75,15 @@ final class ChatTimelineTests: XCTestCase {
         XCTAssertFalse(timeline.hasGap(before: 6))
         XCTAssertTrue(timeline.hasGap(before: 7))
     }
+
+    func testClearMarkerDropsEarlierMessages() {
+        var timeline = withButtons()
+        timeline.merge([message(2)])
+        let marker = ChatMessage(id: 3, role: "agent", kind: "clear", text: "cleared", at: "2026-11-28T09:01:00.000+09:00")
+        timeline.merge([marker])
+        XCTAssertEqual(timeline.messages, [marker])
+        XCTAssertTrue(timeline.openButtonsMessageIDs.isEmpty)
+        timeline.merge([message(4)])
+        XCTAssertEqual(timeline.messages.map(\.id), [3, 4])
+    }
 }

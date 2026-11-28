@@ -43,6 +43,10 @@ uv run pytest        # 시험 70개. 시작할 때 chat.messages를 비우니 �
 uv run ruff check
 ```
 
+## 채팅 지우기
+
+`POST /chat/v1/clear`는 부른 유저의 채팅 글만 지웁니다. 앱 입력창에 `/clear`를 치고 확인하면 불립니다. 기억, 알람, AOM 기록은 남깁니다. 지운 자리 다음 id에 `kind`가 `clear`인 표시 글 하나를 남기고, 앱은 이 글을 받으면 그 앞의 글을 화면에서 버립니다. 응답은 `{"deleted": 지운 수, "message": 표시 글 또는 null}`입니다.
+
 ## 리허설용 초기화 입구
 
 `POST /chat/v1/reset`은 부른 유저 자신의 기록을 지웁니다. 같은 계정으로 시연 대본을 되풀이해 연습하려고 둔 것입니다.

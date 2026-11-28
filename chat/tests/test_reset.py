@@ -53,6 +53,28 @@ def test_reset_with_nothing_leaves_no_marker(client):
     assert read(client, "u_3") == []
 
 
+def test_clear_removes_only_the_callers_chat_and_leaves_a_clear_marker(client):
+    for n in range(3):
+        assert send(client, "u_1", f"글 {n}", f"c{n}").status_code == 201
+    assert send(client, "u_2", "남의 글", "c0").status_code == 201
+
+    response = client.post("/chat/v1/clear", headers={"X-User-Id": "u_1"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["deleted"] == 3
+    assert (body["message"]["id"], body["message"]["role"], body["message"]["kind"]) == (4, "agent", "clear")
+    assert [message["id"] for message in read(client, "u_1")] == [4]
+    assert [message["text"] for message in read(client, "u_2")] == ["남의 글"]
+    assert send(client, "u_1", "다시", "c9").json()["message"]["id"] == 5
+
+
+def test_clear_with_nothing_leaves_no_marker(client):
+    body = client.post("/chat/v1/clear", headers={"X-User-Id": "u_3"}).json()
+    assert body == {"deleted": 0, "message": None}
+    assert read(client, "u_3") == []
+
+
 @pytest.mark.skipif(not (HARNESS_SQL.exists() and AOM_DB.exists()), reason="하네스와 AOM의 표 정의가 옆에 없다")
 def test_reset_clears_harness_and_aom_rows_in_the_same_db(client):
     """배포에서는 세 서비스가 한 DB를 쓴다. 두 서비스의 실제 표 정의로 지우는 순서와 칸 이름을 확인한다."""

@@ -99,6 +99,14 @@ async def reset(body: dict, user_id: str = Depends(current_user_id)):
     return {"deleted": deleted, "message": None if row is None else messages.to_app_json(row)}
 
 
+@router.post("/v1/clear")
+async def clear(user_id: str = Depends(current_user_id)):
+    deleted, row = await messages.clear_messages(state.pool, user_id)
+    if row is not None:
+        await deliver(user_id, row)
+    return {"deleted": deleted, "message": None if row is None else messages.to_app_json(row)}
+
+
 @router.websocket("/v1/stream")
 async def stream(websocket: WebSocket):
     try:

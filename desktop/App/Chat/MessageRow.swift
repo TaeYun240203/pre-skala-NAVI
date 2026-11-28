@@ -6,6 +6,7 @@ struct MessageRow: View {
     let showsButtons: Bool
     let isSending: Bool
     let press: (String) -> Void
+    let ignore: () -> Void
     @Environment(\.renderMode) private var renderMode
 
     private var isUser: Bool { message.role == "user" }
@@ -35,7 +36,6 @@ struct MessageRow: View {
                     }
                 }
                 .scrollClipDisabled()
-                .disabled(isSending)
             }
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
@@ -46,7 +46,13 @@ struct MessageRow: View {
             ForEach(Array(message.buttons.enumerated()), id: \.offset) { _, button in
                 Button(button) { press(button) }
                     .foregroundStyle(.primary)
+                    .disabled(isSending)
                     .accessibilityIdentifier("chat.reply")
+            }
+            if !message.buttons.contains("무시") {
+                Button("무시", action: ignore)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("chat.reply.ignore")
             }
         }
     }

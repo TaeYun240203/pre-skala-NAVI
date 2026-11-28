@@ -12,7 +12,7 @@ struct MainView: View {
                 HStack(spacing: 0) {
                     SidebarView(model: model).frame(width: Size.macSidebarWidth)
                     Divider()
-                    ChatView(store: model.chat, executor: model.executor)
+                    ChatView(store: model.chat, executor: model.executor, userId: model.login.userId)
                     if model.panel.isOpen {
                         Divider()
                         RightPanelView(model: model).frame(width: Size.macPanelWidth)
@@ -26,7 +26,7 @@ struct MainView: View {
                         .navigationSplitViewColumnWidth(Size.macSidebarWidth)
                         .toolbar(removing: .sidebarToggle)
                 } detail: {
-                    ChatView(store: model.chat, executor: model.executor)
+                    ChatView(store: model.chat, executor: model.executor, userId: model.login.userId)
                         .navigationTitle("채팅")
                         .toolbar { panelToolbar }
                         .inspector(isPresented: Binding(get: { model.panel.isOpen }, set: model.setPanelOpen)) {

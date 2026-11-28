@@ -285,14 +285,39 @@ RESET_ELSEWHERE = (
     ("aom.sessions", "user_id = %(user_id)s"),
 )
 RESET_MARK = "여기서부터 새 대화입니다. 이전 대화와 기억, 알람을 지웠습니다."
+CLEAR_MARK = "여기서부터 새 대화입니다. 이전 대화를 지웠습니다."
+
+
+async def _delete_chat(conn, user_id: str, kind: str, mark: str) -> tuple[int, dict | None]:
+    """앱은 마지막으로 받은 id 뒤만 읽는다. 지운 뒤 id가 1부터 다시 나오면 앱이 새 글을 놓치므로,
+    지운 자리 다음 id에 표시 글 하나를 남겨 id가 이어지게 한다.
+    """
+    cur = await conn.execute(
+        "SELECT COALESCE(MAX(id), 0) AS last_id FROM chat.messages WHERE user_id = %s",
+        (user_id,),
+    )
+    last = (await cur.fetchone())["last_id"]
+    cur = await conn.execute("DELETE FROM chat.messages WHERE user_id = %s", (user_id,))
+    count = cur.rowcount
+    if not last:
+        return count, None
+    cur = await conn.execute(
+        "INSERT INTO chat.messages (user_id, id, role, kind, text, notify, at) "
+        "VALUES (%s, %s, 'agent', %s, %s, 'silent', %s) RETURNING *",
+        (user_id, last + 1, kind, mark, now()),
+    )
+    return count, await cur.fetchone()
+
+
+async def clear_messages(pool, user_id: str) -> tuple[int, dict | None]:
+    """그 유저의 채팅만 지운다. 표시 글의 kind가 clear라서 다른 기기의 앱도 그 앞의 글을 버린다."""
+    async with pool.connection() as conn:
+        await _lock(conn, user_id)
+        return await _delete_chat(conn, user_id, "clear", CLEAR_MARK)
 
 
 async def reset_user(pool, user_id: str) -> tuple[dict, dict | None]:
-    """리허설을 되풀이할 수 있게 그 유저의 대화, 기억, 알람, AOM 기록을 지운다.
-
-    앱은 마지막으로 받은 id 뒤만 읽는다. 지운 뒤 id가 1부터 다시 나오면 앱이 새 글을 놓치므로,
-    지운 자리 다음 id에 표시 글 하나를 남겨 id가 이어지게 한다.
-    """
+    """리허설을 되풀이할 수 있게 그 유저의 대화, 기억, 알람, AOM 기록을 지운다."""
     deleted = {}
     async with pool.connection() as conn:
         await _lock(conn, user_id)
@@ -301,21 +326,8 @@ async def reset_user(pool, user_id: str) -> tuple[dict, dict | None]:
             if (await cur.fetchone())["found"]:
                 cur = await conn.execute(f"DELETE FROM {table} WHERE {where}", {"user_id": user_id})
                 deleted[table] = cur.rowcount
-        cur = await conn.execute(
-            "SELECT COALESCE(MAX(id), 0) AS last_id FROM chat.messages WHERE user_id = %s",
-            (user_id,),
-        )
-        last = (await cur.fetchone())["last_id"]
-        cur = await conn.execute("DELETE FROM chat.messages WHERE user_id = %s", (user_id,))
-        deleted["chat.messages"] = cur.rowcount
-        if not last:
-            return deleted, None
-        cur = await conn.execute(
-            "INSERT INTO chat.messages (user_id, id, role, kind, text, notify, at) "
-            "VALUES (%s, %s, 'agent', 'reply', %s, 'silent', %s) RETURNING *",
-            (user_id, last + 1, RESET_MARK, now()),
-        )
-        return deleted, await cur.fetchone()
+        deleted["chat.messages"], row = await _delete_chat(conn, user_id, "reply", RESET_MARK)
+        return deleted, row
 
 
 def _pick(row: dict, fields: tuple[str, ...]) -> dict:
