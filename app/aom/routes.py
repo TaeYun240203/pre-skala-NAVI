@@ -14,7 +14,7 @@ from fastapi import APIRouter, Header, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from aom import db, detect, stt, trigger
+from aom import db, detect, stt, trigger, wake
 from aom.session import BYTES_PER_SECOND, device_time, received_at
 
 log = logging.getLogger("aom")
@@ -94,6 +94,7 @@ class Session:
     # (누적 바이트, 받은 서버 시각). 발화 끝 t0를 짚는다(A-8 5.2). 0.1초 프레임이면 약 5분
     frames: deque = field(default_factory=lambda: deque(maxlen=3000))
     triggers: set = field(default_factory=set)  # 보내는 중인 트리거 task
+    listener: wake.Listener = field(default_factory=wake.Listener)
 
 
 def parse_time(value) -> datetime:
@@ -252,9 +253,24 @@ async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
                 await ws.send_json({"type": "transcript", "text": sentence.text, "start": iso(start), "end": iso(end)})
             except Exception:
                 log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
+        used, command = s.listener.hear(start, end, sentence.text)
+        if command:
+            task = asyncio.create_task(send_command(s.user_id, s.session_id, start, end, sentence.speaker, command))
+            s.triggers.add(task)
+            task.add_done_callback(s.triggers.discard)
+        if used:
+            continue
         if detect.passes(sentence.text):  # 저장은 거르개와 무관하게 위에서 했다 (A-8 2.4)
             s.detector.add(start, end, sentence.speaker, sentence.text, stt_ms)
             s.detector.poke()
+
+
+async def send_command(user_id: str, session_id: uuid.UUID, start: datetime, end: datetime,
+                       speaker: str | None, command: str) -> str:
+    """호출어 명령을 voice 트리거로 바로 보낸다. 같은 문장은 같은 utterance_id라 하네스가 한 번만 받는다."""
+    status, _ = await trigger.send_voice(user_id, f"{session_id}-{iso(start)}", command, end, speaker)
+    log.info("voice 명령 %s (session %s)", status, session_id)
+    return status
 
 
 async def close(ws: WebSocket, c: Close) -> None:
@@ -373,12 +389,18 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
     if body.location:
         d.moved(body.location.at, body.location.lat, body.location.lng)
     changes = []
+    commands = []
+    listener = wake.Listener()
     for i, s in enumerate(body.sentences, 1):
         try:
             await db.insert_transcript(body.user_id, sid, "inject", s.start, s.end, s.speaker, s.text, "inject")
         except Exception:
             log.exception("transcripts 저장 실패")
-        if not detect.passes(s.text):
+        used, command = listener.hear(s.start, s.end, s.text)
+        if command:
+            status = await send_command(body.user_id, sid, s.start, s.end, s.speaker, command)
+            commands.append({"after": i, "text": command, "trigger_status": status})
+        if used or not detect.passes(s.text):
             continue
         d.add(s.start, s.end, s.speaker, s.text)
         t = time.perf_counter()
@@ -392,4 +414,4 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
         await db.end_session(sid, max([s.end for s in body.sentences] + times), "stop")
     except Exception:
         log.exception("주입 세션 종료 저장 실패")
-    return {"changes": changes, "failures": d.failures}
+    return {"changes": changes, "commands": commands, "failures": d.failures}

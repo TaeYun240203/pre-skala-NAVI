@@ -4,7 +4,7 @@ struct MrSkalaDesktopApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        Window("mr.skala", id: "main") {
+        Window("NAVI", id: "main") {
             let model = delegate.model
             Group {
                 if model.login.isSignedIn {

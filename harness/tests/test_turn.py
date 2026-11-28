@@ -112,6 +112,45 @@ async def test_reply_goes_through_send_chat(pool: asyncpg.Pool) -> None:
     assert [(r["message_id"], r["kind"], r["trigger_id"], r["text"]) for r in rows] == [(1, "reply", ctx.anchor_trigger_id, "내일은 10시 회의예요")]
 
 
+@pytest.mark.parametrize("name", ["vault_save_profile", "vault_update_profile"])
+async def test_profile_write_result_precedes_confirmation(pool: asyncpg.Pool, name: str) -> None:
+    ctx = await start_turn(pool, dict(CHAT, text="내 별명을 테스트별명으로 저장해 줘"))
+    writes = []
+
+    async def write(_ctx, args, **kwargs):
+        writes.append(args)
+        return ToolResult(is_error=True, text="bad_argument: test failure")
+
+    registry = ToolRegistry()
+    registry.add(ToolSpec(name, "", {"type": "object", "properties": {
+        "field": {"type": "string"}, "value": {"type": "string"},
+    }}, write))
+    llm = ScriptedLLM([
+        reply(call(name, field="nickname", value="테스트별명"), call("send_chat", "c2", text="저장했어요")),
+        reply(call("send_chat", "c3", text="저장에 실패했어요")),
+        reply(text="done"),
+    ])
+    async with chat_server() as (base, chat):
+        assert await turn(pool, llm, [chat], registry)(ctx) == "replied"
+        assert [message["text"] for message in await chat_messages(base)] == ["저장에 실패했어요"]
+    assert writes == [{"field": "nickname", "value": "테스트별명"}]
+    async with pool.acquire() as conn:
+        calls = await conn.fetchval("SELECT tool_calls FROM harness.runs WHERE run_id=$1", ctx.run_id)
+    assert "테스트별명" not in str(calls)
+
+
+async def test_profile_writes_unavailable_on_overheard_speech(pool: asyncpg.Pool) -> None:
+    ctx = await start_turn(pool, AOM)
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Overheard speech cannot change a profile")
+
+    registry = ToolRegistry()
+    registry.add(ToolSpec("vault_update_profile", "", {"type": "object", "properties": {}}, unexpected))
+    llm = ScriptedLLM([reply(call("vault_update_profile")), reply(text="done")])
+    assert await turn(pool, llm, [], registry)(ctx) == "silent"
+
+
 async def test_plain_model_text_is_not_sent(pool: asyncpg.Pool) -> None:
     ctx = await start_turn(pool)
     async with chat_server() as (base, chat):
@@ -587,40 +626,61 @@ async def test_write_wrapper_omits_undeclared_hidden_arguments(pool: asyncpg.Poo
     assert seen == [{"draft_id": "d1"}]
 
 
-@pytest.mark.parametrize("name", ["vault_save_profile", "vault_update_profile"])
-async def test_profile_write_result_precedes_confirmation(pool: asyncpg.Pool, name: str) -> None:
-    ctx = await start_turn(pool, dict(CHAT, text="내 별명을 테스트별명으로 저장해 줘"))
-    writes = []
+VOICE = {"type": "voice", "utterance_id": "s1-2026-11-28T12:41:00.000+09:00", "text": "내일 일정 알려줘",
+         "at": "2026-11-28T12:41:00.000+09:00", "speaker": "1"}
 
-    async def write(_ctx, args, **kwargs):
-        writes.append(args)
-        return ToolResult(is_error=True, text="bad_argument: test failure")
 
-    registry = ToolRegistry()
-    registry.add(ToolSpec(name, "", {"type": "object", "properties": {
-        "field": {"type": "string"}, "value": {"type": "string"},
-    }}, write))
-    llm = ScriptedLLM([
-        reply(call(name, field="nickname", value="테스트별명"), call("send_chat", "c2", text="저장했어요")),
-        reply(call("send_chat", "c3", text="저장에 실패했어요")),
-        reply(text="done"),
-    ])
+async def test_voice_command_is_the_users_request_and_reply(pool: asyncpg.Pool) -> None:
+    # Given a voice trigger and a model that answers once.
+    ctx = await start_turn(pool, VOICE)
+    llm = ScriptedLLM([reply(call("send_chat", text="내일은 10시 회의예요")), reply()])
     async with chat_server() as (base, chat):
-        assert await turn(pool, llm, [chat], registry)(ctx) == "replied"
-        assert [message["text"] for message in await chat_messages(base)] == ["저장에 실패했어요"]
-    assert writes == [{"field": "nickname", "value": "테스트별명"}]
-    async with pool.acquire() as conn:
-        calls = await conn.fetchval("SELECT tool_calls FROM harness.runs WHERE run_id=$1", ctx.run_id)
-    assert "테스트별명" not in str(calls)
+        outcome = await asyncio.wait_for(turn(pool, llm, [chat])(ctx), BOUND)
+        messages = await chat_messages(base)
+    # Then the command text is shown as the user's request and the answer goes out as a reply.
+    first = "\n".join(texts(llm.requests[0]["messages"][0]))
+    assert "Voice command" in first and json.dumps(VOICE["text"], ensure_ascii=False) in first
+    assert outcome == "replied" and [(m["text"], m["kind"]) for m in messages] == [("내일은 10시 회의예요", "reply")]
 
 
-async def test_profile_writes_unavailable_on_overheard_speech(pool: asyncpg.Pool) -> None:
-    ctx = await start_turn(pool, AOM)
+@pytest.mark.parametrize("server,name,runs", [
+    ("backend", "calendar_list_events", True),
+    ("backend", "gmail_create_draft", True),
+    (None, "memory_add", True),
+    ("backend", "calendar_create_event", False),
+    ("backend", "gmail_send_draft", False),
+    (None, "schedule_cancel", False),
+    ("computer", "computer_click", False),
+    ("vault", "vault_read", False),
+])
+async def test_voice_turn_runs_only_safe_tools_without_a_button(pool: asyncpg.Pool, server: str | None, name: str, runs: bool) -> None:
+    # Given a voice-command turn whose model calls one tool.
+    ctx = await start_turn(pool, VOICE)
+    seen = []
 
-    async def unexpected(*args, **kwargs):
-        pytest.fail("Overheard speech cannot change a profile")
+    async def handler(ctx, args: dict, *, conn=None) -> ToolResult:
+        seen.append(args)
+        return ToolResult(text="ok")
 
-    registry = ToolRegistry()
-    registry.add(ToolSpec("vault_update_profile", "", {"type": "object", "properties": {}}, unexpected))
-    llm = ScriptedLLM([reply(call("vault_update_profile")), reply(text="done")])
-    assert await turn(pool, llm, [], registry)(ctx) == "silent"
+    registry = ToolRegistry({name: ToolSpec(name, "", {"type": "object", "properties": {}}, handler, server=server)})
+    llm = ScriptedLLM([reply(call(name)), reply()])
+    await asyncio.wait_for(turn(pool, llm, [], registry)(ctx), BOUND)
+    # Then changing tools are refused until a button press, and the model is told why.
+    result = llm.requests[1]["messages"][-1]
+    assert bool(seen) is runs
+    assert result["is_error"] is (not runs)
+    if not runs:
+        assert texts(result)[0].startswith("needs_button:")
+
+
+async def test_chat_turn_keeps_every_tool(pool: asyncpg.Pool) -> None:
+    ctx = await start_turn(pool)
+    seen = []
+
+    async def handler(ctx, args: dict, *, conn=None) -> ToolResult:
+        seen.append(args)
+        return ToolResult(text="ok")
+
+    registry = ToolRegistry({"computer_click": ToolSpec("computer_click", "", {"type": "object", "properties": {}}, handler, server="computer")})
+    await asyncio.wait_for(turn(pool, ScriptedLLM([reply(call("computer_click")), reply()]), [], registry)(ctx), BOUND)
+    assert seen == [{}]

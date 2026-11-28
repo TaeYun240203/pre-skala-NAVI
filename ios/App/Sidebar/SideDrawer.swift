@@ -54,7 +54,7 @@ struct SideDrawer: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: Space.m) {
                     CharacterBadge(placement: .row)
-                    Text("mr.skala").font(.headline)
+                    Text("NAVI").font(.headline)
                 }
                 .padding(.horizontal, Space.l)
                 .padding(.vertical, Space.m)
