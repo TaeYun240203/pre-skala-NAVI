@@ -5,12 +5,14 @@ import hmac
 import hashlib
 import json
 import re
+from datetime import date, datetime
 from typing import Annotated
 
 import uvicorn
 from mcp.server.mcpserver import Context, MCPServer
-from mcp.types import CallToolResult, ToolAnnotations
-from pydantic import Field, JsonValue
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, InputRequiredResult, ToolAnnotations
+from pydantic import Field, JsonValue, ValidationError
 from starlette.applications import Starlette
 from starlette.datastructures import Headers
 from starlette.requests import Request
@@ -19,10 +21,43 @@ from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from harness.fakes.mcp_results import failure, success
+from harness.backend_tools import WRITE_TOOLS
 
 
 ToolResult = Annotated[CallToolResult, dict[str, JsonValue]]
 Recipient = Annotated[str, Field(min_length=3, max_length=320, pattern="@")]
+
+
+class BackendMCPServer(MCPServer):
+    async def call_tool(self, name: str, arguments: dict[str, JsonValue], context: Context | None = None) -> CallToolResult | InputRequiredResult:
+        if name == "calendar_update_event" and any(
+            key in arguments and arguments[key] is None for key in ("title", "start", "end", "all_day")
+        ):
+            return failure("bad_argument", "Title and event times cannot be null.")
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as exc:
+            if name in WRITE_TOOLS and isinstance(exc.__cause__, ValidationError):
+                fields = sorted({".".join(map(str, error["loc"])) for error in exc.__cause__.errors()})
+                return failure("bad_argument", "Check the arguments: " + ", ".join(fields))
+            raise
+
+
+def event_time_error(start: str, end: str, all_day: bool) -> CallToolResult | None:
+    try:
+        if all_day:
+            if not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) for value in (start, end)):
+                return failure("bad_argument", "All-day events require YYYY-MM-DD dates.")
+            first, last = date.fromisoformat(start), date.fromisoformat(end)
+        else:
+            first, last = datetime.fromisoformat(start), datetime.fromisoformat(end)
+            if first.tzinfo is None or last.tzinfo is None:
+                return failure("bad_argument", "Event times require a UTC offset.")
+        if last <= first:
+            return failure("bad_argument", "The end must follow the start; all-day end dates are exclusive.")
+    except ValueError:
+        return failure("bad_argument", "Check the event start and end formats.")
+    return None
 
 
 class InternalEndpoint:
@@ -49,7 +84,7 @@ class InternalEndpoint:
 
 def create_app(*, internal_token: str = "", calendar_disconnected: bool = False) -> Starlette:
     """Create account-compatible tools with deterministic fixtures per user."""
-    server = MCPServer("fake-backend")
+    server = BackendMCPServer("fake-backend")
     read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False)
     write = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
     destructive = ToolAnnotations(readOnlyHint=False, destructiveHint=True)
@@ -110,6 +145,8 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
         description: Annotated[str | None, Field(max_length=4000)] = None,
         dedupe_key: Annotated[str | None, Field(pattern=r"^[A-Za-z0-9_.:-]{1,200}$")] = None,
     ) -> ToolResult:
+        if error := event_time_error(start, end, all_day):
+            return error
         return success({
             "id": f"event-{ctx.headers['x-user-id']}-{hashlib.sha256((dedupe_key or '1').encode()).hexdigest()[:32]}", "title": title,
             "start": start, "end": end, "all_day": all_day, "location": location,
@@ -124,9 +161,13 @@ def create_app(*, internal_token: str = "", calendar_disconnected: bool = False)
         location: Annotated[str | None, Field(max_length=500)] = None,
         description: Annotated[str | None, Field(max_length=4000)] = None, approved_at: str | None = None,
     ) -> ToolResult:
+        first = start if start is not None else "2026-11-28T10:30:00.000+09:00"
+        last = end if end is not None else "2026-11-28T12:00:00.000+09:00"
+        if error := event_time_error(first, last, all_day or False):
+            return error
         return success({
-            "id": event_id, "title": title or "Team meeting", "start": start or "2026-11-28T10:30:00.000+09:00",
-            "end": end or "2026-11-28T12:00:00.000+09:00", "all_day": all_day or False,
+            "id": event_id, "title": title or "Team meeting", "start": first,
+            "end": last, "all_day": all_day or False,
             "location": location, "by_skala": True,
         })
 

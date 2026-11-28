@@ -53,6 +53,7 @@ logger = logging.getLogger(__name__)
 
 CHAT_SERVER = "chat"
 SEND_CHAT = "send_chat"
+SEND_BUTTON = "보내기"
 SEND_CHAT_VISIBLE = frozenset({"text", "buttons", "kind", "notify"})
 SUMMARY_CHARS = 200
 # AOM may send only `context.what` and no memo, so the turn reads what was said around `when` itself.
@@ -73,7 +74,7 @@ Rules:
 - For Google Calendar and Gmail use the calendar_* and gmail_* tools. Never open calendar.google.com or mail.google.com with computer or browse tools.
 - If a calendar or gmail tool answers reconnect_required, tell the user to turn that service off and on again in the app's integrations screen. Do not fall back to computer or browse tools.
 - Use computer and browse tools only for services that have no dedicated tool.
-- To send mail: create a draft, show its recipients, subject and body with send_chat and a send button in the same turn, and call gmail_send_draft only in the turn started by the user pressing that button.
+- To send mail: create a draft, show its recipients, subject and body with send_chat and a button labeled exactly 보내기 in the same turn, and call gmail_send_draft only in the turn started by the user pressing that 보내기 button.
 - When you add or change a calendar event on your own (not asked in chat), send_chat what you did with an undo button."""
 
 Outcome = Literal["replied", "silent"]
@@ -208,7 +209,7 @@ def wrap_send_chat(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState, default
                 state.delivery_error = result.text
             return result
         state.delivered = True
-        if isinstance(result.data, dict) and "id" in result.data:
+        if isinstance(result.data, dict) and "id" in result.data and SEND_BUTTON in (call.get("buttons") or []):
             async with pool.acquire() as connection:
                 await store.add_draft_offers(connection, ctx.user_id, result.data["id"], state.draft_ids)
             state.draft_ids.clear()
@@ -236,13 +237,14 @@ def wrap_backend_write(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState) -> 
         anchor = anchor_body(ctx)
         if spec.name == "gmail_send_draft":
             offered = False
-            if isinstance(anchor, ChatTrigger) and anchor.source == "button" and anchor.reply_to is not None:
+            if (isinstance(anchor, ChatTrigger) and anchor.source == "button"
+                    and anchor.text.strip() == SEND_BUTTON and anchor.reply_to is not None):
                 async with pool.acquire() as connection:
                     offered = await store.has_draft_offer(connection, ctx.user_id, anchor.reply_to, call.get("draft_id"))
             if not offered:
                 return ToolResult(
                     is_error=True,
-                    text="needs_approval: Show the draft with a send button and send only after the user presses it.",
+                    text=f"needs_approval: Show the draft with a {SEND_BUTTON} button and send only after the user presses it.",
                 )
         if "approved_at" in properties and isinstance(anchor, ChatTrigger):
             call["approved_at"] = format_time(anchor.at)
