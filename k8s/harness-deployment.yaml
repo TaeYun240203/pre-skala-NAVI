@@ -47,7 +47,6 @@ spec:
                 secretKeyRef:
                   name: account-env
                   key: INTERNAL_TOKEN
-                  optional: true
             - name: BACKEND_MCP_URL
               value: http://account/mcp
             - name: BACKEND_URL

@@ -41,7 +41,6 @@ spec:
                 secretKeyRef:
                   name: account-env
                   key: INTERNAL_TOKEN
-                  optional: true
           readinessProbe:
             httpGet:
               path: /computer/health
