@@ -51,6 +51,27 @@ Google 설정 전에 API를 시험하려면 `DEV_LOGIN_ENABLED=true`로 서버�
 
 쓰기 권한 부족은 연결을 지우지 않고 `reconnect_required`로 알립니다. 이때 앱의 연동 화면에서 해당 서비스를 껐다가 다시 켜야 합니다. 승인이 없거나 초안이 승인 이후에 만들어졌으면 `needs_approval`, 다른 사용자의 초안이면 `not_owned`, 수정할 일정이 없으면 `not_found`, 잘못된 날짜·시간이면 `bad_argument`를 반환합니다. 삭제할 일정이 이미 없으면 성공으로 처리합니다. 토큰은 서버에서만 사용하며 도구 결과에 넣지 않습니다.
 
+일정 생성의 이벤트 ID는 `("sk" + lowercase base32hex(sha256("<owner_id>|<dedupe_key>")))`에서 `=`를 제거한 뒤 전체를 32자로 자릅니다. 해시는 UTF-8 문자열의 SHA-256 바이트를 사용합니다. `dedupe_key`가 없으면 Google이 ID를 정합니다.
+
+쓰기 도구의 문자열 길이는 글자 수 기준이며, 인자 범위를 벗어나면 스키마를 유지한 채 `bad_argument` 도구 오류를 반환합니다.
+
+| 인자 | 범위와 형식 |
+| --- | --- |
+| `title` | 1–200자. 수정에서는 생략 가능 |
+| `location`, `description` | 각각 최대 500자, 4000자. 생략 또는 `null` 가능 |
+| `start`, `end`, `all_day` | 기본 `all_day=false`: UTC 오프셋을 포함한 ISO 8601. 종일 일정은 `YYYY-MM-DD`, 종료일 제외. 종료는 시작보다 뒤여야 함 |
+| `event_id` | `^[A-Za-z0-9_-]{1,1024}$` |
+| `dedupe_key` | `^[A-Za-z0-9_.:-]{1,200}$`, 생략 또는 `null` 가능 |
+| `to`, `cc` | 각각 1–10개, 0–10개. 각 주소는 3–320자이며 `@` 포함. `cc` 기본값은 빈 목록 |
+| `subject`, `body` | 각각 최대 300자(기본 빈 문자열), 1–20000자 |
+| `reply_to_message_id` | `^[A-Za-z0-9_-]{1,128}$`, 생략 또는 `null` 가능 |
+| `draft_id` | `^[A-Za-z0-9_-]{1,256}$` |
+| `approved_at` | UTC 오프셋을 포함한 ISO 날짜·시간, 생략 또는 `null` 가능 |
+
+답장 초안은 원본의 `Message-ID`, `References`, `Subject`, `threadId`를 읽어 MIME `In-Reply-To`와 `References` 헤더 및 Gmail `threadId`를 설정합니다. 제목을 비워 두면 `Re: <원본 제목>`을 사용합니다.
+
+알려진 한계: Gmail에는 멱등성 키가 없습니다. Google의 초안 작성·발송이 성공한 뒤 기록 트랜잭션을 커밋하기 전에 서버가 중단되면, 같은 요청을 재시도할 때 초안이 하나 더 생기거나 발송이 한 번 더 시도될 수 있습니다. 기록이 커밋된 요청의 재실행만 중복 방지가 보장됩니다. 쓰기 토큰 갱신 중 동의 만료도 `reconnect_required`로 안내하며, 만료된 연결 삭제는 기존 갱신 동작을 따릅니다.
+
 ## Slack 연동
 
 Slack 앱의 OAuth & Permissions에 사용자 토큰 범위 `channels:read`, `channels:history`를 등록합니다. Redirect URLs와 서버의 `SLACK_REDIRECT_URI`에 같은 주소 `https://hack2026-team14.pre-skala.com/api/integrations/slack/callback`을 설정합니다. 서버에는 `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `ENCRYPTION_KEY`도 필요합니다. [Slack OAuth 문서](https://docs.slack.dev/authentication/installing-with-oauth/)

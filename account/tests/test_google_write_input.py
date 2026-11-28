@@ -14,6 +14,7 @@ DRAFT = {"to": ["a@example.org"], "body": "Hello"}
     ("calendar_create_event", {**CREATE, "dedupe_key": "x" * 201}),
     ("calendar_create_event", {**CREATE, "dedupe_key": "../../x"}),
     ("calendar_update_event", {"event_id": "../x"}),
+    ("calendar_delete_event", {"event_id": "../x"}),
     ("gmail_create_draft", {**DRAFT, "to": []}),
     ("gmail_create_draft", {**DRAFT, "to": ["a@example.org"] * 11}),
     ("gmail_create_draft", {**DRAFT, "to": ["invalid"]}),
@@ -30,6 +31,7 @@ def test_malformed_input_is_rejected_by_schema(google_backend, name, args):
     g = google_backend
     result = g.call(name, **args)
     assert result["isError"]
+    assert result["content"][0]["text"].startswith("bad_argument:")
     assert g.calls == []
 
 

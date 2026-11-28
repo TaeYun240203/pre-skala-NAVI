@@ -36,7 +36,7 @@ class WriteLedger:
             if self.store.local:
                 conn.exec_driver_sql("BEGIN IMMEDIATE")
             else:
-                conn.execute(sa.select(users.c.id).where(users.c.id == owner).with_for_update())
+                conn.execute(sa.select(users.c.id).where(users.c.id == owner).with_for_update(key_share=True))
             yield conn
 
     def find(self, conn, owner: int, *, key=None, kind=None, google_id=None):
