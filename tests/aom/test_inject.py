@@ -68,14 +68,17 @@ def test_inject_returns_changes(monkeypatch, query, harness):
     assert isinstance(c["ms"], int)
     assert out["failures"] == 0
     assert c["called"] is True and c["event_id"].startswith("e_")
-    assert set(c["stage_ms"]) == {"stt", "detect", "gate", "save", "trigger"}
+    assert set(c["stage_ms"]) == {"stt", "detect", "gate", "save", "trigger", "fill"}
+    assert (c["who"], c["reason"], c["prompt"]) == ("채운 사람", "채운 까닭", "") and "input" not in c
     [req] = harness.requests  # 저장 뒤 한 번 보낸다 (A-2 3.1)
     sent = json.loads(req.content)
     assert req.headers["X-User-Id"] == "u_1" and sent["event_id"] == c["event_id"]
     assert sent["location"] == {"lat": 37.5665, "lng": 126.978, "at": "2026-11-28T12:40:00.000+09:00"}
+    assert sent["context"]["what"] == "12월 3일(목) 휴강" and sent["context"]["who"] == ""  # 채우기를 기다리지 않는다
     assert (c["trigger_status"], c["trigger_id"]) == ("sent", "t_1")
-    assert query("select trigger_status, trigger_id, stage_ms ? 'trigger' from aom.events where event_id = %s",
-                 c["event_id"]) == [("sent", "t_1", True)]
+    assert query("select trigger_status, trigger_id, stage_ms ? 'trigger', context->>'who', current_state, reason"
+                 " from aom.events where event_id = %s",
+                 c["event_id"]) == [("sent", "t_1", True, "채운 사람", "채운 상태", "채운 까닭")]
     [(sid, device, reason, dur)] = query(
         "select session_id, device_id, end_reason, ended_at - started_at from aom.sessions where user_id = 'u_1'")
     assert (device, reason, dur.total_seconds()) == ("inject", "stop", 7)
@@ -98,9 +101,9 @@ def post(monkeypatch, reply):
 CALL = dict(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", evidence=[1])
 
 
-def test_inject_not_called_no_trigger(monkeypatch, query, harness):
+def test_inject_not_called_no_trigger(monkeypatch, query, harness, filled):
     c = post(monkeypatch, change(**CALL | {"call": False}))
-    assert harness.requests == []
+    assert harness.requests == [] and filled == []
     assert query("select trigger_status, trigger_id, stage_ms ? 'save', stage_ms ? 'trigger' from aom.events"
                  " where event_id = %s", c["event_id"]) == [(None, None, True, False)]
 

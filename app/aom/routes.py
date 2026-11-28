@@ -209,17 +209,22 @@ async def save_event(user_id: str, session_id: uuid.UUID, change: dict, models: 
 
 
 async def finish_event(user_id: str, change: dict) -> None:
-    """⑧ 저장된 부른 일이면 트리거를 보내고, save·trigger 시간과 결과를 한 번에 고친다 (A-8 2.8·6.5)."""
+    """⑧ 저장된 부른 일이면 트리거를 보내면서 나머지 칸을 채우고, 시간·결과·채운 칸을 한 번에 고친다 (A-8 2.8·6.5)."""
     if change["event_id"] is None:
         return
     status = trigger_id = None
     if change["called"]:
-        t = time.perf_counter()
-        status, trigger_id = await trigger.send(user_id, change)
-        change["stage_ms"]["trigger"] = round((time.perf_counter() - t) * 1000)  # 재시도 기다림 포함
+        async def send():
+            t = time.perf_counter()
+            r = await trigger.send(user_id, change)
+            change["stage_ms"]["trigger"] = round((time.perf_counter() - t) * 1000)  # 재시도 기다림 포함
+            return r
+
+        (status, trigger_id), _ = await asyncio.gather(send(), detect.fill(change))  # 트리거는 채우기를 기다리지 않는다
         change["trigger_status"], change["trigger_id"] = status, trigger_id
     try:
-        await db.finish_event(change["event_id"], change["stage_ms"], status, trigger_id)
+        await db.finish_event(change["event_id"], change["stage_ms"], status, trigger_id,
+                              change if change["called"] else None)
     except Exception:
         log.exception("events 고치기 실패 (%s)", change["event_id"])
 

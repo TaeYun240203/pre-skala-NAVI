@@ -356,7 +356,7 @@ def test_short_sentence_saved_not_detected(client, fake_stt, fake_ask, query):
 
 def test_state_sent(client, fake_stt, fake_ask):
     fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
-    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    fake_ask.replies = [no_change(kind="state", what="강의를 듣는 중", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         open_session(ws)
         ws.send_json({"type": "stop"})
@@ -377,7 +377,7 @@ def test_user_name_in_input(client, fake_stt, fake_ask):
 
 def test_location_move_detects(client, fake_stt, fake_ask):
     fake_stt.emit = [(FRAME, Sentence("이제 출발하자", 0, 900, "1"))]
-    fake_ask.replies = [no_change(kind="state", current_state="출발 준비", evidence=[1])]
+    fake_ask.replies = [no_change(kind="state", what="출발 준비", evidence=[1])]
     loc = {"type": "location", "at": "2026-11-28T12:40:00.000+09:00", "lat": 37.5665, "lng": 126.978}
     with client.websocket_connect(URL) as ws:
         open_session(ws)
@@ -394,8 +394,7 @@ def test_location_move_detects(client, fake_stt, fake_ask):
 
 def test_stream_saves_event(client, fake_stt, fake_ask, query):
     fake_stt.emit = [(FRAME, Sentence("다음 주 목요일은 휴강입니다", 0, 90, "1"))]
-    fake_ask.replies = [no_change(call=True, kind="event", category="person", what="교수 소개", prompt="메모",
-                                  evidence=[1])]
+    fake_ask.replies = [no_change(call=True, kind="event", category="person", what="교수 소개", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         sid = open_session(ws)
         ws.send_bytes(bytes(FRAME))
@@ -416,7 +415,7 @@ def test_stream_event_save_fails_state_still_sent(client, fake_stt, fake_ask, mo
 
     monkeypatch.setattr(routes.db, "insert_event", broken)
     fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
-    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    fake_ask.replies = [no_change(kind="state", what="강의를 듣는 중", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         open_session(ws)
         ws.send_json({"type": "stop"})
@@ -428,7 +427,7 @@ def test_stream_event_save_fails_state_still_sent(client, fake_stt, fake_ask, mo
 def test_stream_loads_prev_state(client, fake_stt, fake_ask):
     """직전 상태는 세션이 바뀌어도 이어진다 (A-8 2.5)."""
     fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
-    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    fake_ask.replies = [no_change(kind="state", what="강의를 듣는 중", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         open_session(ws)
         ws.send_json({"type": "stop"})
@@ -444,7 +443,7 @@ def test_stream_loads_prev_state(client, fake_stt, fake_ask):
     assert "직전 상태: 강의를 듣는 중 (11-28 12:40)" in fake_ask.inputs[1]
 
 
-CALL = dict(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", prompt="메모", evidence=[1])
+CALL = dict(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", evidence=[1])
 
 
 def test_stream_sends_trigger(client, fake_stt, fake_ask, query, harness):
@@ -457,10 +456,12 @@ def test_stream_sends_trigger(client, fake_stt, fake_ask, query, harness):
         assert ws.receive_json()["type"] == "transcript"
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
-    [(eid, status, tid, stage)] = query(
-        "select event_id, trigger_status, trigger_id, stage_ms from aom.events where session_id = %s", sid)
+    [(eid, status, tid, stage, who, state)] = query(
+        "select event_id, trigger_status, trigger_id, stage_ms, context->>'who', current_state from aom.events"
+        " where session_id = %s", sid)
     assert (status, tid) == ("sent", "t_1")  # 닫기 전에 남은 트리거를 기다렸다
-    assert set(stage) == {"stt", "detect", "gate", "save", "trigger"}
+    assert set(stage) == {"stt", "detect", "gate", "save", "trigger", "fill"}
+    assert (who, state) == ("채운 사람", "채운 상태")  # 트리거와 같이 돌려 채운 칸
     [req] = harness.requests
     sent = json.loads(req.content)
     assert req.headers["X-User-Id"] == "u_1" and sent["event_id"] == eid

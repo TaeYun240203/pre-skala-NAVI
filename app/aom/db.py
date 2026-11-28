@@ -192,12 +192,16 @@ async def insert_event(user_id: str, session_id: UUID, change: dict, models: dic
 
 
 async def finish_event(event_id: str, stage_ms: dict, trigger_status: str | None = None,
-                       trigger_id: str | None = None) -> None:
-    """저장 뒤에 아는 값(save·trigger 시간, 트리거 결과)을 한 번에 고친다 (A-2 3.1)."""
+                       trigger_id: str | None = None, filled: dict | None = None) -> None:
+    """저장 뒤에 아는 값(save·trigger 시간, 트리거 결과, 뒤에 채운 칸)을 한 번에 고친다 (A-2 3.1)."""
+    f = filled or {}
     async with connect() as conn:
         await conn.execute(
-            "UPDATE aom.events SET stage_ms = %s, trigger_status = %s, trigger_id = %s WHERE event_id = %s",
-            (Jsonb(stage_ms), trigger_status, trigger_id, event_id))
+            "UPDATE aom.events SET stage_ms = %s, trigger_status = %s, trigger_id = %s,"
+            " context = COALESCE(%s, context), current_state = COALESCE(%s, current_state),"
+            " reason = COALESCE(%s, reason) WHERE event_id = %s",
+            (Jsonb(stage_ms), trigger_status, trigger_id, Jsonb({k: f[k] for k in CONTEXT_KEYS}) if f else None,
+             f.get("current_state"), f.get("reason"), event_id))
 
 
 async def load_context(user_id: str, since: datetime) -> tuple[str, datetime | None, list]:

@@ -15,10 +15,7 @@ T0 = datetime(2026, 11, 28, 12, 40, tzinfo=KST)  # 토요일
 
 
 def change(**over):
-    out = {
-        "call": False, "kind": "none", "category": "other", "reason": "", "who": "", "where": "",
-        "what": "", "how": "", "why": "", "detail": "", "current_state": "", "evidence": [], "prompt": "",
-    }
+    out = {"call": False, "kind": "none", "category": "other", "what": "", "evidence": []}
     out.update(over)
     return out
 
@@ -43,6 +40,11 @@ def asked(monkeypatch):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def filled():
+    """conftest의 가짜 complete를 끈다. 여기서는 진짜 complete를 MockTransport로 본다."""
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -59,7 +61,7 @@ def test_passes_long(text):
 
 def test_schema_first_key_call():
     props = detect.SCHEMA["properties"]
-    assert list(props)[0] == "call"
+    assert list(props) == ["call", "kind", "category", "what", "evidence"]  # 판단에 쓰는 칸만. 나머지는 fill
     assert props["kind"]["enum"] == ["none", "state", "event"]
     assert props["category"]["enum"] == ["schedule", "promise", "person", "todo", "other"]
     assert detect.SCHEMA["required"] == list(props)
@@ -71,7 +73,7 @@ def test_input_has_context(asked):
     d.add(T0, T0 + timedelta(seconds=2), "1", "다음 주 목요일은 휴강입니다")
     d.add(T0 + timedelta(seconds=3), T0 + timedelta(seconds=5), "2", "그날 만나자")
     d.moved(T0, 37.5665, 126.978)
-    asked.replies = [change(kind="state", current_state="강의를 듣는 중"),
+    asked.replies = [change(kind="state", what="강의를 듣는 중"),
                      change(call=True, kind="event", category="schedule", what="12월 3일 휴강", evidence=[1])]
     run(d.round())
     run(d.round())
@@ -143,7 +145,7 @@ def test_round_failure(asked, reply):
 def test_state_carried(asked):
     d = Detector(None)
     d.add(T0, T0 + timedelta(seconds=1), "1", "점심 먹으러 가자")
-    asked.replies = [change(kind="state", current_state="식당에서 점심 중"), change()]
+    asked.replies = [change(kind="state", what="식당에서 점심 중"), change()]
     run(d.round())
     run(d.round())
     assert "식당에서 점심 중" in asked.inputs[1]
@@ -162,7 +164,7 @@ def test_moved(asked):
 def test_location_only_when(asked):
     d = Detector(None)
     d.moved(T0, 37.5665, 126.978)
-    asked.replies = [change(kind="state", current_state="이동 중")]
+    asked.replies = [change(kind="state", what="이동 중")]
     c = run(d.round())
     assert c["when_start"] == c["when_end"] == T0
 
@@ -179,7 +181,7 @@ def test_poke_batches(monkeypatch):
         async def slow_ask(user_input):
             inputs.append(user_input)
             await gate.wait()
-            return change(kind="state", current_state=f"상태 {len(inputs)}")
+            return change(kind="state", what=f"상태 {len(inputs)}")
 
         monkeypatch.setattr(detect, "ask", slow_ask)
         d = Detector(None, on_change)
@@ -205,7 +207,7 @@ def sse(*events):
 def test_ask_sse(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     seen = {}
-    out = json.dumps(change(kind="state", current_state="강의 중"), ensure_ascii=False)
+    out = json.dumps(change(kind="state", what="강의 중"), ensure_ascii=False)
 
     def handler(request):
         seen["auth"] = request.headers["authorization"]
@@ -273,17 +275,10 @@ def test_warm_without_key(monkeypatch):
     ("event", "todo", False, False),
 ])
 def test_gate(kind, category, call, called):
-    out = detect.gate(change(call=call, kind=kind, category=category, reason="모델 까닭", prompt="메모"))
+    out = detect.gate(change(call=call, kind=kind, category=category) | {"reason": ""})
     assert out["called"] is called
-    assert out["prompt"] == ("메모" if called else "")
     in_mvp = kind == "event" and category in detect.MVP_CATEGORIES
-    assert out["reason"] == ("모델 까닭" if in_mvp else "MVP 기준 밖")
-
-
-def test_prompt_cut(caplog):
-    out = detect.gate(change(call=True, kind="event", category="todo", prompt="가" * 2001))
-    assert out["prompt"] == "가" * 2000
-    assert "2001" in caplog.text
+    assert out["reason"] == ("" if in_mvp else "MVP 기준 밖")
 
 
 def test_round_stage_ms(monkeypatch):
@@ -310,7 +305,7 @@ def test_detect_includes_wait(monkeypatch):
     async def scenario():
         async def slow(user_input):
             await asyncio.sleep(0.1)
-            return change(kind="state", current_state="상태")
+            return change(kind="state", what="상태")
 
         monkeypatch.setattr(detect, "ask", slow)
         d = Detector(None, on_change)
@@ -342,11 +337,12 @@ def test_same_call_not_repeated(asked):
     """30분 안에 category·what이 똑같은 일을 이미 불렀으면 서버가 막는다 (A-2 4절)."""
     d = Detector(None, recent=[(T0 - timedelta(minutes=40), "todo", "오래된 일", True)])
     d.add(T0, T0 + timedelta(seconds=1), "1", "16시 회의로 바뀌었어요")
-    same = dict(call=True, kind="event", category="schedule", what="11월 27일(금) 16시 회의", prompt="메모")
+    same = dict(call=True, kind="event", category="schedule", what="11월 27일(금) 16시 회의")
     asked.replies = [change(**same), change(**same), change(**same | {"category": "todo", "what": "오래된 일"})]
     assert run(d.round())["called"] is True
     second = run(d.round())
-    assert (second["called"], second["reason"], second["prompt"]) == (False, detect.ALREADY_CALLED, "")
+    assert (second["called"], second["reason"]) == (False, detect.ALREADY_CALLED)
+    assert "input" not in second  # 부르지 않으면 채우지 않는다
     assert run(d.round())["called"] is True  # 30분 지난 일은 다시 부를 수 있다
 
 
@@ -392,7 +388,7 @@ def test_ask_stops_at_none(monkeypatch):
 def test_ask_none_inside_text_is_not_cut(monkeypatch):
     """글 칸 안에 "kind":"none"이 적혀 있어도 사건은 끝까지 받는다."""
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    out = json.dumps(change(call=True, kind="event", category="todo", reason='누가 "kind":"none"이라고 말했다'),
+    out = json.dumps(change(call=True, kind="event", category="todo", what='누가 "kind":"none"이라고 말했다'),
                      ensure_ascii=False, separators=(",", ":"))
 
     def handler(request):
@@ -401,3 +397,53 @@ def test_ask_none_inside_text_is_not_cut(monkeypatch):
 
     monkeypatch.setattr(detect, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     assert run(detect.ask("입력"))["kind"] == "event"
+
+
+def test_round_blank_until_filled(asked):
+    """회차는 판단에 쓰는 다섯 칸만 받는다. 나머지는 빈 값이고, 부른 일에만 채울 때 쓸 입력을 붙인다."""
+    d = Detector(None)
+    d.add(T0, T0 + timedelta(seconds=1), "1", "다음 주 목요일은 휴강입니다")
+    asked.replies = [change(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", evidence=[1]),
+                     change(kind="state", what="강의를 듣는 중")]
+    c = run(d.round())
+    assert all(c[k] == "" for k in detect.FILL_SCHEMA["properties"]) and c["prompt"] == ""
+    assert c["input"] == asked.inputs[0]
+    state = run(d.round())
+    assert state["current_state"] == "강의를 듣는 중" and "input" not in state
+
+
+def fill_change():
+    return {"event_id": "e_1", "category": "schedule", "what": "12월 3일(목) 휴강", "evidence": [1], "input": "회차 입력",
+            "stage_ms": {}, **{k: "" for k in detect.FILL_SCHEMA["properties"]}}
+
+
+def test_fill(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    seen = {}
+    out = {"reason": "휴강 공지", "who": "교수", "where": "강의실", "how": "", "why": "", "detail": "",
+           "current_state": "강의를 듣는 중"}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        body = sse({"type": "response.output_text.delta", "delta": json.dumps(out, ensure_ascii=False)},
+                   {"type": "response.completed"})
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(detect, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    c = fill_change()
+    run(detect.fill(c))
+    b = seen["body"]
+    assert b["text"]["format"]["schema"] == detect.FILL_SCHEMA and b["instructions"] == detect.FILL_INSTRUCTIONS
+    assert b["input"].startswith("회차 입력") and "schedule: 12월 3일(목) 휴강" in b["input"]
+    assert {k: c[k] for k in out} == out
+    assert "input" not in c and isinstance(c["stage_ms"]["fill"], int)
+
+
+def test_fill_failure_keeps_blank(monkeypatch):
+    """채우기는 트리거 뒤의 일이다. 실패해도 예외를 내지 않고 빈 칸으로 둔다."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    handler = lambda request: httpx.Response(500, text="boom")  # noqa: E731
+    monkeypatch.setattr(detect, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    c = fill_change()
+    run(detect.fill(c))
+    assert c["who"] == "" and "fill" not in c["stage_ms"] and "input" not in c
