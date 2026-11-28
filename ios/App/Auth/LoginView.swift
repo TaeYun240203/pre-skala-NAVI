@@ -1,3 +1,4 @@
+import GoogleSignIn
 import SwiftUI
 
 @MainActor
@@ -22,6 +23,16 @@ struct LoginView: View {
             }
             Spacer()
             VStack(spacing: Space.m) {
+                if store.googleEnabled {
+                    Button(action: enterGoogle) {
+                        Text("Google로 계속하기").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.large)
+                    .disabled(submitting)
+                    .accessibilityIdentifier("login.google")
+                    Text("또는").font(.footnote).foregroundStyle(.secondary)
+                }
                 TextField("이름", text: $name)
                     .textFieldStyle(.plain)
                     .padding(.horizontal, Space.l)
@@ -56,6 +67,22 @@ struct LoginView: View {
             defer { submitting = false }
             do {
                 try await store.signInDev(enteredName)
+            } catch {
+                failure = (error as? HTTPError)?.text(or: Self.fallback) ?? Self.fallback
+            }
+        }
+    }
+
+    private func enterGoogle() {
+        guard !submitting, ShotState.current == nil else { return }
+        submitting = true
+        failure = nil
+        Task {
+            defer { submitting = false }
+            do {
+                try await store.signInGoogle()
+            } catch let error as GIDSignInError where error.code == .canceled {
+                return
             } catch {
                 failure = (error as? HTTPError)?.text(or: Self.fallback) ?? Self.fallback
             }

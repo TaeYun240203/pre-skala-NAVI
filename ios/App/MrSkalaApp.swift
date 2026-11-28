@@ -1,3 +1,4 @@
+import GoogleSignIn
 import SwiftUI
 
 @main
@@ -22,6 +23,7 @@ struct MrSkalaApp: App {
                     LoginView(store: model.login)
                 }
             }
+            .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
             .task(id: model.login.isSignedIn) {
                 if ShotState.current == .liveIsland {
                     model.live.sceneBecameActive()

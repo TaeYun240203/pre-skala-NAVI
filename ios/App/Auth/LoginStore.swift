@@ -1,5 +1,8 @@
 import Foundation
+import SkalaCore
+import GoogleSignIn
 import Observation
+import UIKit
 
 @MainActor
 @Observable
@@ -13,6 +16,8 @@ final class LoginStore {
     var onSignedIn: (() -> Void)?
 
     var isSignedIn: Bool { userId != nil && accessToken != nil }
+    /// 구글 단추는 클라이언트 아이디가 빌드에 들어 있을 때만 보인다. 비어 있으면 GIDSignIn이 예외로 죽는다.
+    let googleEnabled = !(Bundle.main.object(forInfoDictionaryKey: "GIDClientID") as? String ?? "").isEmpty
 
     init() {
         userId = defaults.string(forKey: "userId")
@@ -28,7 +33,19 @@ final class LoginStore {
     }
 
     func signInDev(_ name: String) async throws {
-        let response = try await backend.loginDev(name)
+        try await finish(backend.loginDev(name))
+    }
+
+    /// 구글 창을 닫으면 GIDSignInError.canceled를 던진다.
+    func signInGoogle() async throws {
+        guard let root = UIApplication.shared.connectedScenes
+            .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else { return }
+        let result = try await GIDSignIn.sharedInstance.signIn(withPresenting: root)
+        guard let idToken = result.user.idToken?.tokenString else { throw GIDSignInError(.unknown) }
+        try await finish(backend.loginGoogle(idToken))
+    }
+
+    private func finish(_ response: LoginResponse) throws {
         try Task.checkCancellation()
         userId = response.user.userId
         accessToken = response.accessToken
@@ -40,6 +57,7 @@ final class LoginStore {
     }
 
     func clear() {
+        GIDSignIn.sharedInstance.signOut()
         userId = nil
         accessToken = nil
         name = nil

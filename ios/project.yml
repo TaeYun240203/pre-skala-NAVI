@@ -4,6 +4,9 @@ options:
 packages:
   SkalaCore:
     path: Core
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: 10.1.0
 targets:
   MrSkala:
     type: application
@@ -26,6 +29,8 @@ targets:
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     dependencies:
       - package: SkalaCore
+      - package: GoogleSignIn
+        product: GoogleSignIn
       - target: MrSkalaLive
     info:
       path: Generated/Info.plist
@@ -50,6 +55,10 @@ targets:
         CHAT_POLL_SECONDS: $(CHAT_POLL_SECONDS)
         VAULT_HOST: $(VAULT_HOST)
         WORKSPACE_HOST: $(WORKSPACE_HOST)
+        GIDClientID: $(GID_CLIENT_ID)
+        GIDServerClientID: $(GID_SERVER_CLIENT_ID)
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [$(GID_REVERSED_CLIENT_ID)]
         NSSupportsLiveActivities: true
   MrSkalaLive:
     type: app-extension

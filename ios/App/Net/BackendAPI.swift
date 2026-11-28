@@ -13,6 +13,13 @@ struct BackendAPI {
         return try http.decode(LoginResponse.self, from: response)
     }
 
+    func loginGoogle(_ idToken: String) async throws -> LoginResponse {
+        let body = try SkalaJSON.encoder().encode(["id_token": idToken])
+        let response = try await http.send("POST", to: base.appending(path: "api/auth/google"),
+                                           body: body, headers: .none)
+        return try http.decode(LoginResponse.self, from: response)
+    }
+
     func logout() async throws {
         _ = try await http.send("POST", to: base.appending(path: "api/auth/logout"), headers: .backend)
     }
