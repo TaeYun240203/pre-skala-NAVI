@@ -28,7 +28,7 @@ AUDIO_V1 = {"encoding": "pcm_s16le", "sample_rate": 16000, "channels": 1}
 FRAME_MIN, FRAME_MAX = BYTES_PER_SECOND // 50, BYTES_PER_SECOND // 2  # 0.02~0.5초
 
 # 관리자 비밀번호의 SHA-256 hex. 비어 있으면 관리자 입구는 모두 거절한다 (현장 결정 Q3)
-ADMIN_PASSWORD_SHA256 = ""
+ADMIN_PASSWORD_SHA256 = "9679874d44e15ba701cae9ed2f8c5111a3a59b00b3cc6fd83dfcb4323f9480d1"
 CONFIG_KEYS = ("SONIOX_API_KEY",)
 
 
