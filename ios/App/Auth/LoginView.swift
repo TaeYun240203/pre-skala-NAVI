@@ -15,7 +15,7 @@ struct LoginView: View {
             Spacer()
             VStack(spacing: Space.m) {
                 CharacterBadge(placement: .hero)
-                Text("mr.skala").font(.largeTitle.bold())
+                Text("NAVI").font(.largeTitle.bold())
                 Text("곁에서 듣다가, 필요할 때 먼저 말을 걸어요")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)

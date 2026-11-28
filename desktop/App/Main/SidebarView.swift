@@ -7,7 +7,7 @@ struct SidebarView: View {
         List {
             HStack(spacing: Space.m) {
                 CharacterBadge(placement: .card)
-                Text("mr.skala").font(.headline)
+                Text("NAVI").font(.headline)
             }
             .padding(.vertical, Space.s)
 

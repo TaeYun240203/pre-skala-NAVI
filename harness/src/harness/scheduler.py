@@ -142,7 +142,7 @@ CREATE_SCHEMA = {
     "type": "object",
     "properties": {
         "title": {"type": "string", "minLength": 1, "maxLength": TITLE_MAX, "description": "Short name shown in the app's schedule list."},
-        "task": {"type": "string", "minLength": 1, "description": "What mr.skala should do when the schedule fires."},
+        "task": {"type": "string", "minLength": 1, "description": "What NAVI should do when the schedule fires."},
         "at": {"type": "string", "description": "First run time, ISO 8601 with offset, e.g. 2026-11-29T07:00:00.000+09:00."},
         "repeat": {"type": "string", "enum": list(REPEATS), "description": "Repeat rule, counted in +09:00."},
     },
@@ -159,7 +159,7 @@ CANCEL_SCHEMA = {
 def register(registry: ToolRegistry, *, pool: asyncpg.Pool, settings: Any, clock: Clock) -> None:
     bound = {"pool": pool, "clock": clock}
     registry.extend([
-        ToolSpec("schedule_create", "Create a schedule; at the time mr.skala runs `task`.", CREATE_SCHEMA,
+        ToolSpec("schedule_create", "Create a schedule; at the time NAVI runs `task`.", CREATE_SCHEMA,
                  partial(schedule_create, **bound), journal=True),
         ToolSpec("schedule_list", "List this user's schedules, nearest next run first.", LIST_SCHEMA,
                  partial(schedule_list, **bound)),

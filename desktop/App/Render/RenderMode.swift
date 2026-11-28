@@ -327,7 +327,7 @@ final class RenderDelegate: NSObject, NSApplicationDelegate {
         let window = RenderWindow(contentRect: CGRect(origin: .zero, size: size),
                                   styleMask: mask, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "mr.skala"
+        window.title = "NAVI"
         if state.isSheet {
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
