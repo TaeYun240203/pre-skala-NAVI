@@ -63,14 +63,24 @@ class Link:
                             self.runner.submit(message)
                         elif kind == "cancel":
                             self.runner.cancel(message["id"])
-                        elif kind == "stream" and self.hello["target"] == "workspace" and message["kind"] == "screen":
-                            task = asyncio.create_task(bridge.open_stream(self.server_url, self.token, message["id"]))
+                        elif kind == "stream" and self.hello["target"] == "workspace":
+                            if message["kind"] == "screen":
+                                job = bridge.open_stream(self.server_url, self.token, message["id"])
+                            elif message["kind"] == "terminal" and self.hello.get("terminal_input") is True:
+                                job = bridge.open_stream(self.server_url, self.token, message["id"], terminal=True)
+                            else:
+                                continue
+                            task = asyncio.create_task(job)
                             self._stream_tasks.add(task)
                             task.add_done_callback(self._stream_tasks.discard)
             except _LINK_ERRORS:
                 pass
             finally:
                 self._ws = None
+                streams = tuple(self._stream_tasks)
+                for stream in streams:
+                    stream.cancel()
+                await asyncio.gather(*streams, return_exceptions=True)
                 if not self._stopping:
                     self.runner.drop_all()
                 if self.channel is not None:

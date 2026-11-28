@@ -42,7 +42,7 @@ async def _forward(ws, reader, writer):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def open_stream(server_url, token, id):
+async def open_stream(server_url, token, id, *, terminal=False):
     if _stopping:
         return
     task = asyncio.current_task()
@@ -52,6 +52,11 @@ async def open_stream(server_url, token, id):
         query = urlencode({"id": id})
         url = wire.ws_url(server_url, "/computer/v1/stream?" + query)
         async with connect(url, additional_headers={"Authorization": f"Bearer {token}"}) as ws:
+            if terminal:
+                from terminal import serve_pty
+                cause = "pty"
+                await serve_pty(ws)
+                return
             cause = "vnc"
             reader, writer = await asyncio.wait_for(_open_vnc(), 10)
             cause = "closed"

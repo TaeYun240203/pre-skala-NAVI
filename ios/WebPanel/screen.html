@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     html, body, #screen { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+    #screen canvas { touch-action: none; }
   </style>
 </head>
 <body>
@@ -38,7 +39,7 @@
 
     try {
       remote = new RFB(document.getElementById("screen"), address);
-      remote.viewOnly = true;
+      remote.viewOnly = false;
       remote.scaleViewport = true;
       remote.addEventListener("connect", () => { if (!ended) send("connected"); });
       remote.addEventListener("disconnect", disconnected);

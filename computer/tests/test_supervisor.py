@@ -176,6 +176,7 @@ async def test_display_arguments_use_cookie_and_unix_socket_only():
         number = vnc.argv[vnc.argv.index("-display") + 1].removeprefix(":")
         assert vnc.argv[vnc.argv.index("-auth") + 1] == f"/run/seats/{number}/Xauthority"
         assert vnc.argv[vnc.argv.index("-unixsock") + 1] == f"/run/seats/{number}/vnc/vnc.sock"
+        assert "-viewonly" not in vnc.argv and "-nosel" in vnc.argv
         assert vnc.argv[vnc.argv.index("-rfbport") + 1] == "0"
         assert vnc.argv[vnc.argv.index("-rfbportv6") + 1] == "-1" and "-noipv6" in vnc.argv
         assert "-nopw" not in vnc.argv and "-localhost" not in vnc.argv and "-ac" not in vnc.argv

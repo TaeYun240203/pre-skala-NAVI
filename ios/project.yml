@@ -17,6 +17,7 @@ targets:
       - Shared
       - path: WebPanel
         type: folder
+      - path: ../shared/TerminalInput
     scheme:
       testTargets: [MrSkalaUITests]
     configFiles:

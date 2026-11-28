@@ -196,3 +196,46 @@ def test_v13_screen_workspace_disconnected_after_ticket(client, workspace):
     state.hub.remove(workspace)
     with client.websocket_connect(SCREEN_PATH, params=params) as panel:
         assert_closed(panel, 1011)
+
+
+def test_interactive_ticket_needs_capable_workspace_and_separate_purpose(client, workspace):
+    assert ticket(client, "terminal_input").status_code == 422
+    workspace.terminal_input = True
+    readonly = issued(client, "terminal")
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect(
+        TERMINAL_PATH, params={"ticket": readonly, "interactive": "1"}
+    ):
+        pass
+    interactive = issued(client, "terminal_input")
+    assert_handshake_rejected(client, TERMINAL_PATH, interactive)
+    assert not workspace.sent
+
+
+def test_interactive_terminal_input_resize_feed_and_limits(client, workspace):
+    workspace.terminal_input = True
+    params = {"ticket": issued(client, "terminal_input"), "interactive": "1"}
+    feed = state.viewer.feed("u_1")
+    with client.websocket_connect(TERMINAL_PATH, params=params) as panel:
+        ask = wait_sent(workspace, "stream")
+        assert ask["kind"] == "terminal"
+        path = "/computer/v1/stream"
+        remote = {"id": ask["id"]}
+        with client.websocket_connect(path, params=remote, headers={"Authorization": "Bearer good2"}) as other:
+            assert_rejected(other, "bad_stream", 1008)
+        with client.websocket_connect(path, params=remote, headers={"Authorization": "Bearer good"}) as executor:
+            executor.send_text("ready")
+            assert panel.receive_json() == {"type": "ready", "input": True}
+            panel.send_json({"type": "input", "data": "한글\r"})
+            assert executor.receive_bytes() == "한글\r".encode()
+            panel.send_json({"type": "resize", "cols": 101, "rows": 32})
+            assert executor.receive_text() == "101 32"
+            word = "출력".encode()
+            executor.send_bytes(word[:1])
+            executor.send_bytes(word[1:])
+            assert receive_output(panel) == "출력"
+            client.portal.call(feed.write, "에이전트\n")
+            assert receive_output(panel) == "에이전트\r\n"
+            assert client.portal.call(feed.replay) == ["에이전트\r\n"]
+            panel.send_json({"type": "input", "data": "가" * 6000})
+            assert_closed(panel, 1009)
+    assert not state.viewer.streams

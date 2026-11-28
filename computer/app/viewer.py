@@ -1,10 +1,11 @@
 import asyncio
+import codecs
 import hmac
+import json
 import secrets
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from itertools import count
 
 import anyio
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -44,7 +45,6 @@ class Viewer:
         self._tickets = {}
         self._feeds = {}
         self.streams = {}
-        self.stream_ids = count(1)
 
     def issue(self, user_id, purpose):
         now = time.monotonic()
@@ -158,8 +158,8 @@ async def issue_ticket(request: Request):
     except (ValueError, RecursionError) as exc:
         raise HTTPException(422, "표 요청의 JSON 본문을 읽을 수 없습니다.") from exc
     purpose = body.get("for") if isinstance(body, dict) else None
-    if purpose not in ("screen", "terminal"):
-        raise HTTPException(422, "for에는 screen 또는 terminal을 넣어 주세요.")
+    if purpose not in ("screen", "terminal", "terminal_input"):
+        raise HTTPException(422, "지원하지 않는 스트림 종류입니다.")
     if state.hub.get(user_id, "workspace") is None:
         if not state.seats.can_start():
             raise HTTPException(404, "이 사용자의 워크스페이스가 연결되어 있지 않습니다.")
@@ -169,6 +169,10 @@ async def issue_ticket(request: Request):
             raise HTTPException(503, exc.code) from exc
         if not connected:
             raise HTTPException(503, "workspace_starting")
+    if purpose == "terminal_input":
+        conn = state.hub.get(user_id, "workspace")
+        if not conn or not conn.terminal_input:
+            raise HTTPException(422, "이 실행기는 터미널 입력을 지원하지 않습니다.")
     return state.viewer.issue(user_id, purpose)
 
 
@@ -220,22 +224,30 @@ async def screen(websocket: WebSocket):
         return
     subprotocol = "binary" if "binary" in websocket.scope["subprotocols"] else None
     await websocket.accept(subprotocol=subprotocol)
+    await _bridge_stream(websocket, user_id, "screen", _screen_io)
+
+
+async def _screen_io(panel, remote):
+    await _join_directions(_read_frames(panel, remote), _read_frames(remote, panel))
+
+
+async def _bridge_stream(websocket, user_id, kind, transfer):
     conn = state.hub.get(user_id, "workspace")
-    if conn is None:
+    if conn is None or (kind == "terminal" and not conn.terminal_input):
         await _close(websocket, 1011)
         return
 
     viewer = state.viewer
-    stream_id = f"st_{next(viewer.stream_ids)}"
+    stream_id = "st_" + secrets.token_urlsafe(24)
     pending = PendingStream(user_id, asyncio.get_running_loop().create_future(), asyncio.Event())
     viewer.streams[stream_id] = pending
     code = 1011
     try:
         async with asyncio.timeout(STREAM_WAIT_S):
-            await conn.send({"type": "stream", "id": stream_id, "kind": "screen"})
+            await conn.send({"type": "stream", "id": stream_id, "kind": kind})
             remote = await pending.socket
         code = 1000
-        await _join_directions(_read_frames(websocket, remote), _read_frames(remote, websocket))
+        await transfer(websocket, remote)
     except (TimeoutError, *SOCKET_CLOSED):
         pass
     finally:
@@ -274,11 +286,17 @@ async def _send_output(websocket, chunk):
 
 @router.websocket("/workspace/v1/terminal")
 async def terminal(websocket: WebSocket):
-    user_id = _take_ticket(websocket, "terminal")
+    interactive = websocket.query_params.get("interactive") == "1"
+    user_id = _take_ticket(websocket, "terminal_input" if interactive else "terminal")
     if user_id is None:
         await _close(websocket, 1008)
         return
     await websocket.accept()
+    if interactive:
+        async def transfer(panel, remote):
+            await _interactive_io(panel, remote, state.viewer.feed(user_id))
+        await _bridge_stream(websocket, user_id, "terminal", transfer)
+        return
     feed = state.viewer.feed(user_id)
     queue = feed.subscribe()
     recent = feed.replay()
@@ -291,5 +309,65 @@ async def terminal(websocket: WebSocket):
 
     try:
         await _join_directions(_read_frames(websocket), send_output())
+    finally:
+        feed.unsubscribe(queue)
+
+async def _interactive_io(panel, remote, feed):
+    # The bridge acknowledges only after it has created the user's PTY.
+    async with asyncio.timeout(STREAM_WAIT_S):
+        frame = await remote.receive()
+        if frame.get("text") != "ready":
+            return
+    queue = feed.subscribe()
+    try:
+        for part in feed.replay():
+            await _send_output(panel, part)
+        await panel.send_json({"type": "ready", "input": True})
+
+        async def input_to_seat():
+            while True:
+                frame = await panel.receive()
+                if frame["type"] == "websocket.disconnect":
+                    return
+                raw = frame.get("text")
+                if not isinstance(raw, str) or len(raw) > 100_000:
+                    await _close(panel, 1009)
+                    return
+                try:
+                    msg = json.loads(raw)
+                    if isinstance(msg, dict):
+                        kind = msg.get("type")
+                        if kind == "input" and isinstance(msg.get("data"), str):
+                            data = msg["data"].encode("utf-8")
+                            if len(data) > 16_384:
+                                await _close(panel, 1009)
+                                return
+                            await remote.send_bytes(data)
+                            continue
+                        if kind == "resize" and all(type(msg.get(k)) is int and 1 <= msg[k] <= 500 for k in ("cols", "rows")):
+                            await remote.send_text(f"{msg['cols']} {msg['rows']}")
+                            continue
+                except (ValueError, RecursionError):
+                    pass
+                await _close(panel, 1008)
+                return
+
+        async def pty_to_panel():
+            decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            while True:
+                frame = await remote.receive()
+                if frame["type"] == "websocket.disconnect":
+                    return
+                data = frame.get("bytes")
+                if not isinstance(data, bytes) or len(data) > 65_536:
+                    return
+                if text := decoder.decode(data):
+                    await _send_output(panel, text)
+
+        async def agent_to_panel():
+            while True:
+                await _send_output(panel, await queue.get())
+
+        await _join_directions(input_to_seat(), _join_directions(pty_to_panel(), agent_to_panel()))
     finally:
         feed.unsubscribe(queue)

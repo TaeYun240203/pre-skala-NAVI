@@ -38,6 +38,15 @@ final class TerminalSocket: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    func sendInput(_ data: String) -> Bool {
+        guard let connection = socket, let packet = TerminalInput.frame(data) else { return false }
+        connection.send(.string(packet)) { [weak self] error in
+            guard error != nil else { return }
+            Task { @MainActor in self?.unexpectedClosure(connection) }
+        }
+        return true
+    }
+
     func close() {
         let connection = socket
         socket = nil

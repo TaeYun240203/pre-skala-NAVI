@@ -93,7 +93,10 @@ async def _run(server_url, token, target):
         await link.send(result)
 
     runner = Runner(target, screen, real_size, model, channel, send)
-    link = Link(server_url, token, wire.hello(target, width, height), runner, channel)
+    hello = wire.hello(target, width, height)
+    if target == "workspace" and os.environ.get("SEAT_USER"):
+        hello["terminal_input"] = True
+    link = Link(server_url, token, hello, runner, channel)
     link_task = asyncio.create_task(link.run())
     waiters = [asyncio.create_task(sigterm.wait())]
     if channel is not None:

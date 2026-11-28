@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths-ignore:            # 빌드가 필요 없는 변경은 Actions 를 돌리지 않는다 (k8s/ 만 바꾸면 Argo CD 가 바로 반영한다)
       - "**.md"
+      - "shared/TerminalInput/**"
       - "docs/**"
       - "hackathon/**"
       - "k8s/**"

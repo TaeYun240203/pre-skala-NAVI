@@ -21,6 +21,7 @@ targets:
       - path: ../computer/executor
         type: folder
         buildPhase: resources
+      - path: ../shared/TerminalInput
     configFiles:
       Debug: Local.xcconfig
       Release: Local.xcconfig

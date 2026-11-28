@@ -15,6 +15,7 @@ struct WorkspaceWebView: UIViewRepresentable {
         config.userContentController.add(context.coordinator, name: "panel")
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
+        view.scrollView.isScrollEnabled = false
         view.isInspectable = true
         view.load(URLRequest(url: pageURL))
         return view

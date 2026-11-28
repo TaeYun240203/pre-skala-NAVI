@@ -29,6 +29,7 @@ class Conn:
     width: int
     height: int
     send: Callable[[dict], Awaitable[None]]
+    terminal_input: bool = False
     lock: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
     pending: dict[str, asyncio.Future] = field(default_factory=dict, init=False)
 

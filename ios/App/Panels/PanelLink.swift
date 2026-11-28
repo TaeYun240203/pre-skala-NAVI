@@ -18,6 +18,7 @@ final class PanelLink {
     private(set) var stopReason: TicketStopReason?
     private(set) var attempt = 0
     private(set) var socketURL: URL?
+    private(set) var interactive = false
 
     init(panel: ChatPanel, api: WorkspaceAPI?) {
         self.panel = panel
@@ -74,19 +75,22 @@ final class PanelLink {
         guard panel != .location, let api, !isDisposed else { return }
         if state != .starting { state = .connecting }
         let target = panel == .monitor ? "screen" : "terminal"
+        let purpose = panel == .terminal ? "terminal_input" : target
         task = Task { [weak self] in
-            let outcome = await api.ticket(for: target)
+            let grant = await api.ticket(for: purpose)
             guard let self, !Task.isCancelled, !self.isDisposed else { return }
             self.task = nil
-            switch outcome {
+            switch grant.outcome {
             case let .ticket(ticket):
-                guard let address = api.socketBase?.appending(path: target)
-                    .appending(queryItems: [URLQueryItem(name: "ticket", value: ticket)]) else {
+                var query = [URLQueryItem(name: "ticket", value: ticket)]
+                if grant.interactive { query.append(URLQueryItem(name: "interactive", value: "1")) }
+                guard let address = api.socketBase?.appending(path: target).appending(queryItems: query) else {
                     self.scheduleRetry()
                     return
                 }
                 self.state = .connecting
                 self.attempt += 1
+                self.interactive = grant.interactive
                 self.socketURL = address
                 let attempt = self.attempt
                 self.deadline = Task { [weak self] in
