@@ -11,7 +11,7 @@ INTERNAL_DENIED = "내부 인증이 필요합니다."
 def internal_allowed(headers):
     expected = state.settings.internal_token
     if expected is None:
-        return True
+        return False
     keys = headers.getlist("x-internal-token")
     return len(keys) == 1 and hmac.compare_digest(expected.encode(), keys[0].encode())
 
