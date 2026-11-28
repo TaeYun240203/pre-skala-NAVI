@@ -17,6 +17,11 @@ spec:
       labels:
         app: computer
     spec:
+      volumes:
+        - name: terminal-code
+          configMap:
+            name: computer-terminal-9b9eabb
+            defaultMode: 0444
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -26,6 +31,19 @@ spec:
       containers:
         - name: computer
           image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:3906ce03f51d1d95e7b51b50b746d8d0bed2a435b7170a4ef7e16ae5ac430c46
+          volumeMounts:
+            - name: terminal-code
+              mountPath: /srv/app/connect.py
+              subPath: connect.py
+              readOnly: true
+            - name: terminal-code
+              mountPath: /srv/app/hub.py
+              subPath: hub.py
+              readOnly: true
+            - name: terminal-code
+              mountPath: /srv/app/viewer.py
+              subPath: viewer.py
+              readOnly: true
           ports:
             - name: http
               containerPort: 8000

@@ -68,11 +68,39 @@ spec:
               drop: ["ALL"]
               add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL", "AUDIT_WRITE"]
           volumeMounts:
+            - name: terminal-code
+              mountPath: /opt/skala/executor/bridge.py
+              subPath: bridge.py
+              readOnly: true
+            - name: terminal-code
+              mountPath: /opt/skala/executor/executor.py
+              subPath: executor.py
+              readOnly: true
+            - name: terminal-code
+              mountPath: /opt/skala/executor/link.py
+              subPath: link.py
+              readOnly: true
+            - name: terminal-code
+              mountPath: /opt/skala/executor/shellrun.py
+              subPath: shellrun.py
+              readOnly: true
+            - name: terminal-code
+              mountPath: /opt/skala/executor/terminal.py
+              subPath: terminal.py
+              readOnly: true
+            - name: terminal-code
+              mountPath: /opt/skala/supervisor.py
+              subPath: supervisor.py
+              readOnly: true
             - name: seats
               mountPath: /home/seats
             - name: dshm
               mountPath: /dev/shm
       volumes:
+        - name: terminal-code
+          configMap:
+            name: workspace-terminal-9b9eabb
+            defaultMode: 0555
         - name: seats
           persistentVolumeClaim:
             claimName: team-data

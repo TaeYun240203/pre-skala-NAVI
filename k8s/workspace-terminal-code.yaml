@@ -1,0 +1,1260 @@
+apiVersion: v1
+data:
+  bridge.py: |
+    import asyncio
+    import os
+    import sys
+    from contextlib import suppress
+    from urllib.parse import urlencode
+
+    import wire
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import ConnectionClosed, InvalidHandshake
+
+    VNC_HOST = "127.0.0.1"
+    VNC_PORT = 5900
+    _streams = set()
+    _stopping = False
+
+
+    def _open_vnc():
+        if socket_path := os.environ.get("VNC_SOCKET"):
+            return asyncio.open_unix_connection(socket_path)
+        return asyncio.open_connection(VNC_HOST, int(os.environ.get("VNC_PORT", VNC_PORT)))
+
+
+    async def _forward(ws, reader, writer):
+        async def from_vnc():
+            while chunk := await reader.read(65_536):
+                await ws.send(chunk)
+
+        async def to_vnc():
+            async for frame in ws:
+                if isinstance(frame, bytes):
+                    writer.write(frame)
+                    await writer.drain()
+
+        tasks = {asyncio.create_task(from_vnc()), asyncio.create_task(to_vnc())}
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+    async def open_stream(server_url, token, id, *, terminal=False):
+        if _stopping:
+            return
+        task = asyncio.current_task()
+        _streams.add(task)
+        cause = "connect"
+        try:
+            query = urlencode({"id": id})
+            url = wire.ws_url(server_url, "/computer/v1/stream?" + query)
+            async with connect(url, additional_headers={"Authorization": f"Bearer {token}"}) as ws:
+                if terminal:
+                    from terminal import serve_pty
+                    cause = "pty"
+                    await serve_pty(ws)
+                    return
+                cause = "vnc"
+                reader, writer = await asyncio.wait_for(_open_vnc(), 10)
+                cause = "closed"
+                print(f"[stream] open id={id}", file=sys.stderr)
+                try:
+                    await _forward(ws, reader, writer)
+                finally:
+                    writer.close()
+                    with suppress(OSError):
+                        await writer.wait_closed()
+                    await ws.close(code=1000)
+                    print(f"[stream] closed id={id}", file=sys.stderr)
+        except (ConnectionClosed, InvalidHandshake, OSError, TimeoutError):
+            print(f"[stream] failed id={id} cause={cause}", file=sys.stderr)
+        finally:
+            _streams.discard(task)
+
+
+    async def close_all():
+        global _stopping
+        _stopping = True
+        tasks = tuple(_streams)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+  executor.py: |
+    #!/usr/bin/env -S uv run --script
+    # /// script
+    # requires-python = ">=3.11"
+    # dependencies = [
+    #   "websockets>=17.4",
+    #   "pillow>=13.0.0; sys_platform == 'darwin'",
+    #   "pyobjc-framework-Quartz>=13.1; sys_platform == 'darwin'",
+    # ]
+    # ///
+
+    import asyncio
+    import os
+    import signal
+    import sys
+    from contextlib import suppress
+    from urllib.parse import urlsplit
+
+    import bridge
+    import scale
+    import wire
+    from link import Link
+    from runner import Runner
+
+    DEFAULT_SCREEN = (1280, 800)
+
+
+    def _config():
+        server_url = os.environ.get("SERVER_URL", "").rstrip("/")
+        try:
+            url = urlsplit(server_url)
+            port = url.port
+        except ValueError as exc:
+            raise ValueError("SERVER_URL의 주소 또는 포트가 잘못되었습니다.") from exc
+        if (
+            url.scheme not in ("http", "https")
+            or not url.hostname
+            or any(char.isspace() or ord(char) < 32 for char in server_url)
+            or url.username is not None
+            or "?" in server_url
+            or "#" in server_url
+            or port == 0
+            or url.netloc.endswith(":")
+        ):
+            raise ValueError("SERVER_URL에 올바른 HTTP 또는 HTTPS 서버 주소가 필요합니다.")
+        token = os.environ.get("ACCESS_TOKEN", "")
+        if not token.strip() or "\r" in token or "\n" in token:
+            raise ValueError("ACCESS_TOKEN에 유효한 값이 필요합니다.")
+        target = "workspace" if os.environ.get("EXECUTOR_TARGET") == "workspace" else "local"
+        if target == "workspace" and sys.platform != "linux":
+            raise ValueError("워크스페이스 모드는 Linux에서만 실행할 수 있습니다.")
+        return server_url, token, target
+
+
+    async def _run(server_url, token, target):
+        sigterm = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        loop.add_signal_handler(signal.SIGTERM, sigterm.set)
+        platform = "macos" if sys.platform == "darwin" else sys.platform
+        screen = None
+        real_size = DEFAULT_SCREEN
+        if target == "workspace":
+            import screen_linux
+
+            screen = screen_linux
+        elif sys.platform == "darwin":
+            import screen_mac
+
+            screen = screen_mac
+        if screen is not None:
+            try:
+                real_size = await screen.real_size()
+            except (OSError, RuntimeError, ValueError):
+                print("[executor] screen fallback screen=1280x800", file=sys.stderr)
+        model = scale.model_size(*real_size)
+        width, height = model
+        print(f"[executor] started mode={target} platform={platform} screen={width}x{height}", file=sys.stderr)
+        if platform == "macos":
+            can_capture, can_input = screen.permissions()
+            print(
+                f"[executor] permissions screen={str(can_capture).lower()} input={str(can_input).lower()}",
+                file=sys.stderr,
+            )
+        channel = None
+        if target == "local":
+            from channel import open_stdio
+
+            channel = await open_stdio()
+            channel.start()
+            channel.set_connected(False)
+        link = None
+
+        async def send(result):
+            await link.send(result)
+
+        runner = Runner(target, screen, real_size, model, channel, send)
+        hello = wire.hello(target, width, height)
+        if target == "workspace" and os.environ.get("SEAT_USER"):
+            hello["terminal_input"] = True
+        link = Link(server_url, token, hello, runner, channel)
+        link_task = asyncio.create_task(link.run())
+        waiters = [asyncio.create_task(sigterm.wait())]
+        if channel is not None:
+            waiters.append(asyncio.create_task(channel.closed.wait()))
+        try:
+            await asyncio.wait([link_task, *waiters], return_when=asyncio.FIRST_COMPLETED)
+            if sigterm.is_set():
+                print("[executor] sigterm", file=sys.stderr)
+            elif channel is not None and channel.closed.is_set():
+                print("[executor] stdin closed", file=sys.stderr)
+        finally:
+            link.begin_shutdown()
+            if channel is not None:
+                channel.cancel_all("cancel")
+            runner.drop_all()
+            await runner.close()
+            await bridge.close_all()
+            await link.close()
+            with suppress(asyncio.CancelledError):
+                await link_task
+            for waiter in waiters:
+                waiter.cancel()
+            await asyncio.gather(*waiters, return_exceptions=True)
+            if channel is not None:
+                await channel.close()
+            loop.remove_signal_handler(signal.SIGTERM)
+            print("[executor] exit", file=sys.stderr)
+
+
+    def main():
+        try:
+            config = _config()
+        except ValueError as exc:
+            print(f"[executor] config error {exc}", file=sys.stderr)
+            return 2
+        asyncio.run(_run(*config))
+        return 0
+
+
+    if __name__ == "__main__":
+        raise SystemExit(main())
+  link.py: |
+    import asyncio
+    import json
+    import sys
+    from asyncio import sleep
+    from contextlib import suppress
+
+    import bridge
+    import wire
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import ConnectionClosed, InvalidHandshake
+
+    _LINK_ERRORS = (ConnectionClosed, InvalidHandshake, OSError, TimeoutError)
+    _RETRIES = (1, 2, 4, 8, 16, 30)
+
+
+    class Link:
+        def __init__(self, server_url, token, hello, runner, channel=None):
+            self.server_url = server_url
+            self.token = token
+            self.url = wire.ws_url(server_url, "/computer/v1/connect")
+            self.headers = {"Authorization": f"Bearer {token}"}
+            self.hello = hello
+            self.runner = runner
+            self.channel = channel
+            self._ws = None
+            self._task = None
+            self._stopping = False
+            self._stream_tasks = set()
+
+        def begin_shutdown(self):
+            self._stopping = True
+
+        async def run(self):
+            self._task = asyncio.current_task()
+            attempt = 0
+            retry_index = 0
+            while not self._stopping:
+                attempt += 1
+                print(f"[link] connecting attempt={attempt}", file=sys.stderr)
+                ready = False
+                try:
+                    async with connect(self.url, additional_headers=self.headers) as ws:
+                        self._ws = ws
+                        await ws.send(json.dumps(self.hello))
+                        async for frame in ws:
+                            if self._stopping:
+                                break
+                            message = wire.parse_server(frame)
+                            if message is None:
+                                continue
+                            kind = message["type"]
+                            if kind == "error":
+                                print(f"[link] error code={message['code']}", file=sys.stderr)
+                                await ws.wait_closed()
+                                break
+                            if not ready:
+                                if kind == "ready":
+                                    ready = True
+                                    print(f"[link] ready user={message['user_id']}", file=sys.stderr)
+                                    if self.channel is not None:
+                                        self.channel.set_connected(True)
+                            elif kind == "run":
+                                self.runner.submit(message)
+                            elif kind == "cancel":
+                                self.runner.cancel(message["id"])
+                            elif kind == "stream" and self.hello["target"] == "workspace":
+                                if message["kind"] == "screen":
+                                    job = bridge.open_stream(self.server_url, self.token, message["id"])
+                                elif message["kind"] == "terminal" and self.hello.get("terminal_input") is True:
+                                    job = bridge.open_stream(self.server_url, self.token, message["id"], terminal=True)
+                                else:
+                                    continue
+                                task = asyncio.create_task(job)
+                                self._stream_tasks.add(task)
+                                task.add_done_callback(self._stream_tasks.discard)
+                except _LINK_ERRORS:
+                    pass
+                finally:
+                    self._ws = None
+                    streams = tuple(self._stream_tasks)
+                    for stream in streams:
+                        stream.cancel()
+                    await asyncio.gather(*streams, return_exceptions=True)
+                    if not self._stopping:
+                        self.runner.drop_all()
+                    if self.channel is not None:
+                        self.channel.set_connected(False)
+                if self._stopping:
+                    break
+                if ready:
+                    retry_index = 0
+                    attempt = 0
+                delay = _RETRIES[retry_index]
+                retry_index = min(retry_index + 1, len(_RETRIES) - 1)
+                print(f"[link] closed retry={delay}", file=sys.stderr)
+                await sleep(delay)
+
+        async def send(self, result):
+            ws = self._ws
+            if ws is not None and not self._stopping:
+                try:
+                    await ws.send(json.dumps(result))
+                except _LINK_ERRORS:
+                    await ws.close()
+
+        async def close(self):
+            self.begin_shutdown()
+            if self._ws is not None:
+                await self._ws.close(code=1000)
+            elif self._task is not None:
+                self._task.cancel()
+            if self._task is not None:
+                with suppress(asyncio.CancelledError):
+                    await self._task
+  shellrun.py: |
+    import asyncio
+    import os
+    import pwd
+    import signal
+    from contextlib import suppress
+    from pathlib import Path
+    from time import monotonic
+
+    CAPTURE_LIMIT = 65_536
+    CHILD_ENV_KEYS = ("PATH", "LANG", "DISPLAY", "XAUTHORITY", "TMPDIR")
+    LOCAL_STRIPPED_KEYS = {"ACCESS_TOKEN", "SERVER_URL", "EXECUTOR_TARGET", "OPENAI_API_KEY", "VAULT_URL", "BROWSE_MODEL"}
+    LOCAL_STRIPPED_PREFIXES = ("WORKSPACE_", "SEAT_")
+    _background_drains = set()
+
+
+    def local_env():
+        return {
+            name: value for name, value in os.environ.items()
+            if name not in LOCAL_STRIPPED_KEYS and not name.startswith(LOCAL_STRIPPED_PREFIXES)
+        }
+
+
+    def child_env(*extra_keys):
+        seat = {"XAUTHORITY": os.environ.get("SEAT_XAUTHORITY"), "TMPDIR": os.environ.get("SEAT_TMPDIR")}
+        env = {}
+        for name in (*CHILD_ENV_KEYS, *extra_keys):
+            value = seat.get(name) or os.environ.get(name)
+            if value:
+                env[name] = value
+        return env
+
+
+    class Capture:
+        def __init__(self):
+            self.head = bytearray()
+            self.tail = bytearray()
+            self.total = 0
+            self.frozen = False
+
+        def add(self, chunk):
+            if self.frozen:
+                return
+            self.total += len(chunk)
+            head_count = min(CAPTURE_LIMIT - len(self.head), len(chunk))
+            self.head.extend(chunk[:head_count])
+            self.tail.extend(chunk[head_count:])
+            if len(self.tail) > CAPTURE_LIMIT:
+                del self.tail[:-CAPTURE_LIMIT]
+
+        async def drain(self, reader):
+            while chunk := await reader.read(4_096):
+                self.add(chunk)
+
+        def finish(self):
+            self.frozen = True
+            if self.total > len(self.head) + len(self.tail):
+                text = self.head.decode("utf-8", "replace") + self.tail.decode("utf-8", "replace")
+            else:
+                text = (self.head + self.tail).decode("utf-8", "replace")
+            self.head.clear()
+            self.tail.clear()
+            return clip(text, self.total)
+
+
+    def clip(text, total_bytes):
+        if len(text) <= 10_000:
+            return text, False
+        skipped_bytes = max(0, total_bytes - 2 * CAPTURE_LIMIT)
+        omitted = len(text) - 10_000 + skipped_bytes
+        return f"{text[:5_000]}\n…({omitted}자 생략)…\n{text[-5_000:]}", True
+
+
+    async def _stop_group(pid):
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        deadline = monotonic() + 2
+        while monotonic() < deadline:
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                return
+            await asyncio.sleep(0.05)
+        with suppress(ProcessLookupError):
+            os.killpg(pid, signal.SIGKILL)
+
+
+    def seat_process(as_user):
+        account = pwd.getpwnam(as_user)
+        env = child_env()
+        env.update(HOME=account.pw_dir, USER=as_user, LOGNAME=as_user)
+        return {"cwd": account.pw_dir, "env": env, "user": account.pw_uid, "group": account.pw_gid, "extra_groups": []}
+
+
+    async def run_shell(command, timeout_s, as_user):
+        options = {"cwd": str(Path.home()), "env": local_env()} if as_user is None else seat_process(as_user)
+        started = monotonic()
+        launch = asyncio.create_task(asyncio.create_subprocess_exec(
+            "/bin/bash", "-c", command,
+            start_new_session=True,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **options,
+        ))
+        cancelled = False
+        try:
+            process = await asyncio.shield(launch)
+        except asyncio.CancelledError:
+            cancelled = True
+            try:
+                process = await launch
+            except (OSError, ValueError) as exc:
+                raise asyncio.CancelledError from exc
+
+        stdout, stderr = Capture(), Capture()
+        drains = {
+            asyncio.create_task(stdout.drain(process.stdout)),
+            asyncio.create_task(stderr.drain(process.stderr)),
+        }
+        _background_drains.update(drains)
+        for task in drains:
+            task.add_done_callback(_background_drains.discard)
+        timed_out = False
+        try:
+            if cancelled:
+                raise asyncio.CancelledError
+            while process.returncode is None and monotonic() - started < timeout_s:
+                await asyncio.sleep(0.05)
+            if process.returncode is None:
+                timed_out = True
+                await _stop_group(process.pid)
+            duration_ms = round((monotonic() - started) * 1_000)
+            done, _ = await asyncio.wait(drains, timeout=1)
+            for task in done:
+                task.result()
+        except asyncio.CancelledError:
+            await _stop_group(process.pid)
+            raise
+        finally:
+            stdout_text, stdout_truncated = stdout.finish()
+            stderr_text, stderr_truncated = stderr.finish()
+        return {
+            "exit_code": None if timed_out else process.returncode,
+            "stdout": stdout_text,
+            "stderr": stderr_text,
+            "timed_out": timed_out,
+            "truncated": stdout_truncated or stderr_truncated,
+            "duration_ms": duration_ms,
+        }
+  supervisor.py: |
+    #!/usr/bin/env -S uv run --script
+    # /// script
+    # requires-python = ">=3.11"
+    # dependencies = []
+    # ///
+
+    import asyncio
+    import grp
+    import hmac
+    import json
+    import os
+    import pwd
+    import re
+    import secrets
+    import shutil
+    import signal
+    import sys
+    from contextlib import suppress
+    from http import HTTPStatus
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    PORT = 8100
+    USER_ID = re.compile(r"u_[1-9][0-9]{0,18}")
+    RUN_DIR = Path("/run/seats")
+    HOME_DIR = Path("/home/seats")
+    SHARED_TMP = ("/tmp", "/var/tmp", "/dev/shm")
+    EXECUTOR = "/opt/skala/executor/executor.py"
+    XDISPLAY = "xdisplay"
+    DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    PASSTHROUGH = ("VAULT_URL", "OPENAI_API_KEY", "BROWSE_MODEL")
+    MAX_HEAD = 16_384
+    MAX_BODY = 65_536
+    MAX_TOKEN = 8_192
+
+
+    def log(message):
+        print(f"[supervisor] {message}", file=sys.stderr, flush=True)
+
+
+    class SeatError(Exception):
+        pass
+
+
+    def seat_user(number):
+        return f"seat{number}"
+
+
+    def browse_user(number):
+        return f"browse{number}"
+
+
+    def xauthority(number):
+        return RUN_DIR / str(number) / "Xauthority"
+
+
+    def seat_tmp(number):
+        return RUN_DIR / str(number) / "tmp"
+
+
+    def vnc_socket(number):
+        return RUN_DIR / str(number) / "vnc" / "vnc.sock"
+
+
+    def xvfb_argv(number):
+        return [
+            "Xvfb", f":{number}", "-screen", "0", "1280x800x24",
+            "-auth", str(xauthority(number)), "-nolisten", "tcp",
+        ]
+
+
+    def openbox_argv(number):
+        return ["openbox"]
+
+
+    def x11vnc_argv(number):
+        return [
+            "x11vnc", "-display", f":{number}", "-auth", str(xauthority(number)),
+            "-nosel", "-shared", "-forever",
+            "-rfbport", "0", "-rfbportv6", "-1", "-noipv6", "-unixsock", str(vnc_socket(number)),
+        ]
+
+
+    def display_env(number, environ):
+        return {
+            "PATH": environ.get("PATH") or DEFAULT_PATH,
+            "LANG": "C.UTF-8",
+            "HOME": "/nonexistent",
+            "XDG_CACHE_HOME": "/var/cache/xdisplay",
+            "DISPLAY": f":{number}",
+            "XAUTHORITY": str(xauthority(number)),
+        }
+
+
+    def executor_env(number, user_id, token, environ):
+        env = {
+            "SERVER_URL": environ["SERVER_URL"],
+            "ACCESS_TOKEN": token,
+            "EXECUTOR_TARGET": "workspace",
+            "DISPLAY": f":{number}",
+            "SEAT_USER": seat_user(number),
+            "SEAT_BROWSE_USER": browse_user(number),
+            "SEAT_HOME": str(HOME_DIR / user_id),
+            "SEAT_XAUTHORITY": str(xauthority(number)),
+            "SEAT_TMPDIR": str(seat_tmp(number)),
+            "VNC_SOCKET": str(vnc_socket(number)),
+            "HOME": "/root",
+            "PATH": environ.get("PATH") or DEFAULT_PATH,
+            "LANG": "C.UTF-8",
+        }
+        for name in PASSTHROUGH:
+            if environ.get(name):
+                env[name] = environ[name]
+        return env
+
+
+    def _valid_token(token):
+        return (
+            isinstance(token, str)
+            and 0 < len(token) <= MAX_TOKEN
+            and all(32 < ord(char) < 127 for char in token)
+        )
+
+
+    class Seat:
+        def __init__(self, number, user_id):
+            self.number = number
+            self.user_id = user_id
+            self.display = []
+            self.executor = None
+            self.watcher = None
+            self.closing = None
+            self.lock = asyncio.Lock()
+
+
+    class Supervisor:
+        ready_timeout = 10
+        stop_grace = 7
+        kill_grace = 2
+
+        def __init__(self, host, environ):
+            server_url = environ.get("SERVER_URL", "")
+            url = urlsplit(server_url)
+            if url.scheme not in ("http", "https") or not url.hostname:
+                raise ValueError("SERVER_URL에 HTTP 또는 HTTPS 중계 주소가 필요합니다.")
+            raw_max = environ.get("WORKSPACE_MAX_SEATS") or "5"
+            if not raw_max.isdigit() or not 1 <= int(raw_max) <= 20:
+                raise ValueError("WORKSPACE_MAX_SEATS는 1에서 20 사이의 정수여야 합니다.")
+            self.host = host
+            self.environ = dict(environ)
+            self.max_seats = int(raw_max)
+            token = environ.get("WORKSPACE_PROVISION_TOKEN") or ""
+            self.provision_token = token.encode() if token else None
+            self.seats = {}
+            self.lock = asyncio.Lock()
+            self.requests = set()
+            self.stopping = False
+
+        def authorized(self, headers):
+            values = headers.get("x-provision-token", [])
+            if self.provision_token is None or len(values) != 1:
+                return False
+            return hmac.compare_digest(values[0].encode("latin-1"), self.provision_token)
+
+        def find(self, user_id):
+            return next((seat for seat in self.seats.values() if seat.user_id == user_id), None)
+
+        async def handle(self, method, target, headers, body):
+            path = target.split("?", 1)[0]
+            if path == "/healthz":
+                if method != "GET":
+                    return 405, {"detail": "method_not_allowed"}
+                return 200, {"seats": len(self.seats)}
+            if path != "/seats" and not path.startswith("/seats/"):
+                return 404, {"detail": "not_found"}
+            if not self.authorized(headers):
+                return 401, {"detail": "provision_token_required"}
+            if path == "/seats":
+                if method == "GET":
+                    return 200, {"seats": [
+                        {
+                            "seat": seat.number,
+                            "user_id": seat.user_id,
+                            "running": seat.executor is not None and seat.executor.returncode is None,
+                        }
+                        for seat in sorted(self.seats.values(), key=lambda seat: seat.number)
+                    ]}
+                if method == "POST":
+                    return await self.provision(body)
+                return 405, {"detail": "method_not_allowed"}
+            if method != "DELETE":
+                return 405, {"detail": "method_not_allowed"}
+            return await self.delete(path.removeprefix("/seats/"))
+
+        async def provision(self, body):
+            try:
+                data = json.loads(body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return 400, {"detail": "bad_json"}
+            if not isinstance(data, dict):
+                return 400, {"detail": "bad_json"}
+            user_id = data.get("user_id")
+            if not isinstance(user_id, str) or not USER_ID.fullmatch(user_id):
+                return 400, {"detail": "bad_user_id"}
+            if not _valid_token(data.get("access_token")):
+                return 400, {"detail": "bad_access_token"}
+            token = data["access_token"]
+            while True:
+                async with self.lock:
+                    if self.stopping:
+                        return 503, {"detail": "shutting_down"}
+                    seat = self.find(user_id)
+                    fresh = seat is None
+                    if fresh:
+                        free = [number for number in range(1, self.max_seats + 1) if number not in self.seats]
+                        if not free:
+                            log(f"seat full user={user_id} max={self.max_seats}")
+                            return 503, {"detail": "workspace_full"}
+                        seat = Seat(free[0], user_id)
+                        self.seats[seat.number] = seat
+                if seat.closing is not None:
+                    await asyncio.shield(seat.closing)
+                    continue
+                async with seat.lock:
+                    if not fresh:
+                        await self.cancel_watcher(seat)
+                    if seat.closing is not None:
+                        continue
+                    try:
+                        await (self.start(seat, token) if fresh else self.replace(seat, token))
+                    except BaseException as exc:
+                        closing = self.close(seat)
+                        if not isinstance(exc, Exception):
+                            raise
+                        error = exc
+                    else:
+                        error = None
+                if error is not None:
+                    log(f"seat start_failed seat={seat.number} user={user_id} reason={type(error).__name__}: {error}")
+                    await asyncio.shield(closing)
+                    return 500, {"detail": "seat_start_failed"}
+                if fresh:
+                    log(f"seat created seat={seat.number} user={user_id}")
+                    return 201, {"seat": seat.number, "status": "created"}
+                log(f"seat replaced seat={seat.number} user={user_id}")
+                return 200, {"seat": seat.number, "status": "replaced"}
+
+        async def delete(self, user_id):
+            if not USER_ID.fullmatch(user_id):
+                return 400, {"detail": "bad_user_id"}
+            async with self.lock:
+                seat = self.find(user_id)
+                if seat is None:
+                    return 404, {"detail": "seat_not_found"}
+                closing = self.close(seat)
+            await asyncio.shield(closing)
+            log(f"seat deleted seat={seat.number} user={user_id}")
+            return 200, {"seat": seat.number, "status": "deleted"}
+
+        async def start(self, seat, token):
+            number = seat.number
+            await self.host.prepare(number, seat.user_id)
+            env = display_env(number, self.environ)
+            xvfb = await self.host.spawn(xvfb_argv(number), env, XDISPLAY)
+            seat.display.append(xvfb)
+            await self.wait_ready("display", xvfb, lambda: self.host.display_ready(number))
+            for argv in (openbox_argv(number), x11vnc_argv(number)):
+                seat.display.append(await self.host.spawn(argv, env, XDISPLAY))
+            await self.wait_ready("vnc", seat.display[-1], lambda: self.host.vnc_ready(number))
+            await self.start_executor(seat, token)
+
+        async def wait_ready(self, name, process, ready):
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.ready_timeout
+            while True:
+                if process.returncode is not None:
+                    raise SeatError(f"{name} exited code={process.returncode}")
+                if await ready():
+                    return
+                if loop.time() >= deadline:
+                    raise SeatError(f"{name} not ready within {self.ready_timeout}s")
+                await asyncio.sleep(0.1)
+
+        async def start_executor(self, seat, token):
+            env = executor_env(seat.number, seat.user_id, token, self.environ)
+            seat.executor = await self.host.spawn([EXECUTOR], env, None)
+            seat.watcher = asyncio.create_task(self.watch(seat, seat.executor))
+
+        async def replace(self, seat, token):
+            await self.stop([seat.executor])
+            if seat.executor.returncode is None:
+                raise SeatError("old executor did not exit")
+            if any(process.returncode is not None for process in seat.display):
+                await self.dismantle(seat)
+                seat.display, seat.executor = [], None
+                await self.start(seat, token)
+                return
+            await self.start_executor(seat, token)
+
+        async def watch(self, seat, executor):
+            waits = [asyncio.ensure_future(process.wait()) for process in (*seat.display, executor)]
+            try:
+                await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for wait in waits:
+                    wait.cancel()
+            if self.seats.get(seat.number) is not seat or seat.executor is not executor or seat.closing is not None:
+                return
+            which = "executor" if executor.returncode is not None else "display"
+            log(f"seat exited seat={seat.number} user={seat.user_id} process={which}")
+            await self.teardown(seat)
+
+        async def cancel_watcher(self, seat):
+            watcher, seat.watcher = seat.watcher, None
+            if watcher is not None and watcher is not asyncio.current_task():
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+
+        async def stop(self, processes):
+            alive = [process for process in processes if process is not None and process.returncode is None]
+            for process in alive:
+                with suppress(ProcessLookupError):
+                    process.terminate()
+            alive = await _wait_all(alive, self.stop_grace)
+            for process in alive:
+                with suppress(ProcessLookupError):
+                    process.kill()
+            await _wait_all(alive, self.kill_grace)
+
+        def close(self, seat):
+            if seat.closing is None:
+                seat.closing = asyncio.ensure_future(self._teardown(seat))
+            return seat.closing
+
+        async def teardown(self, seat):
+            await asyncio.shield(self.close(seat))
+
+        async def _teardown(self, seat):
+            try:
+                async with seat.lock:
+                    await self.dismantle(seat)
+            finally:
+                if self.seats.get(seat.number) is seat:
+                    del self.seats[seat.number]
+
+        async def dismantle(self, seat):
+            await self.cancel_watcher(seat)
+            await self.stop([seat.executor, *seat.display])
+            try:
+                await self.host.release(seat.number, seat.user_id)
+            except (SeatError, OSError) as exc:
+                log(f"seat release_failed seat={seat.number} reason={type(exc).__name__}")
+
+        async def shutdown(self):
+            self.stopping = True
+            requests = tuple(self.requests)
+            for request in requests:
+                request.cancel()
+            await asyncio.gather(*requests, return_exceptions=True)
+            await asyncio.gather(
+                *(self.teardown(seat) for seat in tuple(self.seats.values())), return_exceptions=True,
+            )
+
+
+    async def _wait_all(processes, timeout):
+        if not processes:
+            return []
+        waits = [asyncio.ensure_future(process.wait()) for process in processes]
+        await asyncio.wait(waits, timeout=timeout)
+        for wait in waits:
+            wait.cancel()
+        return [process for process in processes if process.returncode is None]
+
+
+    class Host:
+        async def run(self, argv, *, user=None, env=None, data=None, quiet=False, timeout=10):
+            output = asyncio.subprocess.DEVNULL if quiet else None
+            process = await asyncio.create_subprocess_exec(
+                *argv, env=env or {"PATH": DEFAULT_PATH, "LANG": "C.UTF-8"},
+                stdin=asyncio.subprocess.DEVNULL if data is None else asyncio.subprocess.PIPE,
+                stdout=output, stderr=output, **_identity(user),
+            )
+            try:
+                await asyncio.wait_for(process.communicate(data), timeout)
+            except TimeoutError:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+                raise SeatError(f"{argv[0]} timed out") from None
+            return process.returncode
+
+        async def check(self, argv, **options):
+            if await self.run(argv, **options) != 0:
+                raise SeatError(f"{argv[0]} failed")
+
+        async def startup(self):
+            RUN_DIR.mkdir(mode=0o755, parents=True, exist_ok=True)
+            HOME_DIR.mkdir(mode=0o711, parents=True, exist_ok=True)
+            os.chown(HOME_DIR, 0, 0)
+            HOME_DIR.chmod(0o711)
+            for home in HOME_DIR.iterdir():
+                if USER_ID.fullmatch(home.name) and home.is_dir() and not home.is_symlink():
+                    _park(home)
+
+        async def prepare(self, number, user_id):
+            name, uid, home = seat_user(number), 2000 + number, HOME_DIR / user_id
+            await self.kill_users(number)
+            try:
+                grp.getgrnam(name)
+            except KeyError:
+                await self.check(["groupadd", "--gid", str(uid), name])
+            try:
+                if pwd.getpwnam(name).pw_dir != str(home):
+                    await self.check(["usermod", "--home", str(home), name])
+            except KeyError:
+                await self.check([
+                    "useradd", "--uid", str(uid), "--gid", name, "--no-create-home",
+                    "--home-dir", str(home), "--shell", "/bin/bash", name,
+                ])
+            try:
+                pwd.getpwnam(browse_user(number))
+            except KeyError:
+                await self.check([
+                    "useradd", "--uid", str(3000 + number), "--gid", name, "--no-create-home",
+                    "--home-dir", "/nonexistent", "--shell", "/usr/sbin/nologin", browse_user(number),
+                ])
+            if home.is_symlink():
+                raise SeatError("home is a symlink")
+            home.mkdir(mode=0o700, exist_ok=True)
+            for root, directories, files in os.walk(home):
+                for entry in (*directories, *files):
+                    os.lchown(os.path.join(root, entry), uid, uid)
+            os.chown(home, uid, uid)
+            home.chmod(0o700)
+            profile = home / ".config" / "chromium"
+            await self.run(
+                ["rm", "-f", "--", *(str(profile / item) for item in ("SingletonCookie", "SingletonLock", "SingletonSocket"))],
+                user=name, quiet=True,
+            )
+            run = RUN_DIR / str(number)
+            shutil.rmtree(run, ignore_errors=True)
+            _clear_display(number)
+            run.mkdir(mode=0o755)
+            run.chmod(0o755)
+            xdisplay = pwd.getpwnam(XDISPLAY).pw_uid
+            _make_dir(seat_tmp(number), uid, uid, 0o700)
+            _make_dir(vnc_socket(number).parent, xdisplay, xdisplay, 0o700)
+            cookie = xauthority(number)
+            command = f"add :{number} . {secrets.token_hex(16)}\n".encode()
+            await self.check(["xauth", "-q", "-f", str(cookie), "source", "-"], data=command, quiet=True)
+            os.chown(cookie, xdisplay, uid)
+            cookie.chmod(0o640)
+
+        async def release(self, number, user_id):
+            await self.kill_users(number)
+            home = HOME_DIR / user_id
+            if home.is_dir() and not home.is_symlink():
+                _park(home)
+            shutil.rmtree(RUN_DIR / str(number), ignore_errors=True)
+            _clear_display(number)
+            await self.run([
+                "find", *SHARED_TMP, "-xdev", "-mindepth", "1",
+                "(", "-user", str(2000 + number), "-o", "-user", str(3000 + number), ")", "-delete",
+            ], quiet=True)
+
+        async def kill_users(self, number):
+            await self.run(["pkill", "-KILL", "-u", f"{2000 + number},{3000 + number}"], quiet=True)
+
+        async def spawn(self, argv, env, user):
+            return await asyncio.create_subprocess_exec(
+                *argv, env=env, stdin=asyncio.subprocess.DEVNULL, start_new_session=True, **_identity(user),
+            )
+
+        async def vnc_ready(self, number):
+            return vnc_socket(number).is_socket()
+
+        async def display_ready(self, number):
+            env = {"PATH": DEFAULT_PATH, "XAUTHORITY": str(xauthority(number))}
+            try:
+                return await self.run(["xdpyinfo", "-display", f":{number}"], env=env, quiet=True, timeout=2) == 0
+            except SeatError:
+                return False
+
+
+    def _identity(user):
+        if user is None:
+            return {}
+        account = pwd.getpwnam(user)
+        return {"user": account.pw_uid, "group": account.pw_gid, "extra_groups": []}
+
+
+    def _park(home):
+        os.lchown(home, 0, 0)
+        home.chmod(0o700)
+
+
+    def _make_dir(path, uid, gid, mode):
+        path.mkdir(mode=mode)
+        os.chown(path, uid, gid)
+        path.chmod(mode)
+
+
+    def _clear_display(number):
+        for path in (Path(f"/tmp/.X{number}-lock"), Path(f"/tmp/.X11-unix/X{number}")):
+            path.unlink(missing_ok=True)
+
+
+    def _response(status, payload):
+        body = json.dumps(payload).encode()
+        head = (
+            f"HTTP/1.1 {status} {HTTPStatus(status).phrase}\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+        )
+        return head.encode("latin-1") + body
+
+
+    async def _read_request(reader):
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
+        lines = head.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
+            return None
+        headers = {}
+        for line in lines[1:]:
+            if not line:
+                continue
+            name, separator, value = line.partition(":")
+            if not separator:
+                return None
+            headers.setdefault(name.strip().lower(), []).append(value.strip())
+        if "transfer-encoding" in headers:
+            return None
+        lengths = headers.get("content-length", ["0"])
+        if len(lengths) != 1 or not lengths[0].isdigit() or int(lengths[0]) > MAX_BODY:
+            return None
+        body = await asyncio.wait_for(reader.readexactly(int(lengths[0])), 10)
+        return parts[0], parts[1], headers, body
+
+
+    async def start_http(supervisor, host, port):
+        async def on_client(reader, writer):
+            task = asyncio.current_task()
+            supervisor.requests.add(task)
+            try:
+                try:
+                    request = await _read_request(reader)
+                except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, TimeoutError, ConnectionError):
+                    request = None
+                if request is None:
+                    status, payload = 400, {"detail": "bad_request"}
+                else:
+                    try:
+                        status, payload = await supervisor.handle(*request)
+                    except OSError as exc:
+                        log(f"request error type={type(exc).__name__}")
+                        status, payload = 500, {"detail": "internal_error"}
+                writer.write(_response(status, payload))
+                with suppress(ConnectionError):
+                    await writer.drain()
+            finally:
+                supervisor.requests.discard(task)
+                writer.close()
+
+        return await asyncio.start_server(on_client, host, port, limit=MAX_HEAD)
+
+
+    async def serve(supervisor, stop, host="0.0.0.0", port=PORT):
+        server = await start_http(supervisor, host, port)
+        log(f"listening port={port} max_seats={supervisor.max_seats}")
+        await stop.wait()
+        log("sigterm")
+        server.close()
+        await supervisor.shutdown()
+        log("exit")
+
+
+    async def _main(supervisor):
+        stop = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        for number in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(number, stop.set)
+        await supervisor.host.startup()
+        await serve(supervisor, stop)
+
+
+    def main():
+        try:
+            supervisor = Supervisor(Host(), os.environ)
+        except ValueError as exc:
+            log(f"config error {exc}")
+            return 2
+        if supervisor.provision_token is None:
+            log("WORKSPACE_PROVISION_TOKEN unset; every seat request is rejected")
+        asyncio.run(_main(supervisor))
+        return 0
+
+
+    if __name__ == "__main__":
+        raise SystemExit(main())
+  terminal.py: |
+    """Interactive workspace terminal using the same restricted seat identity as shellrun."""
+    import asyncio
+    import errno
+    import os
+    import signal
+    import struct
+    import termios
+    from contextlib import suppress
+    from fcntl import ioctl
+    from pathlib import Path
+
+    from shellrun import seat_process
+
+
+    def _resize(fd, cols, rows):
+        ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+
+    async def _ready(fd, *, writing=False):
+        loop = asyncio.get_running_loop()
+        ready = loop.create_future()
+        add = loop.add_writer if writing else loop.add_reader
+        remove = loop.remove_writer if writing else loop.remove_reader
+
+        def wake():
+            if not ready.done():
+                ready.set_result(None)
+
+        add(fd, wake)
+        try:
+            await ready
+        finally:
+            remove(fd)
+
+
+    async def _forward(ws, master):
+        async def output():
+            while True:
+                await _ready(master)
+                try:
+                    data = os.read(master, 16_384)
+                except BlockingIOError:
+                    continue
+                except OSError as exc:
+                    if exc.errno == errno.EIO:  # Linux PTY slave closed.
+                        return
+                    raise
+                if not data:
+                    return
+                await ws.send(data)
+
+        async def input_frames():
+            async for frame in ws:
+                if isinstance(frame, bytes) and len(frame) <= 16_384:
+                    data = memoryview(frame)
+                    while data:
+                        await _ready(master, writing=True)
+                        try:
+                            data = data[os.write(master, data):]
+                        except BlockingIOError:
+                            continue
+                elif isinstance(frame, str) and len(frame) <= 7:
+                    size = frame.split(" ")
+                    if len(size) != 2 or not all(v.isascii() and v.isdigit() and 1 <= int(v) <= 500 for v in size):
+                        return
+                    _resize(master, *map(int, size))
+                else:
+                    return
+
+        directions = [asyncio.create_task(output()), asyncio.create_task(input_frames())]
+        try:
+            finished, _ = await asyncio.wait(directions, return_when=asyncio.FIRST_COMPLETED)
+            for task in finished:
+                task.result()
+        finally:
+            for task in directions:
+                task.cancel()
+            await asyncio.gather(*directions, return_exceptions=True)
+
+
+    def _signal_jobs(session, uid, sig):
+        # Bash uses a separate process group for each job in its session.
+        for path in Path("/proc").iterdir():
+            if not path.name.isdigit():
+                continue
+            pid = int(path.name)
+            try:
+                if path.stat().st_uid != uid or os.getsid(pid) != session:
+                    continue
+                fd = os.pidfd_open(pid)
+                try:
+                    if path.stat().st_uid == uid and os.getsid(pid) == session:
+                        signal.pidfd_send_signal(fd, sig)
+                finally:
+                    os.close(fd)
+            except (ProcessLookupError, FileNotFoundError):
+                continue
+
+
+    async def _hangup(process, uid):
+        try:
+            _signal_jobs(process.pid, uid, signal.SIGHUP)
+        finally:
+            # Always reap the shell, including when /proc or pidfd_open fails.
+            try:
+                if process.returncode is None:
+                    with suppress(ProcessLookupError):
+                        process.send_signal(signal.SIGHUP)
+                try:
+                    await asyncio.wait_for(process.wait(), 1)
+                except TimeoutError:
+                    with suppress(ProcessLookupError):
+                        process.kill()
+                    await process.wait()
+            finally:
+                # Include jobs that appeared during the shell's HUP grace.
+                _signal_jobs(process.pid, uid, signal.SIGKILL)
+
+
+    async def serve_pty(ws):
+        seat = os.environ.get("SEAT_USER")
+        if not seat or os.environ.get("EXECUTOR_TARGET") != "workspace":
+            return
+        try:
+            options = seat_process(seat)
+        except KeyError:
+            return
+        if options["user"] == 0:
+            return
+        options["env"]["TERM"] = "xterm-256color"
+        master, slave = os.openpty()
+        process = None
+        try:
+            try:
+                os.set_blocking(master, False)
+                _resize(slave, 80, 24)
+                # Linux util-linux establishes this seat's own controlling terminal.
+                launch = asyncio.create_task(asyncio.create_subprocess_exec(
+                    "/usr/bin/setsid", "--ctty", "/bin/bash", "-i",
+                    stdin=slave, stdout=slave, stderr=slave, **options,
+                ))
+                try:
+                    process = await asyncio.shield(launch)
+                except asyncio.CancelledError:
+                    process = await launch
+                    raise
+            finally:
+                os.close(slave)
+            await ws.send("ready")
+            await _forward(ws, master)
+        finally:
+            os.close(master)
+            if process is not None:
+                cleanup = asyncio.create_task(_hangup(process, options["user"]))
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError:
+                    await cleanup
+                    raise
+kind: ConfigMap
+immutable: true
+metadata:
+  name: workspace-terminal-9b9eabb
+  namespace: psh-14
