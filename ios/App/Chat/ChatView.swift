@@ -103,6 +103,12 @@ struct ChatView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                NaviAvatar(state: store.navi.state.rawValue)
+                    .frame(width: 216, height: 132)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+            }
             .safeAreaBar(edge: .bottom) {
                 VStack(spacing: 0) {
                     ComposerBar(store: store, listening: model.listening)
@@ -110,10 +116,6 @@ struct ChatView: View {
                 }
             }
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    NaviAvatar(state: store.navi.state.rawValue)
-                        .frame(width: 72, height: 44)
-                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: onMenu) { Label("메뉴", systemImage: "line.3.horizontal") }
                         .accessibilityIdentifier("chat.menu")

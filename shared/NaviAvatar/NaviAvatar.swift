@@ -1,23 +1,49 @@
 import SwiftUI
 import WebKit
 
+private struct AvatarPlayback: Equatable {
+    let state: String
+    let visible: Bool
+    let reduceMotion: Bool
+}
+
 /// A local, noninteractive 3D status indicator shared by the chat clients.
 struct NaviAvatar: View {
     let state: String
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var ready = false
+    @StateObject private var renderer = AvatarRenderer()
 
     var body: some View {
+        let playback = AvatarPlayback(state: state, visible: phase == .active, reduceMotion: reduceMotion)
         ZStack {
-            AvatarCanvas(state: state, active: phase == .active, reduceMotion: reduceMotion, ready: $ready)
-                .opacity(ready ? 1 : 0)
-            if !ready { CharacterBadge(placement: .row) }
+            GeometryReader { geometry in
+                Rectangle().fill(.ultraThinMaterial).mask {
+                    RadialGradient(
+                        stops: [.init(color: .black, location: 0.30), .init(color: .clear, location: 1)],
+                        center: .center, startRadius: 0,
+                        endRadius: min(geometry.size.width / 1.15, geometry.size.height) * 0.48)
+                    .scaleEffect(x: 1.15, y: 1)
+                }
+                .opacity(0.65)
+            }
+            WebView(renderer.page)
+                .webViewContentBackground(.hidden)
+                .opacity(renderer.ready ? 1 : 0)
+            if !renderer.ready {
+                #if os(iOS)
+                CharacterBadge(placement: .hero)
+                #else
+                CharacterBadge(placement: .row)
+                #endif
+            }
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("나비, \(Self.labels[state] ?? "기본 대기")")
         .accessibilityIdentifier("chat.naviAvatar")
+        .task { await renderer.run() }
+        .onChange(of: playback, initial: true) { _, value in renderer.update(value) }
     }
 
     private static let labels = [
@@ -27,98 +53,77 @@ struct NaviAvatar: View {
     ]
 }
 
-#if os(macOS)
-private typealias NativeView = NSViewRepresentable
-#else
-private typealias NativeView = UIViewRepresentable
-#endif
-
 @MainActor
-private struct AvatarCanvas: NativeView {
-    let state: String
-    let active: Bool
-    let reduceMotion: Bool
-    @Binding var ready: Bool
+private final class AvatarRenderer: ObservableObject {
+    @Published private(set) var ready = false
+    let page: WebPage
+    private var desired = AvatarPlayback(state: "idle", visible: false, reduceMotion: false)
+    private var loading = false
 
-    func makeCoordinator() -> Coordinator { Coordinator(ready: $ready) }
-
-    private func makeWebView(_ context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.navigationDelegate = context.coordinator
-        view.underPageBackgroundColor = .clear
-        #if os(iOS)
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.scrollView.isScrollEnabled = false
-        view.scrollView.backgroundColor = .clear
-        #endif
-        if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "NaviAvatarAssets") {
-            view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        }
-        return view
-    }
-
-    #if os(macOS)
-    func makeNSView(context: Context) -> WKWebView { makeWebView(context) }
-    func updateNSView(_ view: WKWebView, context: Context) {
-        context.coordinator.update(view, state, active, reduceMotion)
-    }
-    #else
-    func makeUIView(context: Context) -> WKWebView { makeWebView(context) }
-    func updateUIView(_ view: WKWebView, context: Context) {
-        context.coordinator.update(view, state, active, reduceMotion)
-    }
-    #endif
-
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        struct Playback: Equatable {
-            var state = "idle"
-            var active = false
-            var reduceMotion = false
-        }
-        private let ready: Binding<Bool>
-        private var desired = Playback()
-        private var sent: Playback?
-        private var documentLoaded = false
-
-        init(ready: Binding<Bool>) { self.ready = ready }
-
-        func update(_ view: WKWebView, _ state: String, _ active: Bool, _ reduceMotion: Bool) {
-            desired = Playback(state: state, active: active, reduceMotion: reduceMotion)
-            apply(to: view)
-        }
-
-        private func apply(to view: WKWebView) {
-            guard documentLoaded, sent != desired else { return }
-            sent = desired
-            view.callAsyncJavaScript(
-                "window.naviAvatar.configure(state, active, reduceMotion)",
-                arguments: ["state": desired.state, "active": desired.active, "reduceMotion": desired.reduceMotion],
-                in: nil, in: .page, completionHandler: nil
-            )
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard let url = Bundle.main.url(forResource: "navi-agent", withExtension: "glb", subdirectory: "NaviAvatarAssets"),
-                  let model = try? Data(contentsOf: url, options: .mappedIfSafe) else { return }
-            documentLoaded = true
-            apply(to: webView)
-            webView.callAsyncJavaScript(
-                "return await window.naviAvatar.load(model)",
-                arguments: ["model": model.base64EncodedString()],
-                in: nil, in: .page
-            ) { [weak self] result in
-                if case .success = result { self?.ready.wrappedValue = true }
+    init() {
+        var config = WebPage.Configuration()
+        config.websiteDataStore = .nonPersistent()
+        for name in ["three-r180.min", "avatar"] {
+            if let url = Self.asset(name, "js"), let source = try? String(contentsOf: url, encoding: .utf8) {
+                config.userContentController.addUserScript(
+                    WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .page))
             }
         }
+        page = WebPage(configuration: config)
+    }
 
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            ready.wrappedValue = false
-            documentLoaded = false
-            sent = nil
-            webView.reload()
+    private static func asset(_ name: String, _ ext: String) -> URL? {
+        Bundle.main.url(forResource: name, withExtension: ext, subdirectory: "NaviAvatarAssets")
+    }
+
+    func run() async {
+        await load()
+        while !Task.isCancelled {
+            do {
+                for try await _ in page.navigations {}
+                return
+            } catch WebPage.NavigationError.webContentProcessTerminated {
+                ready = false
+                if desired.visible { await load() }
+            } catch { return }
+        }
+    }
+
+    private func load() async {
+        guard !loading, !ready, let html = Self.asset("index", "html"), let glb = Self.asset("navi-agent", "glb") else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let source = try String(contentsOf: html, encoding: .utf8)
+            for try await event in page.load(html: source) {
+                guard !Task.isCancelled else { return }
+                if case .finished = event { break }
+            }
+            let model = try Data(contentsOf: glb, options: .mappedIfSafe)
+            _ = try await page.callJavaScript("return await window.naviAvatar.load(model)",
+                                              arguments: ["model": model.base64EncodedString()], contentWorld: .page)
+            ready = true
+            await apply()
+        } catch { ready = false }
+    }
+
+    func update(_ value: AvatarPlayback) {
+        desired = value
+        if ready {
+            Task { await apply() }
+        } else if value.visible {
+            Task { await load() }
+        }
+    }
+
+    private func apply() async {
+        do {
+            _ = try await page.callJavaScript("window.naviAvatar.configure(state, active, reduceMotion)",
+                                              arguments: ["state": desired.state, "active": desired.visible,
+                                                          "reduceMotion": desired.reduceMotion], contentWorld: .page)
+        } catch {
+            ready = false
+            if desired.visible { await load() }
         }
     }
 }
