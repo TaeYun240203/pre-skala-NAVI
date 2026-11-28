@@ -30,7 +30,6 @@ enum ShotState: String {
     case panelTerminalConnected = "panel-terminal-connected"
     case panelTerminalScrolled = "panel-terminal-scrolled"
     case settings
-    case settingsProactive = "settings-proactive"
     case profile
     case profileFailed = "profile-failed"
     case vaultNotconfigured = "vault-notconfigured"
@@ -64,7 +63,6 @@ enum ShotState: String {
     var sidebarPath: [SidebarPage] {
         switch self {
         case .settings: return [.settings]
-        case .settingsProactive: return [.settings, .proactive]
         case .profile, .profileFailed: return [.profile]
         case .vaultNotconfigured, .vaultLoading, .vaultEmpty, .vaultFailed, .vaultList, .vaultDeleteConfirm,
              .vaultAddLogin, .vaultAddCard, .vaultAddSaving, .vaultAddFailed, .vaultAddReplace:
@@ -193,7 +191,7 @@ enum ShotFixture {
     static var user: User {
         decode(User.self, """
         {"user_id":"u_1","name":"민지","email":"minji@example.com","picture":null,"plan":"free",
-         "profile":{"age":24,"phone":"010-1234-5678","income":null}}
+         "profile":{"age":24,"phone":"010-1234-5678","occupation":null}}
         """)
     }
 

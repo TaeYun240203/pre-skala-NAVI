@@ -3,19 +3,18 @@ import SwiftUI
 @MainActor
 struct ComposerBar: View {
     let store: ChatStore
-    let listening: ListeningController
+    let focused: FocusState<Bool>.Binding
     @State private var draft = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             errorLine
             HStack(alignment: .bottom, spacing: Space.s) {
-                MessageField(text: $draft)
+                MessageField(text: $draft, focused: focused)
                 SendButton(disabled: draft.isEmpty, sending: store.isSending) {
                     if store.send(draft) { draft = "" }
                 }
             }
-            ListenControls(listening: listening)
         }
         .padding(.leading, Space.l)
         .padding(.trailing, Space.xs)
@@ -45,9 +44,11 @@ struct ComposerBar: View {
 @MainActor
 struct MessageField: View {
     @Binding var text: String
+    let focused: FocusState<Bool>.Binding
 
     var body: some View {
         TextField("메시지", text: $text, axis: .vertical)
+            .focused(focused)
             .lineLimit(1...5)
             .textFieldStyle(.plain)
             .font(.body)

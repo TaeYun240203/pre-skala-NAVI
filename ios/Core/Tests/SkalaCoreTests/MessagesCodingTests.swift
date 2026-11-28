@@ -51,7 +51,7 @@ final class MessagesCodingTests: XCTestCase {
     }
 
     func testK15UnknownAndInvalidSocketFrames() {
-        for frame in [#"{"type":"transcript"}"#, #"{"last_id":1}"#, "not JSON"] {
+        for frame in [#"{"type":"transcript","text":"회의 일정"}"#, #"{"last_id":1}"#, "not JSON"] {
             XCTAssertEqual(AOMIncoming.parse(frame), .other)
             XCTAssertEqual(ChatSocketIncoming.parse(frame), .other)
         }
@@ -77,13 +77,13 @@ final class MessagesCodingTests: XCTestCase {
     func testK26SendOmitsReplyAndProfileWritesNulls() throws {
         let typed = try encode(SendMessageBody(text: "안녕하세요", clientId: "test"))
         let reply = try encode(SendMessageBody(text: "네", clientId: "test", replyTo: 129))
-        let patch = try encode(ProfilePatch(age: 25, phone: nil, income: nil))
+        let patch = try encode(ProfilePatch(age: 25, phone: nil, occupation: nil))
         XCTAssertEqual(Set(typed.keys), ["text", "client_id"])
         XCTAssertEqual(reply["reply_to"] as? Int, 129)
-        XCTAssertEqual(Set(patch.keys), ["age", "phone", "income"])
+        XCTAssertEqual(Set(patch.keys), ["age", "phone", "occupation"])
         XCTAssertEqual(patch["age"] as? Int, 25)
         XCTAssertTrue(patch["phone"] is NSNull)
-        XCTAssertTrue(patch["income"] is NSNull)
+        XCTAssertTrue(patch["occupation"] is NSNull)
     }
 
     func testK27LocationOptionalKeys() throws {
@@ -96,16 +96,17 @@ final class MessagesCodingTests: XCTestCase {
 
     func testK28LoginIntegrationsAndSchedules() throws {
         let login = try decode(LoginResponse.self, """
-        {"access_token":"demo","expires_at":"\(time)","user":{"user_id":"u_1","name":"시연 사용자","email":"demo@example.com","picture":null,"plan":"free","profile":{"age":null,"phone":null,"income":null}}}
+        {"access_token":"demo","expires_at":"\(time)","user":{"user_id":"u_1","name":"시연 사용자","email":"demo@example.com","picture":null,"plan":"free","profile":{"age":null,"phone":null,"occupation":"디자이너"}}}
         """)
         XCTAssertEqual(login.accessToken, "demo")
+        XCTAssertNil(login.isNewUser)
         XCTAssertEqual(login.expiresAt, time)
         XCTAssertEqual(login.user.userId, "u_1")
         XCTAssertEqual(login.user.name, "시연 사용자")
         let profile = try XCTUnwrap(login.user.profile)
         XCTAssertNil(profile.age)
         XCTAssertNil(profile.phone)
-        XCTAssertNil(profile.income)
+        XCTAssertEqual(profile.occupation, "디자이너")
 
         let integrations = try decode(IntegrationsResponse.self,
             #"{"google":{"connected":true,"email":"demo@example.com","services":["calendar","gmail"]}}"#)
@@ -122,6 +123,22 @@ final class MessagesCodingTests: XCTestCase {
         XCTAssertEqual(schedules[1].repeat, "daily")
         XCTAssertFalse(schedules[1].enabled)
         XCTAssertNil(schedules[1].nextAt)
+    }
+
+    func testNewAccountSignalAndNationalityMessage() throws {
+        for isNewUser in [true, false] {
+            let login = try decode(LoginResponse.self, """
+            {"access_token":"demo","expires_at":"\(time)","is_new_user":\(isNewUser),"user":{"user_id":"u_1","name":"민지"}}
+            """)
+            XCTAssertEqual(login.isNewUser, isNewUser)
+        }
+        let answer = try XCTUnwrap(SendMessageBody.nationalityAnswer(" 대한민국 "))
+        XCTAssertEqual(answer.text, "유저는 대한민국 국적입니다.")
+        XCTAssertNotNil(UUID(uuidString: answer.clientId))
+        XCTAssertEqual(SendMessageBody.nationalityAnswer("캐나다")?.clientId, answer.clientId)
+        XCTAssertNil(SendMessageBody.nationalityAnswer(" \n "))
+        XCTAssertNil(SendMessageBody.nationalityAnswer("대한민국\n캐나다"))
+        XCTAssertNil(SendMessageBody.nationalityAnswer(String(repeating: "가", count: 81)))
     }
 
     func testSlackIntegrationAndCallback() throws {

@@ -12,7 +12,7 @@ struct MessageRow: View {
 
     var body: some View {
         VStack(alignment: fromUser ? .trailing : .leading, spacing: Space.s) {
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: Space.xs) {
                 if fromUser { Spacer(minLength: Space.xxl) }
                 MessageBubble(text: message.text, fromUser: fromUser)
                 if !fromUser { Spacer(minLength: Space.xxl) }

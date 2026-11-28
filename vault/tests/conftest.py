@@ -77,7 +77,7 @@ def backend():
                         "email": f"{user_id}@example.test",
                         "picture": None,
                         "plan": "free",
-                        "profile": {"age": None, "phone": None, "income": None},
+                        "profile": {"age": None, "phone": None, "occupation": None},
                     },
                 )
         return httpx.Response(401, json={"detail": "unauthorized"})

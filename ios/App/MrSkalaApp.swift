@@ -24,10 +24,20 @@ struct MrSkalaApp: App {
                 }
             }
             .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
-            .task(id: model.login.isSignedIn) {
+            .sheet(isPresented: Binding(
+                get: { ShotState.current == nil && model.login.needsNationality },
+                set: { _ in }
+            )) {
+                if let userId = model.login.userId {
+                    NationalityPrompt(store: model.chatStore) {
+                        model.login.completeNationalityPrompt(for: userId)
+                    }
+                }
+            }
+            .task(id: model.login.isSignedIn && !model.login.needsNationality) {
                 if ShotState.current == .liveIsland {
                     model.live.sceneBecameActive()
-                } else if ShotState.current == nil, model.login.isSignedIn {
+                } else if ShotState.current == nil, model.login.isSignedIn, !model.login.needsNationality {
                     await model.start()
                 }
             }

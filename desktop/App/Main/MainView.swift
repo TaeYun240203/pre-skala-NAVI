@@ -1,4 +1,3 @@
-import DeskCore
 import SwiftUI
 
 struct MainView: View {
@@ -19,7 +18,6 @@ struct MainView: View {
                     }
                 }
                 .navigationTitle("채팅")
-                .toolbar { panelToolbar }
             } else {
                 NavigationSplitView(columnVisibility: .constant(.all)) {
                     SidebarView(model: model)
@@ -27,11 +25,11 @@ struct MainView: View {
                         .toolbar(removing: .sidebarToggle)
                 } detail: {
                     ChatView(store: model.chat, executor: model.executor)
+                        .frame(minWidth: 320)
                         .navigationTitle("채팅")
-                        .toolbar { panelToolbar }
                         .inspector(isPresented: Binding(get: { model.panel.isOpen }, set: model.setPanelOpen)) {
                             RightPanelView(model: model)
-                                .inspectorColumnWidth(Size.macPanelWidth)
+                                .inspectorColumnWidth(min: 300, ideal: Size.macPanelWidth, max: 900)
                         }
                 }
             }
@@ -39,27 +37,6 @@ struct MainView: View {
         .sheet(item: $model.sheet) { item in
             SheetContent(item: item, model: model)
         }
-    }
-
-    @ToolbarContentBuilder
-    private var panelToolbar: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            Toggle(isOn: tabBinding(.terminal)) { Label("터미널", systemImage: Symbols.terminal) }
-                .toggleStyle(.button)
-                .accessibilityIdentifier("chat.terminal")
-        }
-        .sharedBackgroundVisibility(renderMode ? .hidden : .automatic)
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItem(placement: .primaryAction) {
-            Toggle(isOn: tabBinding(.screen)) { Label("워크스페이스 화면", systemImage: Symbols.display) }
-                .toggleStyle(.button)
-                .accessibilityIdentifier("chat.monitor")
-        }
-        .sharedBackgroundVisibility(renderMode ? .hidden : .automatic)
-    }
-
-    private func tabBinding(_ tab: PanelTab) -> Binding<Bool> {
-        Binding(get: { model.panel.isOpen && model.panel.tab == tab }, set: { _ in model.pressPanel(tab) })
     }
 }
 

@@ -11,6 +11,7 @@ final class LoginStore {
     private(set) var userId: String?
     private(set) var accessToken: String?
     private(set) var name: String?
+    private(set) var needsNationality = false
     let deviceId: String
     var backend: BackendAPI!
     var onSignedIn: (() -> Void)?
@@ -30,6 +31,9 @@ final class LoginStore {
             deviceId = id
             if ShotState.current == nil { defaults.set(id, forKey: "deviceId") }
         }
+        if let userId, isSignedIn {
+            needsNationality = defaults.bool(forKey: Self.nationalityKey(userId))
+        }
     }
 
     func signInDev(_ name: String) async throws {
@@ -47,6 +51,9 @@ final class LoginStore {
 
     private func finish(_ response: LoginResponse) throws {
         try Task.checkCancellation()
+        let key = Self.nationalityKey(response.user.userId)
+        if response.isNewUser == true { defaults.set(true, forKey: key) }
+        needsNationality = defaults.bool(forKey: key)
         userId = response.user.userId
         accessToken = response.accessToken
         self.name = response.user.name
@@ -56,11 +63,21 @@ final class LoginStore {
         onSignedIn?()
     }
 
+    func completeNationalityPrompt(for account: String) {
+        defaults.removeObject(forKey: Self.nationalityKey(account))
+        if userId == account { needsNationality = false }
+    }
+
+    private static func nationalityKey(_ userId: String) -> String {
+        "signupNationalityPending.\(userId)"
+    }
+
     func clear() {
         GIDSignIn.sharedInstance.signOut()
         userId = nil
         accessToken = nil
         name = nil
+        needsNationality = false
         for key in ["userId", "accessToken", "name"] {
             defaults.removeObject(forKey: key)
         }

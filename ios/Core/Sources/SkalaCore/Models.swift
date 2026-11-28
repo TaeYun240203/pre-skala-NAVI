@@ -65,12 +65,20 @@ public struct SendMessageBody: Codable {
         self.clientId = clientId
         self.replyTo = replyTo
     }
+
+    public static func nationalityAnswer(_ input: String) -> Self? {
+        let nationality = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !nationality.isEmpty, nationality.unicodeScalars.count <= 80,
+              nationality.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else { return nil }
+        return Self(text: "유저는 \(nationality) 국적입니다.", clientId: "13eb2756-c40f-4397-84cc-4758503d0d71")
+    }
 }
 
 public struct LoginResponse: Codable {
     public let accessToken: String
     public let expiresAt: String
     public let user: User
+    public let isNewUser: Bool?
 }
 
 public struct User: Codable {
@@ -85,25 +93,25 @@ public struct User: Codable {
 public struct Profile: Codable {
     public let age: Int?
     public let phone: String?
-    public let income: String?
+    public let occupation: String?
 }
 
 public struct ProfilePatch: Codable {
     public let age: Int?
     public let phone: String?
-    public let income: String?
+    public let occupation: String?
 
-    public init(age: Int?, phone: String?, income: String?) {
+    public init(age: Int?, phone: String?, occupation: String?) {
         self.age = age
         self.phone = phone
-        self.income = income
+        self.occupation = occupation
     }
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(age, forKey: .age)
         try values.encode(phone, forKey: .phone)
-        try values.encode(income, forKey: .income)
+        try values.encode(occupation, forKey: .occupation)
     }
 }
 

@@ -24,7 +24,7 @@ users = sa.Table(
     sa.Column("plan", sa.String, nullable=False, server_default="free"),
     sa.Column("age", sa.Integer),
     sa.Column("phone", sa.String),
-    sa.Column("income", sa.String),
+    sa.Column("occupation", sa.String),
     sa.Column(
         "created_at",
         sa.DateTime(timezone=True),
@@ -91,7 +91,7 @@ def public_account(row):
             field: row[field]
             for field in ("user_id", "name", "email", "plan", "picture")
         },
-        "profile": {field: row[field] for field in ("age", "phone", "income")},
+        "profile": {field: row[field] for field in ("age", "phone", "occupation")},
     }
 
 
@@ -126,7 +126,13 @@ class Store:
                     conn.execute(sa.schema.CreateSchema("account"))
             tables.create_all(conn)
             schema = None if self.local else "account"
-            columns = sa.inspect(conn).get_columns("slack_connections", schema=schema)
+            inspector = sa.inspect(conn)
+            columns = inspector.get_columns("users", schema=schema)
+            if not any(column["name"] == "occupation" for column in columns):
+                # Preserve any legacy income values without treating them as occupations.
+                table = "users" if self.local else "account.users"
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN occupation VARCHAR")
+            columns = inspector.get_columns("slack_connections", schema=schema)
             if not any(column["name"] == "connection_state" for column in columns):
                 table = (
                     "slack_connections" if self.local else "account.slack_connections"
@@ -138,17 +144,34 @@ class Store:
     def sign_in(self, name, subject=None, email=None, picture=None):
         fields = {"name": name, "email": email, "picture": picture}
         query = self.insert(users).values(google_sub=subject, **fields)
-        if subject:
-            query = query.on_conflict_do_update(
-                index_elements=[users.c.google_sub], set_=fields
-            )
         now = datetime.now(UTC)
         deadline = now + timedelta(days=7)
         secret = secrets.token_urlsafe(36)
         with self.engine.begin() as conn:
-            row = None
-            if not subject:
-                # 개발 로그인은 같은 이름이면 같은 유저로 들어간다. 구글 로그인 전에 기기끼리 대화를 잇는 시연용
+            if subject:
+                insert = query.on_conflict_do_nothing(index_elements=[users.c.google_sub])
+                row = conn.execute(insert.returning(users)).mappings().one_or_none()
+                is_new_user = row is not None
+                if row is None:
+                    row = (
+                        conn.execute(
+                            users.update()
+                            .where(users.c.google_sub == subject)
+                            .values(**fields)
+                            .returning(users)
+                        )
+                        .mappings()
+                        .one()
+                    )
+            else:
+                # 개발 계정 이름에 고유 제약이 없어 조회와 생성을 한 번에 하나씩 진행한다.
+                if self.local:
+                    conn.exec_driver_sql("BEGIN IMMEDIATE")
+                else:
+                    conn.execute(
+                        sa.text("SELECT pg_advisory_xact_lock(486171013, hashtext(:name))"),
+                        {"name": name},
+                    )
                 row = (
                     conn.execute(
                         sa.select(users)
@@ -159,8 +182,9 @@ class Store:
                     .mappings()
                     .first()
                 )
-            if row is None:
-                row = conn.execute(query.returning(users)).mappings().one()
+                is_new_user = row is None
+                if row is None:
+                    row = conn.execute(query.returning(users)).mappings().one()
             conn.execute(
                 sessions.delete().where(
                     sessions.c.owner == row["id"], sessions.c.deadline <= now
@@ -174,6 +198,7 @@ class Store:
         return {
             "user": public_account(row),
             "access_token": secret,
+            "is_new_user": is_new_user,
             "expires_at": deadline.isoformat(timespec="milliseconds"),
         }
 

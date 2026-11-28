@@ -10,10 +10,8 @@ struct IntegrationsView: View {
     @State private var confirmDisconnect = false
     @State private var changing = false
     @State private var error: String?
-    @State private var confirmSlackDisconnect = false
     @State private var google = GoogleAuth()
     @State private var computers: ComputerStatus?
-    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     init(model: AppModel, preview: PageLoad<IntegrationsResponse>? = nil) {
         self.model = model
@@ -33,13 +31,12 @@ struct IntegrationsView: View {
                 Section {
                     googleToggle("구글 캘린더", service: "calendar", google: response.google)
                     googleToggle("지메일", service: "gmail", google: response.google)
-                    slackRow(response.slack)
                 } header: {
                     Text("서비스")
                 } footer: {
                     Text(Self.canConnectGoogle
-                         ? "슬랙은 공개 채널만 읽어요. 구글은 구글로 로그인한 계정에서 켤 수 있어요."
-                         : "슬랙은 공개 채널만 읽어요. 구글 연결은 iPhone 앱에서 해요.")
+                         ? "구글은 구글로 로그인한 계정에서 켤 수 있어요."
+                         : "구글 연결은 iPhone 앱에서 해요.")
                 }
                 Section {
                     ComputerRow(name: "내 컴퓨터", link: model.executor.isConnected ? .connected : .disconnected,
@@ -69,85 +66,6 @@ struct IntegrationsView: View {
             Button("취소", role: .cancel) {}
         } message: {
             Text("구글 캘린더와 지메일 연결이 함께 끊겨요.")
-        }
-        .alert("슬랙 연결을 끊을까요?", isPresented: $confirmSlackDisconnect) {
-            Button("끊기", role: .destructive) { Task { await disconnectSlack() } }
-            Button("취소", role: .cancel) {}
-        } message: {
-            Text("NAVI가 슬랙 공개 채널을 더 읽지 않아요.")
-        }
-    }
-
-    @ViewBuilder
-    private func slackRow(_ slack: SlackIntegration?) -> some View {
-        HStack(spacing: Space.s) {
-            Text("슬랙")
-            Spacer(minLength: Space.s)
-            switch slack?.status {
-            case nil:
-                Text("연결할 수 없어요").font(.subheadline).foregroundStyle(.secondary)
-            case "connected":
-                Text(slack?.teamName ?? "연결됨").font(.subheadline).foregroundStyle(.secondary)
-                slackButton("끊기", identifier: "integrations.slack.disconnect") { confirmSlackDisconnect = true }
-            case "reconnect_required":
-                Text("다시 연결해야 해요").font(.subheadline).foregroundStyle(.secondary)
-                slackButton("다시 연결", identifier: "integrations.slack.connect") { Task { await connectSlack() } }
-                slackButton("끊기", identifier: "integrations.slack.disconnect") { confirmSlackDisconnect = true }
-            case "disconnect_pending":
-                Text("끊는 중").font(.subheadline).foregroundStyle(.secondary)
-                slackButton("다시 끊기", identifier: "integrations.slack.disconnect") { Task { await disconnectSlack() } }
-            default:
-                slackButton("연결", identifier: "integrations.slack.connect") { Task { await connectSlack() } }
-            }
-        }
-    }
-
-    private func slackButton(_ title: String, identifier: String, action: @escaping () -> Void) -> some View {
-        Button(title, action: action)
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(changing || preview != nil)
-            .accessibilityIdentifier(identifier)
-    }
-
-    private func connectSlack() async {
-        guard preview == nil, !changing else { return }
-        changing = true
-        defer { changing = false }
-        do {
-            let authorization = try await model.backend.authorizeSlack()
-            guard let url = URL(string: authorization.authorizationUrl) else {
-                error = "슬랙에 연결하지 못했어요. 다시 해 주세요"
-                return
-            }
-            let callback = try await webAuthenticationSession.authenticate(
-                using: url, callbackURLScheme: SlackCallback.scheme)
-            switch SlackCallback.parse(callback) {
-            case .consent(let consent):
-                page = .loaded(try await model.backend.connectSlack(consent))
-                error = nil
-            case .denied, .invalid:
-                error = "슬랙에 연결하지 못했어요"
-            }
-        } catch ASWebAuthenticationSessionError.canceledLogin {
-            return
-        } catch is CancellationError {
-            return
-        } catch {
-            self.error = (error as? HTTPError)?.errorDescription ?? "슬랙에 연결하지 못했어요. 다시 해 주세요"
-        }
-    }
-
-    private func disconnectSlack() async {
-        guard preview == nil, !changing else { return }
-        changing = true
-        defer { changing = false }
-        do {
-            page = .loaded(try await model.backend.disconnectSlack())
-            error = nil
-        } catch {
-            self.error = "슬랙 연결을 끊지 못했어요. 다시 해 주세요"
-            if let response = try? await model.backend.integrations() { page = .loaded(response) }
         }
     }
 

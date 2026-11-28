@@ -49,7 +49,7 @@ class SlackConsent(Payload):
 class EditProfile(Payload):
     age: int | None = Field(None, ge=0, le=150, strict=True)
     phone: str | None = Field(None, max_length=32)
-    income: str | None = Field(None, max_length=120)
+    occupation: str | None = Field(None, max_length=120)
 
 
 def create_app():

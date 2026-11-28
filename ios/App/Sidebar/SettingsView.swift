@@ -1,33 +1,14 @@
 import SwiftUI
 
 @MainActor
-private enum ProactiveLevel: String, CaseIterable {
-    case low, normal, high
-
-    var title: String {
-        switch self {
-        case .low: return "가끔"
-        case .normal: return "보통"
-        case .high: return "자주"
-        }
-    }
-}
-
-@MainActor
 struct SettingsView: View {
-    @AppStorage("settings.proactiveLevel") private var level = "normal"
     @AppStorage("launchMicOn") private var launchMic = true
     @AppStorage("launchLocationOn") private var launchLocation = true
-
-    init(model: AppModel) {}
+    @AppStorage("settings.quietStart") private var quietStart = "23:00"
+    @AppStorage("settings.quietEnd") private var quietEnd = "07:00"
 
     var body: some View {
         Form {
-            Section {
-                NavigationLink(value: SidebarPage.proactive) {
-                    LabeledContent("선톡", value: (ProactiveLevel(rawValue: level) ?? .normal).title)
-                }
-            }
             Section {
                 Toggle("마이크 켜기", isOn: ShotState.current == nil ? $launchMic : .constant(launchMic))
                     .toggleStyle(.switch)
@@ -41,46 +22,6 @@ struct SettingsView: View {
                 Text("앱을 켤 때")
             } footer: {
                 Text("앱이 꺼져 있다가 켜질 때 이 설정대로 시작해요. 켜져 있는 동안에는 직접 바꾸기 전까지 그대로예요.")
-            }
-        }
-        .navigationTitle("설정")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-@MainActor
-struct ProactiveView: View {
-    @AppStorage("settings.proactiveLevel") private var storedLevel = "normal"
-    @AppStorage("settings.quietStart") private var quietStart = "23:00"
-    @AppStorage("settings.quietEnd") private var quietEnd = "07:00"
-
-    init(model: AppModel) {}
-
-    private var level: ProactiveLevel { ProactiveLevel(rawValue: storedLevel) ?? .normal }
-
-    var body: some View {
-        Form {
-            Section {
-                VStack(alignment: .leading, spacing: Space.s) {
-                    Text(level.title).font(.headline)
-                    Slider(value: slider, in: 0...2, step: 1) { Text("먼저 말 거는 정도") }
-                        .labelsHidden()
-                        .accessibilityValue(level.title)
-                        .accessibilityIdentifier("proactive.level")
-                    HStack {
-                        Text("가끔")
-                        Spacer(minLength: Space.s)
-                        Text("자주")
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                }
-                .padding(.vertical, Space.xs)
-            } header: {
-                Text("먼저 말 거는 정도")
-            } footer: {
-                Text("자주에 가까울수록 NAVI가 먼저 말을 거는 일이 많아져요.")
             }
             Section {
                 HStack(spacing: Space.s) {
@@ -100,17 +41,8 @@ struct ProactiveView: View {
                 Text("이 시간에는 먼저 말을 걸지 않아요.")
             }
         }
-        .navigationTitle("선톡")
+        .navigationTitle("설정")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var slider: Binding<Double> {
-        Binding {
-            Double(ProactiveLevel.allCases.firstIndex(of: level) ?? 1)
-        } set: { value in
-            guard ShotState.current == nil else { return }
-            storedLevel = ProactiveLevel.allCases[Int(value)].rawValue
-        }
     }
 
     private func time(_ storage: Binding<String>, fallback: Int) -> Binding<Date> {

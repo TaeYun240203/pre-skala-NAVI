@@ -98,6 +98,10 @@ final class AudioCapture {
         tap?.takePeaks() ?? []
     }
 
+    func meterBars() -> [Int] {
+        LiveCardRules.bars(from: tap?.recentPeaks() ?? [])
+    }
+
     private func interrupt(_ reason: StopReason) {
         guard tap != nil else { return }
         stopEngine()
@@ -124,6 +128,7 @@ private final class TapConverter: @unchecked Sendable {
     private let lock = NSLock()
     private var stopped = false
     private var peaks: [Int] = []
+    private var meterPeaks: [Int] = []
 
     init(converter: AVAudioConverter, format: AVAudioFormat, receive: @escaping @Sendable (Data) -> Void) {
         self.converter = converter
@@ -135,6 +140,7 @@ private final class TapConverter: @unchecked Sendable {
         lock.withLock {
             stopped = true
             peaks.removeAll()
+            meterPeaks.removeAll()
         }
     }
 
@@ -144,6 +150,10 @@ private final class TapConverter: @unchecked Sendable {
             peaks.removeAll()
             return values
         }
+    }
+
+    func recentPeaks() -> [Int] {
+        lock.withLock { meterPeaks }
     }
 
     func convert(_ input: AVAudioPCMBuffer) {
@@ -167,7 +177,10 @@ private final class TapConverter: @unchecked Sendable {
             guard status != .error, error == nil, output.frameLength > 0,
                   let samples = output.int16ChannelData?[0] else { return }
             let data = Data(bytes: samples, count: Int(output.frameLength) * MemoryLayout<Int16>.size)
-            peaks.append(LiveCardRules.peak(of: data))
+            let peak = LiveCardRules.peak(of: data)
+            peaks.append(peak)
+            meterPeaks.append(peak)
+            if meterPeaks.count > LiveCardRules.barCount { meterPeaks.removeFirst() }
             if peaks.count > LiveCardRules.maxPendingPeaks {
                 peaks.removeFirst(peaks.count - LiveCardRules.maxPendingPeaks)
             }

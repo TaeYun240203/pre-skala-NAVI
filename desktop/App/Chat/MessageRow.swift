@@ -12,7 +12,7 @@ struct MessageRow: View {
 
     var body: some View {
         VStack(alignment: isUser ? .trailing : .leading, spacing: Space.s) {
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: Space.xs) {
                 if isUser { Spacer(minLength: Space.xxl) }
                 Text(message.text)
                     .font(.body)

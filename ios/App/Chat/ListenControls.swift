@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 struct ListenControls: View {
     let listening: ListeningController
+    let capture: AudioCapture
     @State private var settingsPermission: String?
 
     private var micOn: Bool { listening.state == .listening && listening.micPermission == .granted }
@@ -11,29 +12,29 @@ struct ListenControls: View {
 
     var body: some View {
         if listening.state != .off || listening.micPermission == .denied {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: Space.s) {
-                    Toggle(isOn: micBinding.animation(.snappy)) {
-                        Label("마이크", systemImage: micOn ? "mic.fill" : "mic.slash")
-                    }
-                    .toggleStyle(.switch)
-                    .fixedSize()
-                    .tint(Color("AccentColor"))
-                    .accessibilityIdentifier("listen.mic")
-
-                    Toggle(isOn: locationBinding.animation(.snappy)) {
-                        Label("위치", systemImage: locationOn ? "location.fill" : "location.slash")
-                    }
-                    .toggleStyle(.switch)
-                    .fixedSize()
-                    .tint(Color("AccentColor"))
-                    .accessibilityIdentifier("listen.location")
-
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(alignment: .top, spacing: Space.s) {
+                    if listening.isRecording { signal }
                     Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: Space.xs) {
+                        Toggle(isOn: micBinding.animation(.snappy)) {
+                            Label("마이크", systemImage: micOn ? "mic.fill" : "mic.slash")
+                                .labelStyle(.iconOnly)
+                        }
+                        .accessibilityIdentifier("listen.mic")
+                        Toggle(isOn: locationBinding.animation(.snappy)) {
+                            Label("위치", systemImage: locationOn ? "location.fill" : "location.slash")
+                                .labelStyle(.iconOnly)
+                        }
+                        .accessibilityIdentifier("listen.location")
+                    }
+                    .toggleStyle(.switch)
+                    .fixedSize()
+                    .tint(.accentColor)
                 }
-                .frame(minHeight: Size.hit)
                 statusNote
             }
+            .padding(.bottom, Space.s)
             .alert("권한을 켤까요?", isPresented: Binding(
                 get: { settingsPermission != nil },
                 set: { if !$0 { settingsPermission = nil } }
@@ -49,6 +50,22 @@ struct ListenControls: View {
                 Text("설정에서 \(settingsPermission ?? "") 권한을 켤 수 있어요.")
             }
         }
+    }
+
+    private var signal: some View {
+        TimelineView(.animation(minimumInterval: 0.15, paused: ShotState.current != nil)) { _ in
+            let bars = ShotState.current == nil ? capture.meterBars() : ShotFixture.liveBars
+            HStack(spacing: 2) {
+                ForEach(bars.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: 2, height: max(2, CGFloat(bars[index]) * 2))
+                }
+            }
+        }
+        .frame(minHeight: Size.hit, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("마이크 듣는 중")
     }
 
     private var micBinding: Binding<Bool> {
@@ -71,13 +88,11 @@ struct ListenControls: View {
         if listening.state == .rejected {
             ErrorLine(text: "듣기 서버가 연결을 거절했어요: \(listening.rejection ?? "")")
                 .accessibilityIdentifier("listen.note")
-                .padding(.bottom, Space.s)
         } else if let note {
             Label(note, systemImage: "info.circle")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("listen.note")
-                .padding(.bottom, Space.s)
         }
     }
 

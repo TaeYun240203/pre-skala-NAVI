@@ -1,7 +1,9 @@
 import base64
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
+from threading import Barrier
 
 import pytest
 import requests
@@ -13,6 +15,7 @@ from google.auth import crypt, jwt
 
 from service import google_access, workspace
 from service.main import create_app
+from service.storage import Store
 
 
 @pytest.fixture
@@ -50,6 +53,30 @@ def test_dev_login_same_name_is_same_user(backend):
     assert one["user"]["user_id"] == two["user"]["user_id"]
     assert one["access_token"] != two["access_token"]
     assert other["user"]["user_id"] != one["user"]["user_id"]
+    assert [one["is_new_user"], two["is_new_user"], other["is_new_user"]] == [
+        True, False, True
+    ]
+
+
+@pytest.mark.parametrize("subject", [None, "google-1"])
+def test_concurrent_sign_in_reports_one_new_user(tmp_path, subject):
+    store = Store("sqlite:///" + str(tmp_path / "account.db"))
+    ready = Barrier(2)
+
+    def sign_in():
+        ready.wait(timeout=5)
+        return store.sign_in("Tester", subject=subject)
+
+    try:
+        store.prepare()
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(sign_in) for _ in range(2)]
+            one, two = [future.result() for future in futures]
+        assert one["user"]["user_id"] == two["user"]["user_id"]
+        assert one["access_token"] != two["access_token"]
+        assert sorted([one["is_new_user"], two["is_new_user"]]) == [False, True]
+    finally:
+        store.engine.dispose()
 
 
 def test_session_isolation_and_logout(backend):
@@ -84,19 +111,57 @@ def test_profile_patch_ignores_unknown_fields_and_preserves_values(backend):
     response = backend.patch(
         "/api/me",
         headers=auth,
-        json={"income": "  연 3,000만 원대 ", "age": 25, "optional_field": "ignored"},
+        json={"occupation": "  소프트웨어 개발자 ", "age": 25, "income": "ignored"},
     )
     assert response.status_code == 200
     assert response.json()["profile"] == {
         "age": 25,
         "phone": None,
-        "income": "  연 3,000만 원대 ",
+        "occupation": "  소프트웨어 개발자 ",
     }
-    assert "optional_field" not in response.json()
+    assert backend.get("/api/me", headers=auth).json() == response.json()
+    tool = backend.post(
+        "/mcp",
+        headers={
+            "X-Internal-Token": "internal-test",
+            "X-User-Id": login["user"]["user_id"],
+            "Accept": "application/json, text/event-stream",
+        },
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "profile_get", "arguments": {}},
+        },
+    ).json()["result"]["structuredContent"]
+    assert tool == {"name": "테스터", **response.json()["profile"]}
 
-    response = backend.patch("/api/me", headers=auth, json={"income": None})
-    assert response.json()["profile"] == {"age": 25, "phone": None, "income": None}
+    response = backend.patch("/api/me", headers=auth, json={"occupation": None})
+    assert response.json()["profile"] == {"age": 25, "phone": None, "occupation": None}
     assert backend.patch("/api/me", headers=auth, json={"age": "25"}).status_code == 422
+
+
+def test_schema_upgrade_keeps_legacy_profile_values(tmp_path):
+    store = Store("sqlite:///" + str(tmp_path / "account.db"))
+    try:
+        store.prepare()
+        store.sign_in("Tester")
+        with store.engine.begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE users DROP COLUMN occupation")
+            conn.exec_driver_sql("ALTER TABLE users ADD COLUMN income VARCHAR")
+            conn.exec_driver_sql("UPDATE users SET age = 25, income = 'legacy'")
+
+        store.prepare()
+        store.prepare()
+        assert store.sign_in("Tester")["user"]["profile"] == {
+            "age": 25,
+            "phone": None,
+            "occupation": None,
+        }
+        with store.engine.connect() as conn:
+            assert conn.exec_driver_sql("SELECT income FROM users").scalar_one() == "legacy"
+    finally:
+        store.engine.dispose()
 
 
 def test_google_login_validates_token_audience(backend, monkeypatch):
@@ -113,7 +178,7 @@ def test_google_login_validates_token_audience(backend, monkeypatch):
 
     monkeypatch.setattr(requests.Session, "request", certs)
 
-    def login(audience):
+    def login(audience, name="Tester"):
         now = int(time.time())
         token = jwt.encode(
             crypt.RSASigner(key, key_id="local-key"),
@@ -123,7 +188,7 @@ def test_google_login_validates_token_audience(backend, monkeypatch):
                 "sub": "google-1",
                 "email": "test@example.org",
                 "email_verified": True,
-                "name": "Tester",
+                "name": name,
                 "iat": now - 5,
                 "exp": now + 240,
             },
@@ -133,10 +198,11 @@ def test_google_login_validates_token_audience(backend, monkeypatch):
     assert login("unregistered-client").status_code == 401
     accepted = login("test-server-client")
     assert accepted.status_code == 200
-    assert (
-        accepted.json()["user"]["user_id"]
-        == login("test-server-client").json()["user"]["user_id"]
-    )
+    assert accepted.json()["is_new_user"] is True
+    repeated = login("test-server-client", "Updated name").json()
+    assert repeated["is_new_user"] is False
+    assert repeated["user"]["user_id"] == accepted.json()["user"]["user_id"]
+    assert repeated["user"]["name"] == "Updated name"
 
 
 def test_connect_read_and_revoke(backend, monkeypatch):
