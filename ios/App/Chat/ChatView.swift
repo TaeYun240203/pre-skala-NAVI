@@ -48,12 +48,6 @@ struct ChatShell: View {
                     .allowsHitTesting(false)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                if path.isEmpty && !drawerOpen {
-                    ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: openDrawer)
-                        .padding(.leading, Space.l)
-                }
-            }
             if drawerOpen { drawer }
         }
         .onChange(of: hasUserMessage, initial: true) { _, hasMessage in
@@ -164,7 +158,7 @@ struct ChatView: View {
             .gesture(DrawerEdgeSwipe(isEnabled: canSwipeToOpenMenu, openMenu: openMenu))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Color.clear.frame(width: Size.hit, height: Size.hit).accessibilityHidden(true)
+                    ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: openMenu)
                 }
                 .sharedBackgroundVisibility(.hidden)
             }

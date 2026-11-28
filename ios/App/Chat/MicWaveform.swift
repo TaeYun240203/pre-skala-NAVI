@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 @MainActor
 struct ChatMenuMeter: View {
@@ -8,25 +7,22 @@ struct ChatMenuMeter: View {
     let openMenu: () -> Void
 
     var body: some View {
-        VStack(spacing: 4) {
-            Button {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                openMenu()
-            } label: {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: Size.hit, height: Size.hit)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: Circle())
-            .accessibilityLabel("메뉴")
-            .accessibilityIdentifier("chat.menu")
+        Button(action: openMenu) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: Size.hit, height: Size.hit)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: Circle())
+        .accessibilityLabel("메뉴")
+        .accessibilityIdentifier("chat.menu")
+        .overlay(alignment: .bottom) {
             if listening.isRecording {
                 MicWaveform(capture: capture)
+                    .offset(y: MicWaveform.height + 4)
                     .allowsHitTesting(false)
             }
         }
-        .frame(width: Size.hit)
     }
 }
 
