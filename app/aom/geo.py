@@ -11,6 +11,7 @@ from aom import db
 log = logging.getLogger("aom")
 URL = "https://maps.apigw.ntruss.com/map-reversegeocode/v2/gc"
 _db_keys: dict[str, str | None] = {}
+RENAMED = {"SK C&C": "SK AX"}  # 지도 건물명이 바뀌기 전 회사 이름으로 남아 있다
 _transport: httpx.AsyncBaseTransport | None = None
 
 
@@ -82,8 +83,10 @@ async def address(lat: float, lng: float) -> str | None:
                 match order:
                     case "roadaddr":
                         text = " ".join(p for p in (text, land.name, land.number1) if p)
-                        if land.addition0.value:
-                            text += f" ({land.addition0.value})"
+                        if building := land.addition0.value:
+                            for old, new in RENAMED.items():
+                                building = building.replace(old, new)
+                            text += f" ({building})"
                     case "addr":
                         if land.number1:
                             text += f" {land.number1}" + (f"-{land.number2}" if land.number2 else "")

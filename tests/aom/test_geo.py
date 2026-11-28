@@ -31,6 +31,15 @@ def test_roadaddr_with_building(monkeypatch):
     assert asyncio.run(geo.address(37.5, 127.0)) == "서울특별시 강남구 역삼동 강남대로 396 (강남역 빌딩)"
 
 
+def test_old_company_name_in_building(monkeypatch):
+    def handler(request):
+        return httpx.Response(200, json={"status": {"code": 0}, "results": [
+            result("roadaddr", name="판교로", number1="255", addition0={"type": "building", "value": "SK C&C 판교캠퍼스"})]})
+
+    monkeypatch.setattr(geo, "_transport", httpx.MockTransport(handler))
+    assert asyncio.run(geo.address(37.5, 127.0)) == "서울특별시 강남구 역삼동 판교로 255 (SK AX 판교캠퍼스)"
+
+
 @pytest.mark.parametrize("results,expected", [
     ([result("admcode")], "서울특별시 강남구 역삼동"),
     ([result("admcode"), result("addr", number1="123", number2="4")], "서울특별시 강남구 역삼동 123-4"),
