@@ -9,6 +9,12 @@ spec:
     - host: hack2026-team14.pre-skala.com                          # 이 팀에 허용된 유일한 호스트
       http:
         paths:
+          - path: /harness/v1/schedules
+            pathType: Prefix
+            backend:
+              service:
+                name: harness
+                port: { number: 80 }
           - path: /
             pathType: Prefix
             backend:
