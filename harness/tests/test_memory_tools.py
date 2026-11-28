@@ -1,4 +1,7 @@
+import asyncio
 import json
+import os
+from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
 
@@ -8,13 +11,18 @@ import pytest_asyncio
 
 import harness.memory_tools
 from harness import store
+from harness.adapters.llm import LLMReply, ToolCall
 from harness.adapters.memory import OpenAIEmbedder, PgvectorMemory
 from harness.config import Settings
 from harness.domain import KST, TRIGGER_BODY, TurnContext
 from harness.fakes.memory import FakeEmbedder
+from harness.fakes.scripted_llm import ScriptedLLM
 from harness.memory_tools import register, tool_specs
 from harness.tools import ToolRegistry
+from harness.turn import TurnLimitError, make_run_turn
 
+URL = os.environ.get("HARNESS_TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5434/harness_test")
+WAIT = 10
 MIGRATION = Path(harness.memory_tools.__file__).with_name("migrations").joinpath("002_memory.sql").read_text()
 SETTINGS = Settings(database_url="unused", llm_provider="scripted")
 CHAT = {"type": "chat", "message_id": 7, "text": "기억해줘", "at": "2026-11-28T12:40:58.200+09:00"}
@@ -212,6 +220,77 @@ async def test_missing_vector_type_is_memory_unavailable(pool, tools) -> None:
     found = await tools["memory_search"].handler(ctx(), {"query": "fact"})
     assert added.is_error and added.text.startswith("memory_unavailable: ")
     assert found.is_error and found.text.startswith("memory_unavailable: ")
+
+
+class PoolProbeEmbedder(FakeEmbedder):
+    """Records how many connections of `pool` are checked out while each embedding runs."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        super().__init__()
+        self.pool = pool
+        self.checked_out: list[int] = []
+
+    async def embed(self, text: str) -> list[float]:
+        self.checked_out.append(self.pool.get_size() - self.pool.get_idle_size())
+        return await super().embed(text)
+
+
+class HungEmbedder(PoolProbeEmbedder):
+    """Signals `entered`, then never returns."""
+
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        super().__init__(pool)
+        self.entered = asyncio.Event()
+
+    async def embed(self, text: str) -> list[float]:
+        self.checked_out.append(self.pool.get_size() - self.pool.get_idle_size())
+        self.entered.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+@pytest_asyncio.fixture
+async def single_pool(pool: asyncpg.Pool) -> AsyncIterator[asyncpg.Pool]:
+    """A one-connection pool: a connection held across the embedding would show as checked out."""
+    async with asyncpg.create_pool(URL, min_size=1, max_size=1, timeout=5, command_timeout=5) as small:
+        yield small
+
+
+async def test_no_connection_held_while_embedding(pool, single_pool) -> None:
+    probe = PoolProbeEmbedder(single_pool)
+    registry = registered(single_pool, embedder=probe)
+    turn = await open_turn(pool)
+
+    added = await registry.copy().dispatch(turn, "memory_add", {"text": "커피는 라떼"})
+    found = await registry.copy().dispatch(turn, "memory_search", {"query": "커피는 라떼"})
+
+    assert not added.is_error and not found.is_error, (added.text, found.text)
+    assert [item["memory_id"] for item in found.data["memories"]] == [added.data["memory_id"]]
+    assert probe.calls == ["커피는 라떼", "커피는 라떼"]
+    assert probe.checked_out == [0, 0]
+    async with pool.acquire() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness.tool_effects") == 1
+
+
+async def test_hung_embedder_ends_at_turn_deadline_and_frees_the_pool(pool, single_pool) -> None:
+    # Given a memory_add whose embedding never returns. The turn deadline is the behavior under test.
+    hung = HungEmbedder(single_pool)
+    llm = ScriptedLLM([LLMReply(tool_calls=[ToolCall(id="c1", name="memory_add", args={"text": "fact"})])])
+    run_turn = make_run_turn(
+        pool=single_pool, registry=registered(single_pool, embedder=hung), llm=llm, servers=[],
+        settings=SETTINGS.model_copy(update={"turn_timeout_s": 1.0}), clock=lambda: datetime.now(KST),
+    )
+    turn = await open_turn(pool)
+    task = asyncio.create_task(run_turn(turn))
+    await asyncio.wait_for(hung.entered.wait(), WAIT)
+    # Then the turn ends by its deadline, nothing was written, and no connection stays checked out.
+    with pytest.raises(TurnLimitError):
+        await asyncio.wait_for(task, WAIT)
+    assert hung.checked_out == [0]
+    assert single_pool.get_size() - single_pool.get_idle_size() == 0
+    async with pool.acquire() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness.tool_effects") == 0
+    assert await rows(pool) == []
 
 
 async def test_missing_key_is_memory_unavailable(pool, monkeypatch) -> None:

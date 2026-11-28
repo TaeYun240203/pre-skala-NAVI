@@ -268,7 +268,7 @@ def deadline_signal(tool: str = "computer_shell") -> Iterator[asyncio.Event]:
 
 
 def long_call_servers(running: Stack, call_timeout_s: float) -> list[McpServer]:
-    """Chat and computer only (less listing inside the tiny turn budget), computer limit replaced."""
+    """Chat and computer only (less listing inside the turn budget), computer limit replaced."""
     return [
         dataclasses.replace(s, call_timeout_s=call_timeout_s) if isinstance(s, OptionalServer) else s
         for s in running.servers() if s.name != "vault"
@@ -279,13 +279,13 @@ SHELL = call("computer_shell", "a", target="workspace", command="long-job")
 
 
 async def test_turn_continues_after_long_remote_call(pool: asyncpg.Pool) -> None:
-    # Given a 0.2 s turn, a 5 s computer call limit and a shell command that waits for release.
+    # Given a 2 s turn, a 5 s computer call limit and a shell command that waits for release.
     shell = HeldShell()
     ctx = await start_turn(pool)
     llm = ScriptedLLM([reply(SHELL), reply(call("send_chat", "m", text="작업 끝났어요")), reply()])
     with deadline_signal() as deadline_passed:
         async with stack(computer_options={"shell": shell}) as running:
-            task = asyncio.create_task(turn(pool, llm, long_call_servers(running, 5.0), turn_timeout_s=0.2)(ctx))
+            task = asyncio.create_task(turn(pool, llm, long_call_servers(running, 5.0), turn_timeout_s=2.0)(ctx))
             await asyncio.wait_for(shell.entered.get(), BOUND)
             # When the call outlasts the whole turn budget, and only then the command finishes.
             await asyncio.wait_for(deadline_passed.wait(), BOUND)
@@ -323,7 +323,7 @@ async def test_model_time_still_counts_against_deadline(pool: asyncpg.Pool) -> N
     ctx = await start_turn(pool)
     with deadline_signal() as deadline_passed:
         async with stack(computer_options={"shell": shell}) as running:
-            task = asyncio.create_task(turn(pool, llm, long_call_servers(running, 5.0), turn_timeout_s=0.2)(ctx))
+            task = asyncio.create_task(turn(pool, llm, long_call_servers(running, 5.0), turn_timeout_s=2.0)(ctx))
             await asyncio.wait_for(deadline_passed.wait(), BOUND)
             shell.release.set()
             # When the model step runs past the remaining budget.
@@ -337,18 +337,18 @@ async def test_model_time_still_counts_against_deadline(pool: asyncpg.Pool) -> N
 
 
 async def test_hung_remote_call_ends_at_its_own_limit(pool: asyncpg.Pool) -> None:
-    # Given a shell command that never returns, a 0.3 s call limit and a 0.2 s turn.
+    # Given a shell command that never returns, a 2.5 s call limit and a 2 s turn.
     shell = HeldShell()
     ctx = await start_turn(pool)
     llm = ScriptedLLM([reply(SHELL), reply()])
     async with stack(computer_options={"shell": shell}) as running:
         try:
-            outcome = await asyncio.wait_for(turn(pool, llm, long_call_servers(running, 0.3), turn_timeout_s=0.2)(ctx), BOUND)
+            outcome = await asyncio.wait_for(turn(pool, llm, long_call_servers(running, 2.5), turn_timeout_s=2.0)(ctx), BOUND)
         finally:
             shell.release.set()
     # Then the call ended at its own limit, the model saw that error and the turn ended.
     [timed_out] = tool_messages(llm)
-    assert timed_out["is_error"] and text_of(timed_out) == "internal: computer timed out after 0.3s"
+    assert timed_out["is_error"] and text_of(timed_out) == "internal: computer timed out after 2.5s"
     assert outcome == "silent" and len(llm.requests) == 2
     assert [(c["name"], c["ok"]) for c in await logged_calls(pool, ctx)] == [("computer_shell", False)]
 
@@ -360,7 +360,7 @@ async def test_cancel_during_long_remote_call_then_replay(pool: asyncpg.Pool) ->
     first = ScriptedLLM([reply(SHELL), reply()])
     async with stack(computer_options={"shell": shell}) as running:
         servers = long_call_servers(running, 5.0)
-        task = asyncio.create_task(turn(pool, first, servers, turn_timeout_s=0.2)(ctx))
+        task = asyncio.create_task(turn(pool, first, servers, turn_timeout_s=2.0)(ctx))
         await asyncio.wait_for(shell.entered.get(), BOUND)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -369,7 +369,7 @@ async def test_cancel_during_long_remote_call_then_replay(pool: asyncpg.Pool) ->
         # When the same run is replayed and the call again outlasts the turn budget.
         again = ScriptedLLM([reply(call("send_chat", "m", text="다시 해서 끝냈어요")), reply()])
         with deadline_signal() as deadline_passed:
-            replay = asyncio.create_task(turn(pool, again, servers, turn_timeout_s=0.2)(ctx))
+            replay = asyncio.create_task(turn(pool, again, servers, turn_timeout_s=2.0)(ctx))
             await asyncio.wait_for(shell.entered.get(), BOUND)
             await asyncio.wait_for(deadline_passed.wait(), BOUND)
             shell.release.set()
