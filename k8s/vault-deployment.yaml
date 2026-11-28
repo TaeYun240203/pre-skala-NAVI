@@ -17,10 +17,6 @@ spec:
       labels:
         app: vault
     spec:
-      volumes:
-        - name: onboarding-code
-          configMap:
-            name: vault-onboarding-cbb1288
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -29,20 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vault
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:eb0ae0a3352f5472f679bc8019c2e57b865dd74e40ed8118c9d3d6c835626762
-          volumeMounts:
-            - name: onboarding-code
-              mountPath: /srv/app/access.py
-              subPath: access.py
-              readOnly: true
-            - name: onboarding-code
-              mountPath: /srv/app/api.py
-              subPath: api.py
-              readOnly: true
-            - name: onboarding-code
-              mountPath: /srv/app/items.py
-              subPath: items.py
-              readOnly: true
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:6a3a566dadace6a638849c514f10fc4091fa1964ffd724d39155fc84cb2cd9b5
           ports:
             - name: http
               containerPort: 8000
