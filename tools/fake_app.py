@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 import uuid
 import wave
 from datetime import datetime, timezone
@@ -18,10 +19,16 @@ from websockets.exceptions import ConnectionClosed
 FRAME = 3200  # 0.1초
 
 
-async def printer(ws):
+async def printer(ws, started_at, sent0, speed):
+    """transcript마다 lag = 받은 시각 - 문장 끝 바이트를 보낸 시각 (실제 속도에서만 의미)."""
     try:
         async for msg in ws:
-            print("<-", msg)
+            m = json.loads(msg)
+            if m.get("type") == "transcript":
+                end = (datetime.fromisoformat(m["end"]) - started_at).total_seconds()
+                print(f"<- lag {time.monotonic() - sent0 - end / speed:.2f}s", msg)
+            else:
+                print("<-", msg)
     except ConnectionClosed:
         pass
 
@@ -49,11 +56,13 @@ async def main(path, url, speed):
         print("<-", ready)
         if ready.get("type") != "ready":
             return
-        listen = asyncio.create_task(printer(ws))
+        sent0 = time.monotonic()
+        listen = asyncio.create_task(printer(ws, now, sent0, speed))
         await ws.send(json.dumps({"type": "location", "at": start["started_at"], "lat": 37.4021, "lng": 127.1086}))
         for i in range(0, len(pcm), FRAME):
             await ws.send(pcm[i : i + FRAME])
-            await asyncio.sleep(0.1 / speed)
+            # 절대 시각에 맞춰 보낸다. sleep(0.1)을 쌓으면 Windows에서 실제 속도보다 늦어진다
+            await asyncio.sleep(max(0, sent0 + (i + FRAME) / 32000 / speed - time.monotonic()))
         await ws.send(json.dumps({"type": "stop"}))
         await listen
         print("session", start["session_id"], "close", ws.close_code, f"wav {len(pcm) / 32000:.3f}s")
