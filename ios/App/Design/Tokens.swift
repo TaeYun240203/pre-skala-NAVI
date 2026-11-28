@@ -18,6 +18,8 @@ enum Radius {
 enum Size {
     static let hit: CGFloat = 44
     static let panelAspect: CGFloat = 1.6
+    static let routeLineWidth: CGFloat = 5
+    static let routeCameraPaddingRatio = 0.4
     static let barUnit: CGFloat = 3
     static let barCount = 12
     static let barMaxLevel = 8

@@ -98,7 +98,13 @@ struct ChatView: View {
             .safeAreaBar(edge: .top) {
                 if let openPanel {
                     PanelCard {
-                        WorkspacePanel(panel: openPanel, api: model.workspaceAPI, collapsed: keyboardUp).id(openPanel)
+                        switch openPanel {
+                        case .location:
+                            LocationPanel(api: model.harnessAPI, permission: model.listening.locationPermission,
+                                          collapsed: keyboardUp)
+                        case .terminal, .monitor:
+                            WorkspacePanel(panel: openPanel, api: model.workspaceAPI, collapsed: keyboardUp).id(openPanel)
+                        }
                     }
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
@@ -120,6 +126,10 @@ struct ChatView: View {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     panelToggle(.monitor, id: "chat.monitor")
+                }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    panelToggle(.location, id: "chat.location")
                 }
             }
             .navigationBarTitleDisplayMode(.inline)

@@ -79,6 +79,8 @@ struct WorkspacePanel: View {
             }
         case .terminal:
             TerminalLog(text: shot?.terminalText ?? terminal.text, startsScrolledUp: shot == .panelTerminalScrolled)
+        case .location:
+            EmptyView()
         }
     }
 

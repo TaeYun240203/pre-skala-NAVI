@@ -8,6 +8,16 @@ struct HarnessAPI {
 
     private var endpoint: URL { base.appending(path: "harness/v1/schedules") }
 
+    func latestRoute() async throws -> RouteSnapshot? {
+        do {
+            let response = try await http.send("GET", to: base.appending(path: "harness/v1/route"),
+                                               headers: .backend)
+            return try http.decode(RouteSnapshot.self, from: response)
+        } catch HTTPError.status(404, _) {
+            return nil
+        }
+    }
+
     func schedules() async throws -> [Schedule] {
         let response = try await http.send("GET", to: endpoint, headers: .backend)
         return try http.decode(SchedulesResponse.self, from: response).schedules

@@ -3,10 +3,23 @@ import SkalaCore
 
 @MainActor
 enum ChatPanel: Hashable {
-    case terminal, monitor
+    case terminal, monitor, location
 
-    var symbol: String { self == .monitor ? "display" : "terminal" }
-    var title: String { self == .monitor ? "워크스페이스 화면" : "터미널" }
+    var symbol: String {
+        switch self {
+        case .terminal: return "terminal"
+        case .monitor: return "display"
+        case .location: return "location.circle"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .terminal: return "터미널"
+        case .monitor: return "워크스페이스 화면"
+        case .location: return "내 위치"
+        }
+    }
 }
 
 @MainActor
