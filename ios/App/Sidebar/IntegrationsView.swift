@@ -1,4 +1,5 @@
 import AuthenticationServices
+import GoogleSignIn
 import SkalaCore
 import SwiftUI
 
@@ -28,7 +29,9 @@ struct IntegrationsView: View {
                 } header: {
                     Text("서비스")
                 } footer: {
-                    Text("슬랙은 공개 채널만 읽어요. 구글 연결은 아직 앱에서 켤 수 없어요.")
+                    Text(model.login.googleEnabled
+                         ? "슬랙은 공개 채널만 읽어요. 구글은 구글로 로그인한 계정에서 켤 수 있어요."
+                         : "슬랙은 공개 채널만 읽어요. 구글 연결은 아직 앱에서 켤 수 없어요.")
                 }
 
                 let connected = ShotState.current == .integrationsConnected
@@ -61,10 +64,36 @@ struct IntegrationsView: View {
 
     private func googleToggle(_ name: String, service: String, google: GoogleIntegration) -> some View {
         let on = google.connected && google.services.contains(service)
-        return Toggle(name, isOn: Binding(get: { on }, set: { if !$0 { confirmGoogleDisconnect = true } }))
+        return Toggle(name, isOn: Binding(get: { on }, set: { wanted in
+            if wanted { Task { await connectGoogle(service) } } else { confirmGoogleDisconnect = true }
+        }))
             .toggleStyle(.switch)
             .tint(Color("AccentColor"))
-            .disabled(ShotState.current == nil && (!on || changing))
+            .disabled(ShotState.current == nil && (changing || (!on && !model.login.googleEnabled)))
+    }
+
+    /// 그 서비스의 읽기 권한을 더해 구글 창을 띄우고, 받은 serverAuthCode를 백엔드에 넘긴다.
+    private func connectGoogle(_ service: String) async {
+        guard ShotState.current == nil, !changing,
+              let root = UIApplication.shared.connectedScenes
+                .compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else { return }
+        changing = true
+        defer { changing = false }
+        do {
+            let result = try await GIDSignIn.sharedInstance.signIn(
+                withPresenting: root, hint: nil,
+                additionalScopes: ["https://www.googleapis.com/auth/\(service).readonly"])
+            guard let code = result.serverAuthCode else {
+                failure = "바꾸지 못했어요. 다시 해 주세요"
+                return
+            }
+            state = .loaded(try await model.backendAPI.connectGoogle(code: code, service: service))
+            failure = nil
+        } catch let error as GIDSignInError where error.code == .canceled {
+            return
+        } catch {
+            failure = (error as? HTTPError)?.text(or: "바꾸지 못했어요. 다시 해 주세요") ?? "바꾸지 못했어요. 다시 해 주세요"
+        }
     }
 
     @ViewBuilder
