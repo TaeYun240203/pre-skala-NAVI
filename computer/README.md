@@ -59,6 +59,21 @@ docker run -d --name skala-workspace --hostname skala-workspace --init --shm-siz
 
 `skala-home`에 Chromium 프로필을 보관합니다. 화면은 중계에서 열며 Chromium은 `computer_shell`로 `browser 주소` 명령을 보내 띄웁니다. 워크스페이스의 ASCII 입력은 `xdotool`에 50자 단위로 전달합니다. 비ASCII 문자가 섞이면 UTF-8 텍스트 전체를 클립보드로 붙여 넣고 0.2초 뒤 비웁니다. Mac에서는 Quartz 유니코드 이벤트를 사용합니다.
 
+### 볼트 값을 넣는 브라우저 작업(browse)
+
+워크스페이스 실행기만 `browse`를 받습니다. 인자는 `task`, `site`, `placeholders`(문자열 목록)이고 Mac의 `local` 실행기는 `unsupported`를 돌려줍니다.
+
+1. root 실행기(`executor/browse.py`)가 `site`를 볼트와 같은 규칙으로 origin으로 바꿉니다. 주소에 스킴이 없으면 https를 붙입니다. 자리표시자가 있으면 `{VAULT_URL}/vault/v1/resolve`에 `ACCESS_TOKEN`을 Bearer로 붙여 `{origin, placeholders}`를 보내 값을 받습니다.
+2. `{{vault:v_N.field}}`는 비밀 이름 `v_N_field`가 됩니다. task 안의 자리표시자는 browser-use의 `<secret>v_N_field</secret>`로 바꾸며 값은 task에 넣지 않습니다. 값은 `sensitive_data={origin: {이름: 값}}`로만 전달되고 모델은 `type_secret(이름)`으로 입력합니다.
+3. 자식(`executor/browse_child.py`)은 `/opt/skala/browse-venv`의 Python으로 `SEAT_BROWSE_USER`(browse<n>) 계정에서 실행합니다. root 실행기는 browser-use를 import하지 않습니다. 자식에게는 `PATH`, `LANG`, `DISPLAY`, `XAUTHORITY`(`SEAT_XAUTHORITY`), `HOME`, `TMPDIR`, `OPENAI_API_KEY`, `BROWSE_MODEL`만 넘깁니다. 사용 통계와 업데이트 확인을 끄는 `ANONYMIZED_TELEMETRY=false`, `BROWSER_USE_NO_UPDATE_CHECK=1`도 함께 넘깁니다. 표준 입력에 `{task, origin, secrets}` 한 줄을 보내고 표준 출력에서 결과 한 줄을 받습니다. 자식의 표준 오류는 버리며 기록하지 않습니다.
+4. browse 계정의 집은 `SEAT_TMPDIR`의 상위 폴더(`/run/seats/<n>`) 아래의 `browse`입니다. root가 browse<n> 소유 0700으로 만들고 `TMPDIR`은 그 안의 `tmp`입니다. 자리의 홈과 `SEAT_TMPDIR`은 seat<n> 전용 0700이라 browse 계정이 들어갈 수 없습니다. browser-use는 `$HOME/.config/chromium`처럼 브라우저 기본 프로필 경로를 거부합니다. 그래서 Chromium 프로필은 `<browse 집>/chromium`에 두고 자리 사용자의 브라우저 프로필과 나누지 않습니다.
+5. Chromium은 자리의 화면에 창을 띄우며 `/opt/skala/browse-venv/bin/chromium-no-sandbox`(`/usr/bin/chromium --no-sandbox`)로 실행합니다. `allowed_domains`는 origin 하나이고, `use_vision=False`와 `judge=False`로 화면 캡처와 판정 요청을 모델에 보내지 않습니다. 에이전트는 540초 안에 끝내야 합니다. 실행기는 590초에 자식의 프로세스 그룹을 끝내고, root로 실행 중이면 browse 계정의 남은 프로세스(Chromium, browser-use 데몬)를 `pkill -KILL -U`로 정리합니다.
+6. 결과는 `{"ok": true, "data": {"result": 글}}`, 실패는 `failed`와 값 없는 메시지입니다. 돌려주기 전에 결과와 메시지에 받은 값이 남아 있으면 `***`로 바꿉니다. 볼트 거절은 HTTP 상태만 전합니다.
+
+실행기는 자리마다 요청을 하나씩 처리합니다. 그래서 browse가 도는 동안(최대 590초) 같은 자리의 `computer_shell`, 화면, 입력 호출은 대기열에서 기다립니다. 의도한 동작입니다.
+
+잔여 위험 R1: browser-use 1.0.8은 Chromium을 `--remote-debugging-port=0`으로 띄우고 `ws://127.0.0.1:<포트>`로 붙습니다. 파이프 연결(`--remote-debugging-pipe`)은 지원하지 않습니다. Pod 안의 모든 프로세스가 같은 루프백을 쓰므로, browse가 도는 동안 다른 자리의 셸이 그 포트를 찾아 CDP로 페이지와 입력 칸을 읽을 수 있습니다. 노출은 browse 한 번의 실행 시간으로 한정됩니다. 실행이 끝나면 browse 계정의 프로세스를 모두 끝내므로 포트도 닫힙니다.
+
 ## 개발 CLI
 
 `uv run python tools/call.py`에 아래 하위 명령을 붙입니다. `--server`와 `--user`는 하위 명령 앞뒤에 둘 수 있습니다. 두 번 주면 뒤의 값이 우선합니다. 기본값은 `http://localhost:8020`과 `u_1`입니다.
@@ -66,7 +81,7 @@ docker run -d --name skala-workspace --hostname skala-workspace --init --shm-siz
 | 명령 | 사용법 |
 | --- | --- |
 | `tool` | `tool computer_status '{}'`처럼 도구 이름과 JSON을 줍니다. 화면 결과는 `--out`으로 지정한 경로에 쓰며 기본값은 `screen.png`입니다 |
-| `browse` | `browse --task '페이지 제목 확인' --site https://example.com`처럼 호출합니다. `--placeholder`는 반복할 수 있습니다. 실행기의 브라우저 위임 기능이 붙기 전에는 HTTP 502의 `failed`가 돌아옵니다 |
+| `browse` | `browse --task '페이지 제목 확인' --site https://example.com`처럼 호출합니다. `--placeholder`는 반복할 수 있습니다. 워크스페이스 실행기가 볼트와 browser-use로 처리합니다 |
 | `ticket` | `ticket --for screen --token "$ACCESS_TOKEN" --app-token "$APP_TOKEN"`으로 일회용 표의 JSON을 받습니다. 검증 중에는 응답을 변수에 받아 표를 화면에 표시하지 않습니다 |
 | `screen-probe` | `screen-probe --token "$ACCESS_TOKEN" --app-token "$APP_TOKEN"`으로 RFB 인사를 확인합니다 |
 | `terminal` | `terminal --token "$ACCESS_TOKEN" --app-token "$APP_TOKEN"`으로 출력 흐름을 열고 Ctrl-C로 닫습니다 |

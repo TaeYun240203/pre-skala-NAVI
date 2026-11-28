@@ -24,3 +24,9 @@ COPY workspace/menu.xml /etc/xdg/openbox/menu.xml
 
 ENV DISPLAY=:1 EXECUTOR_TARGET=workspace LANG=C.UTF-8
 CMD ["/opt/skala/start.sh"]
+
+RUN UV_PYTHON_INSTALL_DIR=/opt/skala/python uv venv --python 3.12 /opt/skala/browse-venv \
+    && VIRTUAL_ENV=/opt/skala/browse-venv uv pip install --no-cache browser-use==1.0.8 \
+    && printf '#!/bin/sh\nexec /usr/bin/chromium --no-sandbox "$@"\n' > /opt/skala/browse-venv/bin/chromium-no-sandbox \
+    && chmod 0755 /opt/skala/browse-venv/bin/chromium-no-sandbox \
+    && chmod -R a+rX /opt/skala/python /opt/skala/browse-venv

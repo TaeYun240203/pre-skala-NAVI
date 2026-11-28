@@ -69,9 +69,15 @@ def parse_server(frame):
     return message if valid else None
 
 
-def check_args(tool, args):
-    if tool not in ("shell", "screenshot", "input"):
+def check_args(tool, args, target=None):
+    if tool not in ("shell", "screenshot", "input") and not (tool == "browse" and target == "workspace"):
         raise ArgProblem("unsupported", "이 실행기에서는 요청한 도구를 쓸 수 없습니다.")
+    if tool == "browse":
+        if not (_nonempty(args.get("task")) and _nonempty(args.get("site"))):
+            raise ArgProblem("bad_argument", "task와 site에 비어 있지 않은 문자열을 넣어 주세요.")
+        placeholders = args.get("placeholders")
+        if not isinstance(placeholders, list) or not all(isinstance(item, str) for item in placeholders):
+            raise ArgProblem("bad_argument", "placeholders에는 문자열 목록을 넣어 주세요.")
     if tool == "input" and args.get("action") == "key":
         try:
             keys.parse_combo(args.get("text"))
