@@ -14,7 +14,6 @@ struct ListenControls: View {
         if listening.state != .off || listening.micPermission == .denied {
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(alignment: .top, spacing: Space.s) {
-                    if listening.isRecording { signal }
                     Spacer(minLength: 0)
                     VStack(alignment: .trailing, spacing: Space.xs) {
                         Toggle(isOn: micBinding.animation(.snappy)) {
@@ -50,22 +49,6 @@ struct ListenControls: View {
                 Text("설정에서 \(settingsPermission ?? "") 권한을 켤 수 있어요.")
             }
         }
-    }
-
-    private var signal: some View {
-        TimelineView(.animation(minimumInterval: 0.15, paused: ShotState.current != nil)) { _ in
-            let bars = ShotState.current == nil ? capture.meterBars() : ShotFixture.liveBars
-            HStack(spacing: 2) {
-                ForEach(bars.indices, id: \.self) { index in
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: 2, height: max(2, CGFloat(bars[index]) * 2))
-                }
-            }
-        }
-        .frame(minHeight: Size.hit, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("마이크 듣는 중")
     }
 
     private var micBinding: Binding<Bool> {

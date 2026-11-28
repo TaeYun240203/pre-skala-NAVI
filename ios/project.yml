@@ -13,8 +13,13 @@ targets:
     platform: iOS
     deploymentTarget: "26.0"
     sources:
+      - path: ../shared/NaviAvatar/NaviAvatar.swift
+      - path: ../shared/NaviAvatar/NaviAvatarAssets
+        type: folder
+        buildPhase: resources
       - App
       - Shared
+      - path: ../shared/TerminalInput
       - path: WebPanel
         type: folder
     scheme:
@@ -27,6 +32,7 @@ targets:
       TARGETED_DEVICE_FAMILY: "1"
       CODE_SIGN_STYLE: Automatic
       ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
       - package: SkalaCore
       - package: GoogleSignIn

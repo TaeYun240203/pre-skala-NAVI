@@ -33,6 +33,27 @@ struct ChatShell: View {
             NavigationStack(path: $path) {
                 chat.navigationDestination(for: SidebarPage.self, destination: sidebar)
             }
+            .overlay(alignment: .top) {
+                if path.isEmpty && !drawerOpen {
+                    GeometryReader { area in
+                        let origin = area.frame(in: .global).minY
+                        let top = max(origin, area.safeAreaInsets.top)
+                        // The orthographic canvas has 30 pt of transparent space above the resting antennae.
+                        let trim: CGFloat = top >= 54 ? 38 : (top > 0 ? 24 : 0)
+                        NaviAvatar(state: model.chatStore.navi.state.rawValue)
+                            .frame(width: 216, height: 132)
+                            .frame(maxWidth: .infinity)
+                            .offset(y: top - origin - trim)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if path.isEmpty && !drawerOpen {
+                    ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: openDrawer)
+                        .padding(.leading, Space.l)
+                }
+            }
             if drawerOpen { drawer }
         }
         .onChange(of: hasUserMessage, initial: true) { _, hasMessage in
@@ -143,11 +164,9 @@ struct ChatView: View {
             .gesture(DrawerEdgeSwipe(isEnabled: canSwipeToOpenMenu, openMenu: openMenu))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(action: openMenu) {
-                        Label("메뉴", systemImage: "line.3.horizontal")
-                    }
-                    .accessibilityIdentifier("chat.menu")
+                    Color.clear.frame(width: Size.hit, height: Size.hit).accessibilityHidden(true)
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
             .navigationBarTitleDisplayMode(.inline)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in

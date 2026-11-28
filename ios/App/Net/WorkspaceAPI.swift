@@ -8,16 +8,18 @@ struct WorkspaceAPI {
 
     var socketBase: URL? { http.workspaceSocketBase }
 
-    func ticket(for target: String) async -> TicketOutcome {
+    func ticket(for target: String) async -> (outcome: TicketOutcome, interactive: Bool) {
         do {
             let body = try SkalaJSON.encoder().encode(TicketRequest(for: target))
             let response = try await http.send("POST", to: base.appending(path: "tickets"),
                                                body: body, headers: .module)
-            return TicketOutcome.from(status: response.status, body: response.data)
+            return (TicketOutcome.from(status: response.status, body: response.data), target == "terminal_input")
+        } catch HTTPError.status(422, _) where target == "terminal_input" {
+            return await ticket(for: "terminal")
         } catch let HTTPError.status(status, detail) {
-            return TicketOutcome.from(status: status, detail: detail)
+            return (TicketOutcome.from(status: status, detail: detail), false)
         } catch {
-            return .retry
+            return (.retry, false)
         }
     }
 

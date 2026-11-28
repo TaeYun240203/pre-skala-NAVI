@@ -1,5 +1,12 @@
 {
-  "images": [],
+  "images": [
+    {
+      "filename": "navi.png",
+      "idiom": "universal",
+      "platform": "ios",
+      "size": "1024x1024"
+    }
+  ],
   "info": {
     "author": "com.agentica.mrskala",
     "version": 1
