@@ -1,9 +1,0 @@
-#!/bin/bash
-
-chromium \
-    --user-data-dir=/home/skala/.config/chromium \
-    --disable-dev-shm-usage \
-    --no-sandbox \
-    --no-first-run \
-    --password-store=basic \
-    "$@" </dev/null >/dev/null 2>&1 &
