@@ -135,6 +135,8 @@ async def _confirmed_user(request):
 @router.post("/workspace/v1/seat")
 async def request_seat(request: Request):
     user_id, authorization = await _confirmed_user(request)
+    if state.hub.get(user_id, "workspace") is not None:
+        return {"status": "connected"}
     try:
         return {"status": await state.seats.provision(user_id, authorization)}
     except SeatError as exc:

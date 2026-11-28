@@ -146,3 +146,31 @@ def test_s11_status_reprovisions_from_remembered_token(client, supervisor, provi
     workspace = result["structuredContent"]["workspace"]
     assert workspace == {"connected": True, "width": 1280, "height": 800}
     assert [call["body"]["access_token"] for call in supervisor.calls] == ["good", "good"]
+
+
+def test_seat_connected_user_skips_supervisor(client, supervisor, provisioning):
+    state.hub.add(workspace_conn())
+    response = seat(client)
+    assert response.status_code == 200 and response.json() == {"status": "connected"}
+    assert supervisor.calls == []
+    assert state.seats.remembered("u_1") == "Bearer good"
+
+
+def test_seat_disconnected_user_calls_supervisor(client, supervisor, provisioning):
+    response = seat(client)
+    assert response.status_code == 200 and response.json() == {"status": "created"}
+    assert len(supervisor.calls) == 1
+
+
+def test_supervisor_401_forgets_remembered_token(client, supervisor, provisioning):
+    supervisor.status, supervisor.body = 401, {"detail": "unauthorized"}
+    assert seat(client).status_code == 503
+    assert len(supervisor.calls) == 1
+    assert state.seats.remembered("u_1") is None
+    headers = {"X-User-Id": "u_1", "X-Internal-Token": INTERNAL_TOKEN}
+    body = {"task": "제목 조회", "site": "https://example.test", "placeholders": []}
+    response = client.post("/computer/browse", json=body, headers=headers)
+    assert response.status_code == 503 and response.json()["detail"].startswith("not_connected: ")
+    result = mcp_call(client, "u_1", "computer_shell", {"target": "workspace", "command": "ls"})
+    assert result["isError"] is True
+    assert len(supervisor.calls) == 1

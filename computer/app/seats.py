@@ -49,6 +49,8 @@ class Seats:
                 status = "created" if response.status_code == 201 else "replaced"
             logger.info("seat user=%s status=%s", user_id, status)
             return status
+        if response.status_code == 401:
+            self._tokens.pop(user_id, None)
         code = "workspace_full" if response.status_code == 503 and detail == "workspace_full" else "workspace_unavailable"
         logger.warning("seat user=%s outcome=%s supervisor_status=%d", user_id, code, response.status_code)
         raise SeatError(code)
