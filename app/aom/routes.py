@@ -14,7 +14,7 @@ from fastapi import APIRouter, Header, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from aom import db, detect, stt, trigger, wake
+from aom import db, detect, geo, stt, trigger, wake
 from aom.session import BYTES_PER_SECOND, device_time, received_at
 
 log = logging.getLogger("aom")
@@ -41,7 +41,7 @@ FRAME_MIN, FRAME_MAX = BYTES_PER_SECOND // 50, BYTES_PER_SECOND // 2  # 0.02~0.5
 
 # 관리자 비밀번호의 SHA-256 hex. 비어 있으면 관리자 입구는 모두 거절한다 (현장 결정 Q3)
 ADMIN_PASSWORD_SHA256 = "9679874d44e15ba701cae9ed2f8c5111a3a59b00b3cc6fd83dfcb4323f9480d1"
-CONFIG_KEYS = ("SONIOX_API_KEY", "OPENAI_API_KEY")
+CONFIG_KEYS = ("SONIOX_API_KEY", "OPENAI_API_KEY", "NCP_MAPS_KEY_ID", "NCP_MAPS_KEY")
 
 
 def token_ok(token) -> bool:
@@ -95,6 +95,8 @@ class Session:
     frames: deque = field(default_factory=lambda: deque(maxlen=3000))
     triggers: set = field(default_factory=set)  # 보내는 중인 트리거 task
     listener: wake.Listener = field(default_factory=wake.Listener)
+    geo_task: asyncio.Task | None = None
+    geo_tried: tuple | None = None  # 마지막으로 주소를 찾아 본 (lat, lng). 100m 안에서는 다시 찾지 않는다
 
 
 def parse_time(value) -> datetime:
@@ -232,6 +234,17 @@ async def save_location(s: Session, msg: dict) -> None:
         log.exception("locations 저장 실패")  # 흐름은 이어 간다 (A-8 6.5)
     if s.detector.moved(at, lat, lng):
         s.detector.poke()
+    near_tried = s.geo_tried and detect.distance_m(*s.geo_tried, lat, lng) <= detect.MOVE_M
+    if not s.detector.address_at(lat, lng) and not near_tried and (s.geo_task is None or s.geo_task.done()):
+        async def resolve():
+            try:
+                if text := await geo.address(lat, lng):
+                    s.detector.address = (lat, lng, text)
+            except Exception:
+                log.warning("주소 갱신 실패 (session %s)", s.session_id, exc_info=True)
+
+        s.geo_tried = (lat, lng)
+        s.geo_task = asyncio.create_task(resolve())
 
 
 async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
@@ -329,6 +342,9 @@ async def stream(ws: WebSocket):
         log.exception("세션 처리 오류 (session %s)", s.session_id)
         ending = Close(1011, "internal", "AOM 쪽 오류")
     finally:
+        if s.geo_task and not s.geo_task.done():
+            s.geo_task.cancel()
+            await asyncio.gather(s.geo_task, return_exceptions=True)
         # 남은 음성을 확정시키고 마지막 문장까지 받은 뒤 (A-8 2.1 stop), 닫기 전에 세션을 저장한다
         try:
             await s.stt.finish()
@@ -388,6 +404,8 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
     d = detect.Detector(body.user_name, None, *await load_context(body.user_id, started_at))
     if body.location:
         d.moved(body.location.at, body.location.lat, body.location.lng)
+        if text := await geo.address(body.location.lat, body.location.lng):
+            d.address = (body.location.lat, body.location.lng, text)
     changes = []
     commands = []
     listener = wake.Listener()

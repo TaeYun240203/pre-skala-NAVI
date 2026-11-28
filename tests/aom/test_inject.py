@@ -122,3 +122,17 @@ def test_inject_trigger_failed(monkeypatch, query, harness):
     assert (c["trigger_status"], c["trigger_id"]) == ("failed", None)
     assert query("select trigger_status, trigger_id from aom.events where event_id = %s", c["event_id"]) == [
         ("failed", None)]
+
+
+def test_inject_address_in_trigger(monkeypatch, query, harness):
+    points = []
+
+    async def address(lat, lng):
+        points.append((lat, lng))
+        return "서울특별시 중구 세종대로"
+
+    monkeypatch.setattr(routes.geo, "address", address)
+    post(monkeypatch, change(**CALL))
+    [request] = harness.requests
+    assert points == [(37.5665, 126.978)]
+    assert json.loads(request.content)["location"]["address"] == "서울특별시 중구 세종대로"

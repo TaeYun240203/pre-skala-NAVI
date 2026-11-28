@@ -116,3 +116,9 @@ def test_fake_harness():
     assert again.status_code == 200 and again.json() == {"trigger_id": first.json()["trigger_id"], "duplicate": True}
     assert post(headers={}).status_code == 400
     assert post(json={"type": "aom"}).status_code == 422
+
+
+def test_body_address():
+    assert trigger.body(change(address="서울특별시 강남구"))["location"]["address"] == "서울특별시 강남구"
+    assert "address" not in trigger.body(change(address=None))["location"]
+    assert "location" not in trigger.body(change(location=None, address="서울특별시 강남구"))

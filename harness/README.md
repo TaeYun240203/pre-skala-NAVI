@@ -11,8 +11,9 @@ NAVI의 두뇌 역할을 하는 독립 서비스다. 채팅 서버와 AOM이 보
 | 트리거 입구 (클러스터 안) | `http://harness/harness/v1/triggers` | 채팅 서버, AOM (AOM은 `HARNESS_TRIGGER_URL`에 이 값을 넣는다). `X-Internal-Token` 필요 |
 | 상태 확인 (클러스터 안) | `http://harness/harness/health` | 쿠버네티스 readiness probe |
 | 예약 API (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/schedules` | iPhone/Mac 앱 (`access_token`으로 유저 확인) |
+| 최근 경로 (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/route` | iPhone 앱 지도. 6시간 안의 마지막 `route_options` 비교와 수단마다의 선(`[위도, 경도]`). 없으면 `404`. 인증은 예약 API와 같다 |
 
-Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으로 넘긴다. 공용 인그레스에는 `/harness/v1/schedules` 경로만 연다. 트리거 입구를 공개 주소로 부르면 `404`가 돌아오는데, 공용 인그레스가 이 경로를 하네스로 넘기지 않아 스타터 앱이 답하기 때문이다. 하네스 자신도 계정 모듈과 같은 규칙으로 `X-Amz-Cf-Id` 헤더가 붙은 요청에는 `404`를 준다. 그 다음 트리거 입구는 `X-Internal-Token` 헤더가 정확히 하나이고 `INTERNAL_TOKEN`과 같은지 본다. 없거나, 틀리거나, 두 번 오거나, 하네스에 `INTERNAL_TOKEN`이 없으면 `401`과 `{"detail":"internal token required"}`를 주고 트리거를 남기지 않는다. 이 검사는 `X-User-Id` 검사보다 먼저다. 상태 확인은 이 헤더를 보지 않는다. 공용 인그레스가 이 경로를 열지 않을 뿐이고, 파드에 닿는 요청이면 누구에게나 정상일 때 `200`을 돌려준다. 예약 API가 인증에 실패하면 본문에 `"service": "harness"`를 함께 넣어, 공개 주소에서 확인할 때 nginx나 스타터 앱의 401과 구별되게 한다.
+Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으로 넘긴다. 공용 인그레스에는 `/harness/v1/schedules`와 `/harness/v1/route` 경로만 연다. 트리거 입구를 공개 주소로 부르면 `404`가 돌아오는데, 공용 인그레스가 이 경로를 하네스로 넘기지 않아 스타터 앱이 답하기 때문이다. 하네스 자신도 계정 모듈과 같은 규칙으로 `X-Amz-Cf-Id` 헤더가 붙은 요청에는 `404`를 준다. 그 다음 트리거 입구는 `X-Internal-Token` 헤더가 정확히 하나이고 `INTERNAL_TOKEN`과 같은지 본다. 없거나, 틀리거나, 두 번 오거나, 하네스에 `INTERNAL_TOKEN`이 없으면 `401`과 `{"detail":"internal token required"}`를 주고 트리거를 남기지 않는다. 이 검사는 `X-User-Id` 검사보다 먼저다. 상태 확인은 이 헤더를 보지 않는다. 공용 인그레스가 이 경로를 열지 않을 뿐이고, 파드에 닿는 요청이면 누구에게나 정상일 때 `200`을 돌려준다. 예약 API가 인증에 실패하면 본문에 `"service": "harness"`를 함께 넣어, 공개 주소에서 확인할 때 nginx나 스타터 앱의 401과 구별되게 한다.
 
 ## 환경변수
 
@@ -34,6 +35,8 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 | `INTERNAL_TOKEN` | 없음 | 내부 토큰. 계정 모듈, 채팅, 볼트, 컴퓨터 MCP에 `X-Internal-Token`으로 보내고, 트리거 입구가 받는 요청의 `X-Internal-Token`과 비교한다. 비어 있으면 트리거 입구는 모든 요청에 `401`을 준다 |
 | `COMPUTER_MCP_URL` | 없음 | 컴퓨터 실행기 MCP (선택) |
 | `VAULT_MCP_URL` | 없음 | 볼트 MCP (선택) |
+| `NCP_MAPS_KEY_ID`, `NCP_MAPS_KEY` | 없음 | 네이버 클라우드 Maps 키. `route_options`의 택시(Directions 5)와 주소 검색 (선택). 가게·건물 이름은 모델이 주소로 바꿔 넘긴다 |
+| `ODSAY_API_KEY` | 없음 | ODsay 키. `route_options`의 대중교통과 역 검색 (선택). Maps 키도 ODsay 키도 없으면 `route_options`를 등록하지 않는다 |
 | `HARNESS_MAX_STEPS` | `12` | 한 턴의 모델 호출 최대 횟수 |
 | `HARNESS_TURN_TIMEOUT_S` | `120` | 한 턴의 제한 시간(초) |
 | `HARNESS_MAX_TOKENS` | `4096` | 모델 응답 한 번의 최대 토큰 |
@@ -49,6 +52,7 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 | `openai-credentials` | Secret | 선택 | 운영진 | `OPENAI_API_KEY` |
 | `account-env`의 `INTERNAL_TOKEN` 키 | Secret | 트리거를 받으려면 예 | 계정 모듈 담당 | 계정 모듈, 채팅, 볼트, 컴퓨터와 같은 내부 토큰 |
 | `harness-env` | Secret | 선택 | 하네스 담당 | `ANTHROPIC_API_KEY` 등 하네스만 쓰는 비밀값 |
+| `maps-credentials` | Secret | 선택 | 하네스 담당 | `NCP_MAPS_KEY_ID`, `NCP_MAPS_KEY`, `ODSAY_API_KEY`. AOM(`app`)도 역지오코딩에 같은 Secret을 읽는다 |
 | `harness-config` | ConfigMap | 선택 | 하네스 담당 | 모델 이름, 한도 같은 비밀이 아닌 값 |
 
 `BACKEND_MCP_URL`, `BACKEND_URL`, `CHAT_MCP_URL`, `HARNESS_PORT`는 템플릿의 `env`에 직접 적혀 있어 다른 것 없이도 뜬다. 쿠버네티스에서는 `env`가 `envFrom`보다 앞서므로, 이 네 값을 바꾸려면 `harness-config`가 아니라 템플릿을 고쳐야 한다. 모델 키가 하나도 없어도 컨테이너는 뜬다. 시작할 때 빠진 키 이름을 WARNING 로그로 한 번 남기고, `/harness/health`는 `200`에 `"llm": "unconfigured"`를 돌려준다. 키가 있으면 이 값은 고른 공급자 이름(`openai`, `anthropic`, `scripted`)이다.

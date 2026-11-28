@@ -34,6 +34,7 @@ spec:
             - secretRef: { name: rds-credentials }   # DATABASE_URL, DB_HOST ...
             - configMapRef: { name: s3-config }      # S3_BUCKET, AWS_REGION
             - secretRef: { name: openai-credentials, optional: true }   # OPENAI_API_KEY (운영진 발급)
+            - secretRef: { name: maps-credentials, optional: true }   # NCP_MAPS_KEY_ID, NCP_MAPS_KEY (역지오코딩)
           resources:
             requests: { cpu: 150m, memory: 256Mi }
             limits: { cpu: 400m, memory: 512Mi }

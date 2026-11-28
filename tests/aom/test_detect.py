@@ -376,3 +376,22 @@ def test_round_location(asked):
     d.moved(T0 + timedelta(seconds=10), 37.6, 127.1)
     d.moved(T0 + timedelta(seconds=11), 37.7, 127.2)  # when_end 뒤
     assert run(d.round())["location"] == (T0 + timedelta(seconds=10), 37.6, 127.1)
+
+
+@pytest.mark.parametrize("lat,expected", [(37.5669, True), (37.5680, False)])
+def test_input_near_address(lat, expected):
+    d = Detector(None)
+    d.address = (37.5665, 126.978, "서울특별시 중구")
+    d.moved(T0, lat, 126.978)
+    assert (", 주소 서울특별시 중구" in d.build_input()) is expected
+
+
+@pytest.mark.parametrize("lat,expected", [(37.5669, "서울특별시 중구"), (37.5680, None)])
+def test_round_address_for_event_location(asked, lat, expected):
+    d = Detector(None)
+    d.address = (37.5665, 126.978, "서울특별시 중구")
+    d.add(T0, T0 + timedelta(seconds=1), "1", "내일 약속 있어")
+    d.moved(T0, lat, 126.978)
+    d.moved(T0 + timedelta(seconds=2), 38.0, 127.0)
+    asked.replies = [change(kind="event", category="promise", evidence=[1])]
+    assert run(d.round())["address"] == expected

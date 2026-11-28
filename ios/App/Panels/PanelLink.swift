@@ -71,7 +71,7 @@ final class PanelLink {
     }
 
     private func requestTicket() {
-        guard let api, !isDisposed else { return }
+        guard panel != .location, let api, !isDisposed else { return }
         if state != .starting { state = .connecting }
         let target = panel == .monitor ? "screen" : "terminal"
         task = Task { [weak self] in

@@ -29,6 +29,8 @@ enum ShotState: String {
     case panelTerminalNotconfigured = "panel-terminal-notconfigured"
     case panelTerminalConnected = "panel-terminal-connected"
     case panelTerminalScrolled = "panel-terminal-scrolled"
+    case panelLocation = "panel-location"
+    case panelLocationRoute = "panel-location-route"
     case settings
     case settingsProactive = "settings-proactive"
     case profile
@@ -90,6 +92,8 @@ enum ShotState: String {
             return .monitor
         case .panelTerminalNotconfigured, .panelTerminalConnected, .panelTerminalScrolled:
             return .terminal
+        case .panelLocation, .panelLocationRoute:
+            return .location
         default:
             return nil
         }
@@ -212,6 +216,24 @@ enum ShotFixture {
           {"schedule_id":"s_7","title":"아침 뉴스 요약","repeat":"daily","next_at":"2026-11-29T09:00:00.000+09:00",
            "enabled":false,"created_at":"2026-11-27T22:10:00.000+09:00"}
         ]}
+        """)
+    }
+
+    static var route: RouteSnapshot {
+        decode(RouteSnapshot.self, """
+        {"at":"2026-11-29T18:30:00.000+09:00",
+         "origin":{"name":"현재 위치(GPS)","lat":37.4979,"lng":127.0276},
+         "destination":{"name":"삼성역(수도권 2호선)","lat":37.5088,"lng":127.0631},
+         "recommended":"o2","options":[
+           {"id":"o1","label":"지하철","arrive_at":"2026-11-29T18:43:00.000+09:00",
+            "minutes":13,"cost_won":1400,"excluded":[],
+            "path":[[37.4979,127.0276],[37.5006,127.0364],[37.5088,127.0631]]},
+           {"id":"o2","label":"택시","arrive_at":"2026-11-29T18:45:00.000+09:00",
+            "minutes":15,"cost_won":7800,"excluded":[],
+            "path":[[37.4979,127.0276],[37.4994,127.0321],[37.5006,127.0364],
+                    [37.5015,127.0395],[37.5025,127.0436],[37.5035,127.0474],
+                    [37.5046,127.0510],[37.5058,127.0549],[37.5072,127.0591],[37.5088,127.0631]]}
+         ]}
         """)
     }
 

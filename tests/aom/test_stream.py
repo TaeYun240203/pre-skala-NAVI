@@ -497,3 +497,61 @@ def test_stream_trigger_off_the_line(client, fake_stt, fake_ask, harness):
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
     assert order == ["ask", "ask", "trigger"]
+
+
+def test_location_address_single_task(monkeypatch):
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+        points = []
+
+        async def address(lat, lng):
+            points.append((lat, lng))
+            entered.set()
+            await release.wait()
+            return "서울특별시 중구"
+
+        async def insert(*args):
+            pass
+
+        monkeypatch.setattr(routes.geo, "address", address)
+        monkeypatch.setattr(routes.db, "insert_location", insert)
+        at = routes.parse_time("2026-11-28T12:40:00+09:00")
+        s = routes.Session(uuid.uuid4(), "u_1", "test", at, None, detect.Detector(None))
+        msg = {"at": at.isoformat(), "lat": 37.5665, "lng": 126.978}
+        await routes.save_location(s, msg)
+        await asyncio.wait_for(entered.wait(), 1)
+        task = s.geo_task
+        await routes.save_location(s, msg)
+        assert s.geo_task is task and points == [(37.5665, 126.978)]
+        release.set()
+        await asyncio.wait_for(task, 1)
+        await routes.save_location(s, msg | {"lat": 37.5669})
+        assert s.geo_task is task
+        assert s.detector.address_at(37.5669, 126.978) == "서울특별시 중구"
+        await routes.save_location(s, msg | {"lat": 37.5680})
+        await asyncio.wait_for(s.geo_task, 1)
+        assert points == [(37.5665, 126.978), (37.5680, 126.978)]
+
+    asyncio.run(scenario())
+
+
+def test_stream_cancels_address_on_stop(client, monkeypatch):
+    from threading import Event
+
+    entered, cancelled = Event(), Event()
+
+    async def address(lat, lng):
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(routes.geo, "address", address)
+    with client.websocket_connect(URL) as ws:
+        open_session(ws)
+        ws.send_json({"type": "location", "at": "2026-11-28T12:40:00+09:00", "lat": 37.5665, "lng": 126.978})
+        assert entered.wait(1)
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    assert cancelled.is_set()
