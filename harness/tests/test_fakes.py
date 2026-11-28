@@ -18,7 +18,7 @@ from harness.fakes import backend, chat_mcp, scripted_llm
 from harness.fakes.runtime import serve_app as live_app
 from harness.fakes.scripted_llm import ScriptedLLM
 
-serve_app = partial(live_app, port=18201)
+serve_app = partial(live_app, port=0)
 
 
 @asynccontextmanager
