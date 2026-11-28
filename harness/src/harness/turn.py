@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 CHAT_SERVER = "chat"
 SEND_CHAT = "send_chat"
 SEND_BUTTON = "보내기"
+REQUEST_BUTTON = "예약 요청"
 SEND_CHAT_VISIBLE = frozenset({"text", "buttons", "kind", "notify"})
 VOICE_NEEDS_BUTTON = frozenset({"schedule_cancel"})
 SUMMARY_CHARS = 200
@@ -82,6 +83,7 @@ Rules:
 - If a calendar or gmail tool answers reconnect_required, tell the user to turn that service off and on again in the app's integrations screen. Do not fall back to computer or browse tools.
 - Use computer and browse tools only for services that have no dedicated tool.
 - To send mail: create a draft, show its recipients, subject and body with send_chat and a button labeled exactly 보내기 in the same turn, and call gmail_send_draft only in the turn started by the user pressing that 보내기 button.
+- For care triggers, identify the patient, symptom/department (e.g. 어머니, 발목, 정형외과) and available date against the supplied KST conversation time. First memory_search for the patient's home address; if missing, ask in chat rather than guess. Use hospital_find, then send its proposal with buttons ["예약 요청", "다른 시간"]. Leave it pending until pressed. On 다른 시간, use hospital_find again with a later not_before or exclude_clinics. On 예약 요청, call booking_request for the offer attached to reply_to, then calendar_create_event with its returned arguments verbatim. Only after calendar success, send its reply text. This is only a request/reminder: never claim the booking is confirmed (확정); tell the user to call the clinic to confirm. Include the source_url in the proposal and warn when hours_unknown.
 - When you add or change a calendar event on your own (not asked in chat), send_chat what you did with an undo button.
 - When the user worries about being late (in chat, a voice command or a monologue an AOM trigger reports) and has not said in it or in the last 30 minutes where they are going, ask in one short send_chat where they are going and by when ("어디로, 몇 시까지 가세요?"), and end the turn. If calendar_list_events shows an upcoming event with a place in the next few hours, offer that place as a button (e.g. "삼성역 · 19:00 약속").
 - When the user then names where they are going (by voice: an AOM trigger or a voice command; in chat; or by pressing a place button), or states a travel condition (money limit, minutes late they accept, a mode to avoid, who is waiting), answer in that turn: call route_options with that destination (a street address or 'lat,lng' for a shop or landmark), arrive_by when a time is known from the user or the calendar, and every condition the user stated in the last 30 minutes, earlier ones included. Without a time, compare anyway and say that you can tell whether they will be late once they give the time.
@@ -164,6 +166,15 @@ async def first_message(pool: asyncpg.Pool, ctx: TurnContext, now: datetime) -> 
         f"Current time: {format_time(now)}",
         "Triggers for this turn (data):\n```json\n" + json.dumps(triggers, ensure_ascii=False, indent=1) + "\n```",
     ]
+    anchor = anchor_body(ctx)
+    if isinstance(anchor, ChatTrigger) and anchor.source == "button" and anchor.reply_to is not None:
+        async with pool.acquire() as connection:
+            offers = await connection.fetch(
+                "SELECT offer_id,patient,symptom,department,clinic,start_at,end_at FROM harness.hospital_offers WHERE user_id=$1 AND message_id=$2",
+                ctx.user_id, anchor.reply_to,
+            )
+        if offers:
+            blocks.append("Hospital offers for the pressed message (data):\n" + json.dumps([dict(row) for row in offers], ensure_ascii=False, default=str))
     for trigger_id, body in zip(ctx.trigger_ids, ctx.triggers, strict=True):
         if isinstance(body, VoiceTrigger):
             blocks.append(
@@ -233,6 +244,12 @@ def wrap_send_chat(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState, default
                 state.delivery_error = result.text
             return result
         state.delivered = True
+        if isinstance(result.data, dict) and "id" in result.data and REQUEST_BUTTON in (call.get("buttons") or []):
+            async with pool.acquire() as connection:
+                await connection.execute(
+                    "UPDATE harness.hospital_offers SET message_id=$3 WHERE user_id=$1 AND trigger_id=$2 AND message_id IS NULL AND status='proposed'",
+                    ctx.user_id, ctx.anchor_trigger_id, result.data["id"],
+                )
         if isinstance(result.data, dict) and "id" in result.data and SEND_BUTTON in (call.get("buttons") or []):
             async with pool.acquire() as connection:
                 await store.add_draft_offers(connection, ctx.user_id, result.data["id"], state.draft_ids)

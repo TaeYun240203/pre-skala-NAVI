@@ -56,7 +56,7 @@ async def test_migration_creates_nothing_outside_harness(connection: asyncpg.Con
         memory = {"memory"} if await connection.fetchval("SELECT to_regtype('vector')") is not None else set()
         assert {row["tablename"] for row in tables} == {
             "triggers", "runs", "outbox", "schedules", "tool_effects", "run_steps", "draft_offers", "routes",
-            "stock_master", "stock_watches", "stock_alerts", "kis_tokens",
+            "stock_master", "stock_watches", "stock_alerts", "kis_tokens", "hospital_offers",
         } | memory
     finally:
         await transaction.rollback()

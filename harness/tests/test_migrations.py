@@ -9,7 +9,7 @@ import pytest_asyncio
 from harness import store
 
 CORE = {"triggers", "runs", "outbox", "schedules", "tool_effects", "run_steps", "draft_offers", "routes",
-        "stock_master", "stock_watches", "stock_alerts", "kis_tokens"}
+        "stock_master", "stock_watches", "stock_alerts", "kis_tokens", "hospital_offers"}
 
 
 @pytest_asyncio.fixture

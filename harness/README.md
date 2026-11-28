@@ -26,6 +26,7 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 | `OPENAI_API_KEY` | 없음 | OpenAI 모델과 임베딩용 키 |
 | `ANTHROPIC_API_KEY` | 없음 | Claude로 바꿀 때 쓰는 키 |
 | `HARNESS_OPENAI_MODEL` | `gpt-6.1-sol` | OpenAI 공급자일 때 모델 |
+| `HARNESS_SEARCH_MODEL` | `HARNESS_OPENAI_MODEL` 값 | 병원 검색용 Responses 모델. hosted `web_search` 지원 모델과 `OPENAI_API_KEY`가 필요하다 |
 | `HARNESS_MODEL` | `claude-opus-5-5` | Anthropic 공급자일 때 모델 |
 | `HARNESS_EMBED_MODEL` | `text-embedding-3-small` | 기억 임베딩 모델 |
 | `HARNESS_EMBED_DIMS` | `1536` | 임베딩 차원 |
@@ -101,6 +102,23 @@ KIS의 [현재가](https://github.com/koreainvestment/open-trading-api/blob/main
 메일 발송 승인은 초안을 보여 준 메시지의 `보내기` 버튼에 묶인다. 같은 턴에서 `gmail_create_draft`가 성공한 뒤 `send_chat`이 실제 메시지 ID를 돌려주고 `buttons`에 정확히 `보내기`가 있을 때만 `harness.draft_offers`에 유저·메시지·초안 ID를 기록한다. 재실행해도 같은 기록은 늘어나지 않는다. `gmail_send_draft`는 앵커가 `source=button`인 채팅이고, 버튼 텍스트의 앞뒤 공백을 제거한 값이 `보내기`이며, `reply_to` 메시지와 요청한 초안이 그 유저의 기록에 있을 때만 백엔드로 전달한다. 같은 메시지의 `취소`·다른 버튼, 직접 입력한 "보내줘" 같은 메시지, 다른 메시지의 버튼, AOM·예약 턴은 `needs_approval`로 거절한다. 초안의 수신자·제목·본문을 `보내기` 버튼과 함께 보여 주고 그 버튼을 누른 턴에서 보내야 한다.
 
 시험용 백엔드도 캘린더 생성·수정의 시작·종료를 검사한다. 종일 일정은 `YYYY-MM-DD`, 시간 일정은 UTC 오프셋이 있는 ISO 8601이며 종료가 시작보다 뒤여야 한다. 수정은 생략한 값을 고정 일정에서 가져와 함께 검사한다. 잘못된 날짜와 쓰기 도구의 스키마 검증 오류는 `bad_argument` 도구 오류로 돌려준다.
+
+## 병원 예약 요청
+
+`care` 트리거에서는 환자·증상·진료과와 가능한 날짜를 대화 시각(KST) 기준으로 정한다. 먼저 `memory_search`로 환자의 집 주소를 찾고, 없으면 채팅으로 묻는다. 사용자가 알려 준 주소는 기존 `memory_add`로 기억한다. 병원 검색은 별도 지도 클라이언트 없이 OpenAI Responses의 hosted `web_search`로 하며, 출처가 있는 병원 최대 3곳을 검증한다. 모델별 `web_search`와 `text.format` 조합 보장이 문서에 명시되지 않아 일반 텍스트로 엄격한 JSON을 요청하고 Pydantic으로 검사한다. 잘못된 검색 결과나 키 누락은 도구 오류로 반환한다.
+
+| 도구 | 인자 | 결과 |
+| --- | --- | --- |
+| `hospital_find` | `patient`, `symptom`, `department`, `date`(YYYY-MM-DD), `address`, 선택 `preferred_time`·`not_before`(HH:MM KST), `exclude_clinics`(병원 이름 목록) | 요일, 병원·전화·출처, 30분 제안, `offer_id`, `hours_unknown`, 제안 문구와 `예약 요청`·`다른 시간` 버튼 |
+| `booking_request` | `offer_id` | 승인된 제안의 `calendar_create_event` 인자와 등록 후 보낼 문구. 실제 병원 예약 API는 호출하지 않는다 |
+
+희망 시간이 진료시간 안이고 점심시간과 겹치지 않으면 그 시간을 쓴다. 아니면 개원 1시간 뒤와 10시 중 늦은 시각부터 정시 슬롯을 고른다. `not_before`는 하한이며 지난 날짜·시각은 제안하지 않는다. 진료시간을 모르면 희망 시간 또는 13시를 제안하고 확인 필요를 알린다. `다른 시간`은 하한을 늦추거나 병원 이름을 제외해 다시 검색한다.
+
+제안은 `harness.hospital_offers`에 `proposed`로 남는다. 같은 턴의 `send_chat`이 `예약 요청` 버튼과 실제 메시지 ID를 돌려줄 때 그 행의 `message_id`에 연결한다. 병원 정보와 상태가 이미 같은 행에 있어 `draft_offers`를 재사용하는 것보다 단순하다. 사용자가 대화를 이어 가는 동안에도 사라지지 않는다. 이후 버튼 턴에는 연결된 `offer_id`와 제안 내용을 모델에 제공한다. 같은 유저·메시지의 `예약 요청` 버튼만 `booking_request`를 통과하며, 상태는 한 번만 `requested`로 바뀐다. 도구 결과와 쓰기는 기존 effect journal로 재실행에 대비한다.
+
+승인 후 모델은 반환된 인자를 그대로 `calendar_create_event`에 전달한다. 제목은 `[예약 요청] 병원 · 환자 증상`, 장소는 병원 주소, 설명에는 전화·출처와 전화 확인 안내가 들어간다. 캘린더 등록 성공 뒤에만 요청 등록을 알린다. `requested`는 사용자 승인 상태이지 진료 예약이나 캘린더 쓰기의 성공 상태가 아니다. 병원 예약이 확정됐다고 말하지 않으며, 병원에 전화해 확정하도록 안내한다.
+
+실검색 확인(키를 가진 컴퓨터, `harness`에서): `OPENAI_API_KEY=... HARNESS_SEARCH_MODEL=<web_search 지원 모델> .venv/bin/python dev/hospital_search_smoke.py '서울 종로구 세종대로 1' 2026-12-02`. 정상은 `PASS`, 키가 없으면 `SKIP no OPENAI_API_KEY`, 검색·검증 실패는 `FAIL 이유`와 종료 코드 1이다. 키는 출력하지 않는다.
 
 ## 계약과 다른 점
 

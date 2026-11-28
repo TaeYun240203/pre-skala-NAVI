@@ -17,6 +17,7 @@ class Settings(BaseModel):
     database_url: str
     llm_provider: Literal["openai", "anthropic", "scripted", "none"]
     openai_model: str = "gpt-6.1-sol"
+    search_model: str = Field(default_factory=lambda data: data["openai_model"])
     model: str = "claude-opus-5-5"
     embed_model: str = "text-embedding-3-small"
     embed_dims: int = Field(default=1536, gt=0)
