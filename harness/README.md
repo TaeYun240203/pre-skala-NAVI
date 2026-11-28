@@ -70,6 +70,8 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 
 AOM의 `interest` 이벤트에서 들은 상장 회사 이름을 `stock_watch`로 저장하면 유저·종목마다 평일 예약 하나를 만든다. 이름이 여러 종목과 맞으면 저장하지 않고 후보를 돌려주며, 모델은 버튼으로 종목을 확인한다. 예약 턴은 `stock_check`가 `should_alert=true`를 돌려줄 때만 `notify_text`를 그대로 `send_chat(notify="alert")` 한 번으로 보낸다. 알림 한 개 안에 종목명, 가격, 전일 종가 대비 하락률, 시세 시각이 들어간다. 하루·유저·종목마다 한 번 기록하며 같은 트리거 재실행에는 같은 시세를 돌려준다.
 
+채팅에서 종목 이야기를 해도 같은 `stock_watch`를 쓴다. 저장되면 `chart_url`(네이버 증권 전체 화면 차트 `https://m.stock.naver.com/fchart/domestic/stock/<코드>`)을 돌려주고, 모델은 묻지 않고 `computer_shell(target="workspace", command="browser <chart_url>")`로 워크스페이스 브라우저에 차트를 띄운다. 띄우면 `send_chat(notify="silent", panel="monitor")`로 짧게 알리고, 앱은 그 메시지를 받으면 워크스페이스 화면 패널을 연다. 워크스페이스가 없거나 실패하면 아무 말도 하지 않는다.
+
 키가 없을 때 쓰는 다음 금융(`https://finance.daum.net/api/quotes/A<코드>`)은 공개 문서가 없는 웹 API라 예고 없이 바뀌거나 막힐 수 있다. `Referer: https://finance.daum.net/` 헤더가 없으면 403을 준다. `tradePrice`와 `tradeTime`은 20:00까지 이어지는 넥스트레이드 시간외 거래를 포함하므로, 가격은 정규장 가격인 `regularTradePrice`, 전일 종가는 `prevClosingPrice`, 시세 시각은 `tradeDate`·`tradeTime`과 그날 15:30 중 이른 쪽을 쓴다. 15:30이 지났는데 `regularTradePrice`가 없으면 보내지 않는다. `.venv/bin/python dev/daum_smoke.py --code 005930`으로 실제 조회를 확인한다(DB·키 필요 없음).
 
 KIS의 [현재가](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_price/chk_inquire_price.py)에는 체결 시각이 없고 `stck_sdpr`는 전일 종가가 아닌 기준가다. [당일분봉](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/inquire_time_itemchartprice/chk_inquire_time_itemchartprice.py)의 `stck_prdy_clpr`, `stck_bsop_date`, `stck_cntg_hour`로 전일 종가와 실제 시세 분을 확인한다. 요청 시각을 시세 시각으로 꾸미지 않는다. 현재가와 최신 분봉 가격이 다르거나 조회가 실패하면 보내지 않는다. 15:30 이후 분봉은 `HH:MM 종가`, 그 전은 `HH:MM 기준`으로 표시한다. 휴장일의 지난 영업일 시세도 알리지 않는다. 평일 예약은 공휴일 달력을 따로 갖지 않는다.

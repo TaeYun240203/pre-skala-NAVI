@@ -17,6 +17,8 @@ from harness.kis import KisClient, KisUnavailable
 from harness.memory_tools import text_argument
 from harness.tools import ToolRegistry, ToolSpec, TurnContextLike
 
+CHART_URL = "https://m.stock.naver.com/fchart/domestic/stock/{code}"
+
 
 def alert_result(row: asyncpg.Record, watch: asyncpg.Record, should_alert: bool) -> ToolResult:
     as_of = row["as_of"].astimezone(KST)
@@ -72,7 +74,8 @@ def register(registry: ToolRegistry, *, pool: asyncpg.Pool, settings: Settings,
                 schedule_id = schedule["schedule_id"]
                 await connection.execute("UPDATE harness.stock_watches SET schedule_id=$3 WHERE user_id=$1 AND code=$2",
                                          ctx.user_id, stock["code"], schedule_id)
-        return ToolResult(data={"saved": True, "code": stock["code"], "name": stock["name"], "schedule_id": schedule_id})
+        return ToolResult(data={"saved": True, "code": stock["code"], "name": stock["name"], "schedule_id": schedule_id,
+                                "chart_url": CHART_URL.format(code=stock["code"])})
 
     async def stock_check(ctx: TurnContextLike, args: dict, *, conn: asyncpg.Connection | None = None) -> ToolResult:
         code = text_argument(args, "code")
@@ -111,11 +114,16 @@ def register(registry: ToolRegistry, *, pool: asyncpg.Pool, settings: Settings,
 
     registry.extend([
         ToolSpec("stock_watch",
-                 "On an AOM interest event about a listed company/stock the user heard, remember it and schedule "
+                 "On an AOM interest event about a listed company/stock the user heard, or when the user talks "
+                 "about one in chat, remember it and schedule "
                  "a weekday price check. name is the actual listed company name, not a guessed ticker. "
                  "heard_context is a short phrase such as 회사에서. When candidates are ambiguous, ask the user "
                  "via send_chat buttons bearing the candidate names; save only after they choose. "
-                 "A successful watch needs no immediate proactive message; the scheduled check sends any drop alert.",
+                 "After a save, show the stock's chart on the user's workspace screen without asking: "
+                 "computer_shell(target='workspace', command='browser ' + chart_url). If it succeeds, send one short "
+                 "send_chat with notify='silent' and panel='monitor' (e.g. '삼성전자 차트를 띄웠어요.') so the app opens "
+                 "that screen; if it fails, say nothing about it. Otherwise a successful watch needs no immediate "
+                 "message; the scheduled check sends any drop alert.",
                  {"type": "object", "properties": {"name": {"type": "string"}, "heard_context": {"type": "string"}},
                   "required": ["name"], "additionalProperties": False}, stock_watch, journal=True),
         ToolSpec("stock_check",

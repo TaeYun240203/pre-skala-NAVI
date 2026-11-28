@@ -103,6 +103,7 @@ async def test_watch_exact_match_creates_one_weekday_schedule(registry, pool):
         rows = await conn.fetch("SELECT * FROM harness.schedules")
         watches = await conn.fetch("SELECT * FROM harness.stock_watches")
     assert result.data["code"] == "005930" and len(rows) == len(watches) == 1
+    assert result.data["chart_url"] == "https://m.stock.naver.com/fchart/domestic/stock/005930"
     assert rows[0]["repeat"] == "weekdays" and rows[0]["next_at"] == datetime(2026, 12, 1, 15, 35, tzinfo=KST)
     assert watches[0]["trigger_id"] == "t_1" and watches[0]["schedule_id"] == rows[0]["schedule_id"]
 
