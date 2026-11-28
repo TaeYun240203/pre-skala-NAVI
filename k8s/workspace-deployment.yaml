@@ -22,7 +22,7 @@ spec:
       terminationGracePeriodSeconds: 15
       containers:
         - name: workspace
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:eeaee78f29ebbb3723a72184b4b07f43196ba8da2de059037275e8f2907a5c00
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:f2bdf2ff121970c61eba9ae30a71848c5f182546a81acec724076b13e15df994
           ports:
             - name: http
               containerPort: 8100
@@ -68,39 +68,11 @@ spec:
               drop: ["ALL"]
               add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "KILL", "AUDIT_WRITE"]
           volumeMounts:
-            - name: terminal-code
-              mountPath: /opt/skala/executor/bridge.py
-              subPath: bridge.py
-              readOnly: true
-            - name: terminal-code
-              mountPath: /opt/skala/executor/executor.py
-              subPath: executor.py
-              readOnly: true
-            - name: terminal-code
-              mountPath: /opt/skala/executor/link.py
-              subPath: link.py
-              readOnly: true
-            - name: terminal-code
-              mountPath: /opt/skala/executor/shellrun.py
-              subPath: shellrun.py
-              readOnly: true
-            - name: terminal-code
-              mountPath: /opt/skala/executor/terminal.py
-              subPath: terminal.py
-              readOnly: true
-            - name: terminal-code
-              mountPath: /opt/skala/supervisor.py
-              subPath: supervisor.py
-              readOnly: true
             - name: seats
               mountPath: /home/seats
             - name: dshm
               mountPath: /dev/shm
       volumes:
-        - name: terminal-code
-          configMap:
-            name: workspace-terminal-9b9eabb
-            defaultMode: 0555
         - name: seats
           persistentVolumeClaim:
             claimName: team-data
