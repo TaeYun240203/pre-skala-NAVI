@@ -268,7 +268,12 @@ async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
                 log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
         if detect.passes(sentence.text):  # 저장을 기다리지 않고 먼저 건다. 저장은 거르개와 무관하게 한다 (A-8 2.4)
             s.detector.add(start, end, sentence.speaker, sentence.text, stt_ms, t0)
-            s.detector.poke()
+            if called := s.detector.wake():  # 호명은 처리 줄을 기다리지 않고 바로 저장·트리거
+                task = asyncio.create_task(s.detector.on_change(called))
+                s.triggers.add(task)
+                task.add_done_callback(s.triggers.discard)
+            else:
+                s.detector.poke()
         try:
             await db.insert_transcript(
                 s.user_id, s.session_id, s.device_id, start, end, sentence.speaker, sentence.text, stt.STT_NAME
@@ -401,7 +406,7 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
             continue
         d.add(s.start, s.end, s.speaker, s.text)
         t = time.perf_counter()
-        change = await d.round()
+        change = d.wake() or await d.round()
         if change:
             ms = round((time.perf_counter() - t) * 1000)
             await save_event(body.user_id, sid, change, {"stt": "inject", "detect": detect.MODEL})
