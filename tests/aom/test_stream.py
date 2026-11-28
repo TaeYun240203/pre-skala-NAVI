@@ -395,7 +395,7 @@ def test_location_move_detects(client, fake_stt, fake_ask):
 
 def test_stream_saves_event(client, fake_stt, fake_ask, query):
     fake_stt.emit = [(FRAME, Sentence("다음 주 목요일은 휴강입니다", 0, 90, "1"))]
-    fake_ask.replies = [no_change(call=True, kind="event", category="person", what="교수 소개", evidence=[1])]
+    fake_ask.replies = [no_change(verdict="info_only", kind="event", category="person", what="교수 소개", evidence=[1])]
     with client.websocket_connect(URL) as ws:
         sid = open_session(ws)
         ws.send_bytes(bytes(FRAME))
@@ -406,7 +406,7 @@ def test_stream_saves_event(client, fake_stt, fake_ask, query):
         "select event_id, called, reason, prompt, context->>'who', stage_ms, models from aom.events"
         " where session_id = %s", sid)
     assert eid.startswith("e_")
-    assert (called, reason, prompt) == (False, "MVP 기준 밖", "")  # ⑥-a 뒤 값. 채우기가 까닭을 덮지 않는다
+    assert (called, reason, prompt) == (False, detect.VERDICTS["info_only"], "")  # 판정의 까닭. 채우기가 덮지 않는다
     assert who == "채운 사람"  # 부르지 않은 사건도 나머지 칸을 채운다
     assert set(stage) == {"stt", "detect", "gate", "save", "fill"} and isinstance(stage["stt"], int)
     assert models == {"stt": STT_NAME, "detect": detect.MODEL}

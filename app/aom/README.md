@@ -9,7 +9,7 @@
 
 | 위치 | 내용 |
 | --- | --- |
-| `app/aom/` | 모듈 코드. `routes.py`(입구·세션), `stt.py`·`vad.py`(Soniox, 무음 감지), `detect.py`(거르개·LLM 판단 호출·MVP 기준·부른 일 칸 채우기), `trigger.py`(하네스 트리거), `db.py`(`aom` 스키마), `session.py`(바이트 시계) |
+| `app/aom/` | 모듈 코드. `routes.py`(입구·세션), `stt.py`·`vad.py`(Soniox, 무음 감지), `detect.py`(거르개·LLM 판단 호출·개입 판단·부른 일 칸 채우기), `trigger.py`(하네스 트리거), `db.py`(`aom` 스키마), `session.py`(바이트 시계) |
 | `tests/aom/` | pytest. `DATABASE_URL`이 없으면 DB 테스트는 건너뛴다 |
 | `tools/aom/` | 시험 도구: `fake_app.py`(가짜 앱), `fake_harness.py`(가짜 하네스), `eval_format.py`·`eval_call.py`(평가)와 대본 |
 | `docs/aom/plan.md` | 단계별 계획·판단 근거·실측 결과 |

@@ -396,7 +396,7 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
     d = detect.Detector(body.user_name, None, *await load_context(body.user_id, started_at))
     if body.location:
         d.moved(body.location.at, body.location.lat, body.location.lng)
-    changes = []
+    changes, holds = [], []
     for i, s in enumerate(body.sentences, 1):
         try:
             await db.insert_transcript(body.user_id, sid, "inject", s.start, s.end, s.speaker, s.text, "inject")
@@ -412,8 +412,11 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
             await save_event(body.user_id, sid, change, {"stt": "inject", "detect": detect.MODEL})
             await finish_event(body.user_id, change)
             changes.append(change | {"after": i, "ms": ms})
+        elif d.verdict:  # 변화 없음으로 참은 회차의 까닭 (호명 문장은 판정이 없다)
+            holds.append({"after": i, "verdict": d.verdict})
+            d.verdict = None
     try:
         await db.end_session(sid, max([s.end for s in body.sentences] + times), "stop")
     except Exception:
         log.exception("주입 세션 종료 저장 실패")
-    return {"changes": changes, "failures": d.failures}
+    return {"changes": changes, "holds": holds, "failures": d.failures}

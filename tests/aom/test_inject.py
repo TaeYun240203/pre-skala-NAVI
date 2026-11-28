@@ -69,6 +69,7 @@ def test_inject_returns_changes(monkeypatch, query, harness):
     assert (c["when_start"], c["when_end"]) == ("2026-11-28T12:40:01+09:00", "2026-11-28T12:40:03+09:00")
     assert isinstance(c["ms"], int)
     assert out["failures"] == 0
+    assert out["holds"] == [{"after": 3, "verdict": "nothing_new"}]  # 변화 없음으로 참은 회차의 까닭
     assert c["called"] is True and c["event_id"].startswith("e_")
     assert set(c["stage_ms"]) == {"stt", "detect", "gate", "save", "trigger", "fill"}
     assert (c["who"], c["reason"], c["prompt"]) == ("채운 사람", detect.VERDICTS["user_schedule"], "") and "input" not in c

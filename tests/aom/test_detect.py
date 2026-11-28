@@ -275,16 +275,47 @@ def test_warm_without_key(monkeypatch):
     ("event", "schedule", True, True),
     ("event", "promise", True, True),
     ("event", "todo", True, True),
-    ("event", "person", True, False),
-    ("event", "other", True, False),
-    ("state", "other", True, False),
+    ("event", "person", True, True),
+    ("event", "other", True, True),
+    ("state", "other", True, True),  # 상태 변화도 넘긴다. 말할지는 하네스가 정한다
     ("event", "todo", False, False),
+    ("state", "other", False, False),
 ])
 def test_gate(kind, category, call, called):
-    out = detect.gate(change(call=call, kind=kind, category=category) | {"reason": "", "call": call})
+    out = detect.gate(change(call=call, kind=kind, category=category) | {"reason": "까닭", "call": call})
     assert out["called"] is called
-    in_mvp = kind == "event" and category in detect.MVP_CATEGORIES
-    assert out["reason"] == ("" if in_mvp else "MVP 기준 밖")
+    assert out["reason"] == "까닭"  # 까닭은 verdict에서 온 그대로다
+
+
+def test_round_state_called_once(asked):
+    """상태가 바뀌면 부르고, 같은 상태를 또 내면 부르지 않는다."""
+    d = Detector(None)
+    d.add(T0, T0 + timedelta(seconds=1), "1", "회의 시작하겠습니다")
+    state = change(verdict="user_state", kind="state", what="회의 중", evidence=[1], prompt="회의가 시작됐다")
+    asked.replies = [dict(state), dict(state)]
+    first, again = run(d.round()), run(d.round())
+    assert (first["called"], first["reason"], first["prompt"]) == (True, detect.CALL_VERDICTS["user_state"], "회의가 시작됐다")
+    assert (again["called"], again["reason"], again["prompt"]) == (False, detect.SAME_STATE, "")
+
+
+@pytest.mark.parametrize("verdict", ["user_claim", "user_question", "user_news"])
+def test_round_other_event_called(asked, verdict):
+    """일정이 아닌 사건(혼잣말 물음, 바뀐 사실, 확인할 말)도 부르는 verdict면 넘긴다."""
+    d = Detector(None)
+    d.add(T0, T0 + timedelta(seconds=1), "1", "그게 뭐였더라")
+    asked.replies = [change(verdict=verdict, kind="event", category="other", what="일", evidence=[1], prompt="메모")]
+    c = run(d.round())
+    assert (c["called"], c["prompt"], d.verdict) == (True, "메모", verdict)
+
+
+def test_round_keeps_hold_verdict(asked, caplog):
+    """변화 없음으로 참은 까닭이 남는다 (주입 응답과 회차 로그)."""
+    caplog.set_level("INFO", logger="aom")
+    d = Detector(None)
+    d.add(T0, T0 + timedelta(seconds=1), "1", "언제 한번 보자")
+    asked.replies = [change(verdict="not_decided")]
+    assert run(d.round()) is None
+    assert d.verdict == "not_decided" and "round verdict=not_decided kind=none" in caplog.text
 
 
 def test_round_stage_ms(monkeypatch):
@@ -371,7 +402,7 @@ def test_round_logs_latency(asked, caplog):
     d = Detector(None)
     d.add(T0, T0 + timedelta(seconds=1), "1", "오늘 날씨가 좋네요", stt_ms=600, heard=time.perf_counter() - 0.6)
     assert run(d.round()) is None
-    m = re.search(r"round kind=none detect_ms=(\d+) e2e_ms=(\d+)", caplog.text)
+    m = re.search(r"round verdict=nothing_new kind=none detect_ms=(\d+) e2e_ms=(\d+)", caplog.text)
     assert m and int(m[2]) >= 600
 
 
@@ -387,7 +418,7 @@ def test_ask_stops_at_none(monkeypatch):
         return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
 
     monkeypatch.setattr(detect, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-    assert run(detect.ask("입력")) == change()
+    assert run(detect.ask("입력")) == change(verdict="not_decided")  # 참은 까닭은 남긴다
 
 
 def test_ask_none_inside_text_is_not_cut(monkeypatch):
@@ -448,10 +479,10 @@ def test_fill(monkeypatch):
     assert isinstance(c["stage_ms"]["fill"], int)
     assert "service_tier" not in b  # 채우기는 급하지 않다. 보통 등급
     assert "비서를 불렀다" in b["input"]
-    quiet = fill_change() | {"called": False, "reason": detect.OUT_OF_MVP}
+    quiet = fill_change() | {"called": False, "reason": "참은 까닭"}
     run(detect.fill(quiet, "회차 입력"))  # 부르지 않은 사건도 채운다. 까닭은 판정에서 정해져 채우지 않는다
     assert "비서를 부르지 않았다" in seen["body"]["input"]
-    assert (quiet["who"], quiet["reason"]) == ("교수", detect.OUT_OF_MVP)
+    assert (quiet["who"], quiet["reason"]) == ("교수", "참은 까닭")
 
 
 def test_fill_failure_keeps_blank(monkeypatch):
