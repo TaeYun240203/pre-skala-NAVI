@@ -99,6 +99,7 @@ final class MessagesCodingTests: XCTestCase {
         {"access_token":"demo","expires_at":"\(time)","user":{"user_id":"u_1","name":"시연 사용자","email":"demo@example.com","picture":null,"plan":"free","profile":{"age":null,"phone":null,"occupation":"디자이너"}}}
         """)
         XCTAssertEqual(login.accessToken, "demo")
+        XCTAssertNil(login.isNewUser)
         XCTAssertEqual(login.expiresAt, time)
         XCTAssertEqual(login.user.userId, "u_1")
         XCTAssertEqual(login.user.name, "시연 사용자")
@@ -122,6 +123,22 @@ final class MessagesCodingTests: XCTestCase {
         XCTAssertEqual(schedules[1].repeat, "daily")
         XCTAssertFalse(schedules[1].enabled)
         XCTAssertNil(schedules[1].nextAt)
+    }
+
+    func testNewAccountSignalAndNationalityMessage() throws {
+        for isNewUser in [true, false] {
+            let login = try decode(LoginResponse.self, """
+            {"access_token":"demo","expires_at":"\(time)","is_new_user":\(isNewUser),"user":{"user_id":"u_1","name":"민지"}}
+            """)
+            XCTAssertEqual(login.isNewUser, isNewUser)
+        }
+        let answer = try XCTUnwrap(SendMessageBody.nationalityAnswer(" 대한민국 "))
+        XCTAssertEqual(answer.text, "유저는 대한민국 국적입니다.")
+        XCTAssertNotNil(UUID(uuidString: answer.clientId))
+        XCTAssertEqual(SendMessageBody.nationalityAnswer("캐나다")?.clientId, answer.clientId)
+        XCTAssertNil(SendMessageBody.nationalityAnswer(" \n "))
+        XCTAssertNil(SendMessageBody.nationalityAnswer("대한민국\n캐나다"))
+        XCTAssertNil(SendMessageBody.nationalityAnswer(String(repeating: "가", count: 81)))
     }
 
     func testSlackIntegrationAndCallback() throws {

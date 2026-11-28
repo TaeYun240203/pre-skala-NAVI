@@ -42,7 +42,8 @@ struct ChatShell: View {
 
     private var chat: ChatView {
         let dismiss: (() -> Void)? = showsGuide ? { closeGuide() } : nil
-        return ChatView(model: model, onMenu: openDrawer, openPanel: openPanel, dismissGuide: dismiss)
+        return ChatView(model: model, onMenu: openDrawer, canSwipeToOpenMenu: path.isEmpty && !drawerOpen,
+                        openPanel: openPanel, dismissGuide: dismiss)
     }
 
     private var drawer: SideDrawer {
@@ -92,15 +93,18 @@ struct ChatShell: View {
 struct ChatView: View {
     let model: AppModel
     let onMenu: () -> Void
+    let canSwipeToOpenMenu: Bool
     let openPanel: ChatPanel?
     let dismissGuide: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var composerFocused: Bool
     @State private var keyboardUp = false
 
-    init(model: AppModel, onMenu: @escaping () -> Void, openPanel: ChatPanel?, dismissGuide: (() -> Void)?) {
+    init(model: AppModel, onMenu: @escaping () -> Void, canSwipeToOpenMenu: Bool,
+         openPanel: ChatPanel?, dismissGuide: (() -> Void)?) {
         self.model = model
         self.onMenu = onMenu
+        self.canSwipeToOpenMenu = canSwipeToOpenMenu
         self.openPanel = openPanel
         self.dismissGuide = dismissGuide
         _keyboardUp = State(initialValue: ShotState.current?.panelCollapsed ?? false)
@@ -137,12 +141,10 @@ struct ChatView: View {
                     ComposerBar(store: store, focused: $composerFocused)
                 }
             }
+            .gesture(DrawerEdgeSwipe(isEnabled: canSwipeToOpenMenu, openMenu: openMenu))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        composerFocused = false
-                        onMenu()
-                    } label: {
+                    Button(action: openMenu) {
                         Label("메뉴", systemImage: "line.3.horizontal")
                     }
                     .accessibilityIdentifier("chat.menu")
@@ -199,8 +201,47 @@ struct ChatView: View {
         }
     }
 
+    private func openMenu() {
+        composerFocused = false
+        onMenu()
+    }
+
     private func setKeyboard(_ up: Bool) {
         guard ShotState.current == nil else { return }
         withAnimation(reduceMotion ? nil : .snappy) { keyboardUp = up }
+    }
+}
+
+private struct DrawerEdgeSwipe: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let openMenu: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let recognizer = UIScreenEdgePanGestureRecognizer()
+        recognizer.edges = .left
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        recognizer.isEnabled = isEnabled
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        guard isEnabled, recognizer.state == .ended else { return }
+        let translation = recognizer.translation(in: recognizer.view)
+        guard translation.x >= Size.hit, translation.x > abs(translation.y) else { return }
+        openMenu()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView
+        }
     }
 }
