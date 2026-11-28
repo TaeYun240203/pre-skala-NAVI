@@ -36,7 +36,7 @@ class ExpiredConsent(GoogleFailure):
 
 class ReconnectRequired(GoogleFailure):
     def __init__(self):
-        super().__init__(403, "앱의 연동 화면에서 해당 서비스를 껐다가 다시 켜 주세요.")
+        super().__init__(403, "앱의 연동 화면에서 구글 연동을 껐다가 캘린더와 Gmail을 각각 다시 켜 주세요. 끄면 두 서비스가 함께 해제돼요.")
 
 
 def send(method, url, **kwargs):
