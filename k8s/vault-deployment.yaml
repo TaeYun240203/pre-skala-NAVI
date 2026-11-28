@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: vault
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:f5c4cee5d0de88da3c037c1de5d0e7b4fa883c6f0e4fe04b53935aeb9851e66b
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:eb0ae0a3352f5472f679bc8019c2e57b865dd74e40ed8118c9d3d6c835626762
           ports:
             - name: http
               containerPort: 8000
