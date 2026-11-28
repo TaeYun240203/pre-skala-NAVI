@@ -1,0 +1,117 @@
+name: chat CI and deploy
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "chat/**"
+      - "k8s/chat-service.yaml"
+      - ".github/workflows/deploy-chat.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "chat/**"
+      - ".github/workflows/deploy-chat.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ap-northeast-2
+  ECR_REPOSITORY: psh-14
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: chat
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run pytest -q
+      - run: uv run ruff check
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    concurrency:
+      group: chat-deploy
+      cancel-in-progress: true
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::881490135253:role/pre-skala-hackathon-psh-14-gha
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and publish chat image
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./chat
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:chat-${{ github.sha }}
+          cache-from: type=gha,scope=chat
+          cache-to: type=gha,scope=chat,mode=max
+      - name: Publish the deployment manifest for Argo CD
+        env:
+          CHAT_IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$CHAT_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          for attempt in 1 2 3; do
+            git fetch origin main
+            if ! git diff --quiet "$GITHUB_SHA" origin/main -- chat .github/workflows/deploy-chat.yaml; then
+              echo "Chat source changed while this image was building."
+              exit 0
+            fi
+
+            git switch --detach origin/main
+            template=chat/deploy/deployment.yaml
+            manifest=k8s/chat-deployment.yaml
+            grep -q '^ *image: CHAT_IMAGE$' "$template"
+            sed "s|image: CHAT_IMAGE$|image: $CHAT_IMAGE|" "$template" > "$manifest"
+            git add -- "$manifest"
+            if git diff --cached --quiet; then
+              exit 0
+            fi
+            git commit -m "deploy(chat): ${GITHUB_SHA::7} [skip ci]"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Manifest push attempt $attempt failed."
+          done
+
+          echo "Unable to publish the chat deployment manifest."
+          exit 1

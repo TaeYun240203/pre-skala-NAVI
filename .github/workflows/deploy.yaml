@@ -13,6 +13,7 @@ on:
       - "harness/**"
       - ".github/workflows/deploy-harness.yaml"
       - "chat/**"
+      - ".github/workflows/deploy-chat.yaml"
       - "vault/**"
       - ".github/workflows/deploy-vault.yaml"
       - "computer/**"
