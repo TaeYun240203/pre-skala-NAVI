@@ -82,6 +82,17 @@ async def post_message(
     )
 
 
+@router.post("/v1/reset")
+async def reset(body: dict, user_id: str = Depends(current_user_id)):
+    """리허설용. 부른 유저 자신의 기록만 지운다. 실수로 불리지 않게 본문에 자기 user_id를 다시 적게 한다."""
+    if body.get("confirm") != user_id:
+        raise HTTPException(422, "confirm에 자기 user_id를 넣어야 한다")
+    deleted, row = await messages.reset_user(state.pool, user_id)
+    if row is not None:
+        await deliver(user_id, row)
+    return {"deleted": deleted, "message": None if row is None else messages.to_app_json(row)}
+
+
 @router.websocket("/v1/stream")
 async def stream(websocket: WebSocket):
     try:
