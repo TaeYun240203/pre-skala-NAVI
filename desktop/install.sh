@@ -51,4 +51,9 @@ PYTHONDONTWRITEBYTECODE=1 "$uv" run --quiet --script "$dest/mr.skala.app/Content
 
 echo "설치했습니다: $dest/mr.skala.app"
 echo "처음 실행하면 '내 컴퓨터'에 쓸 화면 기록·손쉬운 사용 권한을 물을 수 있습니다. 시스템 설정에서 mr.skala를 허용해 주세요."
-open "$dest/mr.skala.app"
+if pgrep -x MrSkalaDesktop >/dev/null; then
+  # 열린 창(확인 창 등)이 있으면 앱이 종료를 거절한다. 그때는 예전 앱이 계속 돈다
+  echo "떠 있던 mr.skala가 종료되지 않았습니다. 앱을 ⌘Q로 닫고 다시 열면 새 판이 뜹니다."
+else
+  open "$dest/mr.skala.app"
+fi
