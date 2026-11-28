@@ -33,8 +33,8 @@ def score(gold, calls):
     for c in calls:
         text = " ".join(c[k] for k in ("what", "how", "why", "detail", "where"))
         hits = [i for i, g in enumerate(gold) if (
-            c["kind"] == "state" and c.get("moment") == g["moment"] if "moment" in g else
-            c["kind"] != "state" and all(any(a in text for a in k.split("|")) for k in g["keys"])
+            c.get("kind") == "state" and c.get("moment") == g["moment"] if "moment" in g else
+            c.get("kind") != "state" and all(any(a in text for a in k.split("|")) for k in g["keys"])
             and ("category" not in g or c.get("category") == g["category"]))]
         if not hits:
             tags.append("정답밖")
