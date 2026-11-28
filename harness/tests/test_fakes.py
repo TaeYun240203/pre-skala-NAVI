@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta
+from functools import partial
 from urllib.parse import urlsplit
 
 import httpx2
@@ -14,13 +15,17 @@ from pydantic import TypeAdapter
 
 from harness.adapters.llm import LLMReply, ToolCall
 from harness.fakes import backend, chat_mcp, scripted_llm
-from harness.fakes.runtime import serve_app
+from harness.fakes.runtime import serve_app as live_app
 from harness.fakes.scripted_llm import ScriptedLLM
+
+serve_app = partial(live_app, port=18201)
 
 
 @asynccontextmanager
-async def connect(url: str, user: str | None = "u_1") -> AsyncIterator[Client]:
+async def connect(url: str, user: str | None = "u_1", token: str | None = None) -> AsyncIterator[Client]:
     headers = {"X-User-Id": user} if user is not None else {}
+    if token is not None:
+        headers["X-Internal-Token"] = token
     async with httpx2.AsyncClient(headers=headers, timeout=5, trust_env=False) as http:
         async with Client(streamable_http_client(url, http_client=http)) as client:
             yield client
@@ -110,9 +115,11 @@ async def test_users_have_separate_ids_state_and_dedupe() -> None:
 @pytest.mark.parametrize(("args", "ids"), [
     ({}, [1, 2, 3, 4]), ({"limit": 2}, [3, 4]), ({"before": 3}, [1, 2]),
     ({"query": "ALArm"}, [1, 3]), ({"query": "missing"}, []),
+    ({"query": "al arm"}, []), ({"query": "alarm", "limit": 1}, [3]),
     ({"query": "alarm", "before": 3}, [1]), ({"kind": "proactive"}, [2, 4]),
     ({"limit": -4}, [4]), ({"limit": 300}, [1, 2, 3, 4]),
     ({"from_at": "2026-11-28T10:01:00+09:00", "to_at": "2026-11-28T10:03:00+09:00"}, [2, 3]),
+    ({"from_at": "2026-11-28T01:01:00Z", "to_at": "2026-11-28T01:03:00Z"}, [2, 3]),
 ])
 async def test_read_chat_orders_old_to_new(args: dict, ids: list[int]) -> None:
     # Given deterministic messages across four minutes.
@@ -191,9 +198,14 @@ async def test_buttons_follow_latest_agent_and_are_single_use(new_agent: bool) -
             response = await http.post("/_test/user_message", json=body)
             assert response.status_code == (409 if new_agent else 200)
             assert (await http.post("/_test/user_message", json=body)).status_code == 409
+            history = (await chat.call_tool("read_chat", {})).structured_content["messages"]
+            assert len(history) == 3
+            if not new_agent:
+                assert history[-1]["source"] == "button" and history[-1]["reply_to"] == 1
+                assert "kind" not in history[-1] and "buttons" not in history[0]
 
 
-@pytest.mark.parametrize("token", [None, "Basic token-u_1", "Bearer wrong", "Bearer token-"])
+@pytest.mark.parametrize("token", [None, "Basic token-u_1", "Bearer wrong", "Bearer token-", "Bearer token-u_0", "Bearer token-u_01", "Bearer token-other"])
 async def test_api_me_401_without_token(token: str | None) -> None:
     # Given invalid authorization. When requesting the account. Then a 401 detail is returned.
     async with serve_app(backend.create_app()) as url, httpx2.AsyncClient(base_url=url, timeout=5) as http:
@@ -204,12 +216,13 @@ async def test_api_me_401_without_token(token: str | None) -> None:
 @pytest.mark.parametrize("user", ["u_1", "u_2"])
 async def test_backend_fixtures_and_identity(user: str) -> None:
     # Given one user's authenticated backend. When reading all four tools and /api/me.
-    async with serve_app(backend.create_app()) as url, connect(url + "/mcp", user) as client:
+    async with serve_app(backend.create_app(internal_token="t1")) as url, connect(url + "/mcp", user, "t1") as client:
         tools = (await client.list_tools()).tools
         calendar = await client.call_tool("calendar_list_events", {})
         mail = (await client.call_tool("gmail_search", {})).structured_content["messages"][0]
         body = await client.call_tool("gmail_read", {"message_id": mail["id"]})
         profile = await client.call_tool("profile_get", {})
+        replay = await client.call_tool("profile_get", {"user_id": "u_999"})
         async with httpx2.AsyncClient(base_url=url, timeout=5) as http:
             me = (await http.get("/api/me", headers={"Authorization": f"Bearer token-{user}"})).json()
     # Then schemas hide user identity and fixtures retain the documented fields.
@@ -219,20 +232,53 @@ async def test_backend_fixtures_and_identity(user: str) -> None:
     assert calendar.structured_content["events"][0]["id"] == f"event-{user}-1"
     assert set(mail) == {"id", "from", "subject", "date", "snippet", "unread"}
     assert 0 < len(body.structured_content["body"]) <= 6000
+    assert set(body.structured_content) == {"id", "from", "subject", "body"}
     assert me["user_id"] == user and profile.structured_content["name"] == me["name"]
+    assert replay.structured_content == profile.structured_content
 
 
 @pytest.mark.parametrize(("user", "tool", "args", "code"), [
-    (None, "profile_get", {}, "missing_user"),
-    ("u_1", "calendar_list_events", {}, "not_connected"),
-    ("u_1", "calendar_list_events", {"days_ahead": 15}, "bad_argument"),
-    ("u_1", "gmail_read", {"message_id": "mail-u_2-1"}, "not_found"),
+    ("u_1", "calendar_list_events", {}, "google_error"),
+    ("u_1", "gmail_read", {"message_id": "mail-u_2-1"}, "google_error"),
 ])
 async def test_backend_tool_errors(user: str | None, tool: str, args: dict, code: str) -> None:
     # Given a disconnected calendar. When an invalid call is made. Then the reason survives MCP.
-    async with serve_app(backend.create_app(calendar_disconnected=True)) as url, connect(url + "/mcp", user) as client:
+    async with serve_app(backend.create_app(internal_token="t1", calendar_disconnected=True)) as url, connect(url + "/mcp", user, "t1") as client:
         result = await client.call_tool(tool, args)
     assert result.is_error and result.content[0].text.startswith(code + ":")
+
+
+@pytest.mark.parametrize(("configured", "tokens"), [("t1", []), ("t1", ["wrong"]), ("", [""]), ("", ["t1"]), ("t1", ["t1", "t1"])])
+@pytest.mark.parametrize("method", ["GET", "POST", "DELETE"])
+async def test_backend_mcp_requires_internal_token(configured: str, tokens: list[str], method: str) -> None:
+    async with serve_app(backend.create_app(internal_token=configured)) as url, httpx2.AsyncClient(timeout=5) as http:
+        result = await http.request(method, url + "/mcp", headers=[("X-Internal-Token", token) for token in tokens], content="not JSON")
+    assert result.status_code == 401 and set(result.json()) == {"detail"}
+
+
+@pytest.mark.parametrize("users", [[], [""], ["u_0"], ["u_01"], ["1"], ["u_-1"], ["u_" + "1" * 20], ["u_1", "u_1"]])
+async def test_backend_mcp_rejects_bad_user_id(users: list[str]) -> None:
+    async with serve_app(backend.create_app(internal_token="t1")) as url, httpx2.AsyncClient(timeout=5) as http:
+        result = await http.post(url + "/mcp", headers=[("X-Internal-Token", "t1"), *(("X-User-Id", user) for user in users)], content="not JSON")
+    assert result.status_code == 400 and set(result.json()) == {"detail"}
+
+
+@pytest.mark.parametrize(("args", "valid"), [({}, True), ({"days_ahead": 14, "days_back": 7, "limit": 50}, True), ({"days_ahead": 0, "days_back": 0, "limit": 1}, True), ({"days_ahead": 15}, False), ({"days_back": 8}, False), ({"days_ahead": -1}, False), ({"days_back": -1}, False), ({"limit": 0}, False), ({"limit": 51}, False), ({"limit": "many"}, False)])
+async def test_calendar_limits_match_account(args: dict, valid: bool) -> None:
+    async with serve_app(backend.create_app(internal_token="t1")) as url, connect(url + "/mcp", token="t1") as client:
+        result = await client.call_tool("calendar_list_events", args)
+        schema = next(tool.input_schema for tool in (await client.list_tools()).tools if tool.name == "calendar_list_events")
+    assert result.is_error is not valid
+    assert {key: (value["default"], value["minimum"], value["maximum"]) for key, value in schema["properties"].items()} == {"days_ahead": (1, 0, 14), "days_back": (0, 0, 7), "limit": (10, 1, 50)}
+
+
+@pytest.mark.parametrize(("tool", "args", "valid"), [("gmail_search", {"query": "x" * 1024, "limit": 20}, True), ("gmail_search", {"query": "x" * 1025}, False), ("gmail_search", {"limit": 21}, False), ("gmail_search", {"limit": 0}, False), ("gmail_read", {}, False), ("gmail_read", {"message_id": ""}, False), ("gmail_read", {"message_id": "x" * 129}, False), ("gmail_read", {"message_id": "bad/id"}, False)])
+async def test_gmail_limits_match_account(tool: str, args: dict, valid: bool) -> None:
+    async with serve_app(backend.create_app(internal_token="t1")) as url, connect(url + "/mcp", token="t1") as client:
+        result = await client.call_tool(tool, args)
+    assert result.is_error is not valid
+    if not valid:
+        assert result.structured_content is None
 
 
 async def test_scripted_llm_records_requests() -> None:
