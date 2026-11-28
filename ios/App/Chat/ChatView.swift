@@ -22,7 +22,7 @@ struct ChatShell: View {
     }
 
     private var chat: ChatView {
-        var chat = ChatView(model: model)
+        var chat = ChatView(model: model, onMenu: openDrawer)
         if showsGuide { chat.dismissGuide = { closeGuide() } }
         return chat
     }
@@ -45,12 +45,6 @@ struct ChatShell: View {
                             .offset(y: top - origin - trim)
                     }
                     .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if path.isEmpty && !drawerOpen {
-                    ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: openDrawer)
-                        .padding(.leading, Space.l)
                 }
             }
             if drawerOpen {
@@ -98,13 +92,15 @@ struct ChatShell: View {
 @MainActor
 struct ChatView: View {
     let model: AppModel
+    let onMenu: () -> Void
     var dismissGuide: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var openPanel: ChatPanel?
     @State private var keyboardUp = false
 
-    init(model: AppModel) {
+    init(model: AppModel, onMenu: @escaping () -> Void) {
         self.model = model
+        self.onMenu = onMenu
         _openPanel = State(initialValue: ShotState.current?.panel)
         _keyboardUp = State(initialValue: ShotState.current?.panelCollapsed ?? false)
     }
@@ -130,9 +126,7 @@ struct ChatView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Color.clear.frame(width: Size.hit, height: Size.hit)
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
+                    ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: onMenu)
                 }
                 .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
