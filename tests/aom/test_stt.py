@@ -104,3 +104,14 @@ def test_stream_yields_partials_between_sentences():
 
     assert asyncio.run(collect()) == [
         stt.Partial("내일"), stt.Partial("내일 세 시"), Sentence("내일 세 시", 0, 700, "1")]
+
+
+def test_stream_clears_partial_when_pending_disappears():
+    """미확정 말이 문장 없이 사라지면 빈 Partial로 지우라고 알린다. 한 번만."""
+    s = stt.SonioxStream()
+    s.ws = FakeWs([{"tokens": [tok("어", 0, 300, final=False)]}, {"tokens": []}, {"tokens": []}])
+
+    async def collect():
+        return [x async for x in s.sentences()]
+
+    assert asyncio.run(collect()) == [stt.Partial("어"), stt.Partial("")]

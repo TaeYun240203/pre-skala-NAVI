@@ -15,7 +15,7 @@ T0 = datetime(2026, 11, 28, 12, 40, tzinfo=KST)  # 토요일
 
 
 def change(**over):
-    out = {"call": False, "kind": "none", "category": "other", "what": "", "evidence": []}
+    out = {"call": False, "kind": "none", "category": "other", "what": "", "evidence": [], "prompt": ""}
     out.update(over)
     return out
 
@@ -61,7 +61,8 @@ def test_passes_long(text):
 
 def test_schema_first_key_call():
     props = detect.SCHEMA["properties"]
-    assert list(props) == ["call", "kind", "category", "what", "evidence"]  # 판단에 쓰는 칸만. 나머지는 fill
+    # 판단에 쓰는 칸과 트리거에 실을 메모만. 나머지는 fill
+    assert list(props) == ["call", "kind", "category", "what", "evidence", "prompt"]
     assert props["kind"]["enum"] == ["none", "state", "event"]
     assert props["category"]["enum"] == ["schedule", "promise", "person", "todo", "other"]
     assert detect.SCHEMA["required"] == list(props)
@@ -227,7 +228,7 @@ def test_ask_sse(monkeypatch):
     assert (b["model"], b["reasoning"], b["stream"], b["input"]) == ("gpt-6-luna", {"effort": "none"}, True, "입력")
     assert b["text"]["format"]["type"] == "json_schema" and b["text"]["format"]["strict"] is True
     assert b["text"]["format"]["schema"] == detect.SCHEMA
-    assert b["service_tier"] == "priority"  # 빠른 등급으로 부른다
+    assert b["service_tier"] == "priority"  # 판단만 빠른 등급으로 부른다
 
 
 def test_ask_error_status(monkeypatch):
@@ -343,7 +344,6 @@ def test_same_call_not_repeated(asked):
     assert run(d.round())["called"] is True
     second = run(d.round())
     assert (second["called"], second["reason"]) == (False, detect.ALREADY_CALLED)
-    assert "input" not in second  # 부르지 않으면 채우지 않는다
     assert run(d.round())["called"] is True  # 30분 지난 일은 다시 부를 수 있다
 
 
@@ -401,21 +401,25 @@ def test_ask_none_inside_text_is_not_cut(monkeypatch):
 
 
 def test_round_blank_until_filled(asked):
-    """회차는 판단에 쓰는 다섯 칸만 받는다. 나머지는 빈 값이고, 부른 일에만 채울 때 쓸 입력을 붙인다."""
+    """회차는 판단 칸과 메모만 받는다. 나머지는 빈 값이고, 사건에만 채울 때 쓸 입력을 붙인다. 메모는 부른 일에만 남긴다."""
     d = Detector(None)
     d.add(T0, T0 + timedelta(seconds=1), "1", "다음 주 목요일은 휴강입니다")
-    asked.replies = [change(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", evidence=[1]),
+    asked.replies = [change(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", evidence=[1],
+                            prompt="가" * 2100),
+                     change(kind="event", category="person", what="민지 소개", evidence=[1], prompt="쓰지 않을 메모"),
                      change(kind="state", what="강의를 듣는 중")]
     c = run(d.round())
-    assert all(c[k] == "" for k in detect.FILL_SCHEMA["properties"]) and c["prompt"] == ""
+    assert all(c[k] == "" for k in detect.FILL_SCHEMA["properties"]) and c["prompt"] == "가" * 2000
     assert c["input"] == asked.inputs[0]
+    quiet = run(d.round())
+    assert (quiet["called"], quiet["prompt"], quiet["input"]) == (False, "", asked.inputs[1])
     state = run(d.round())
     assert state["current_state"] == "강의를 듣는 중" and "input" not in state
 
 
 def fill_change():
-    return {"event_id": "e_1", "category": "schedule", "what": "12월 3일(목) 휴강", "evidence": [1], "input": "회차 입력",
-            "stage_ms": {}, **{k: "" for k in detect.FILL_SCHEMA["properties"]}}
+    return {"event_id": "e_1", "category": "schedule", "what": "12월 3일(목) 휴강", "evidence": [1],
+            "called": True, "stage_ms": {}, **{k: "" for k in detect.FILL_SCHEMA["properties"]}}
 
 
 def test_fill(monkeypatch):
@@ -432,12 +436,18 @@ def test_fill(monkeypatch):
 
     monkeypatch.setattr(detect, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     c = fill_change()
-    run(detect.fill(c))
+    run(detect.fill(c, "회차 입력"))
     b = seen["body"]
     assert b["text"]["format"]["schema"] == detect.FILL_SCHEMA and b["instructions"] == detect.FILL_INSTRUCTIONS
     assert b["input"].startswith("회차 입력") and "schedule: 12월 3일(목) 휴강" in b["input"]
     assert {k: c[k] for k in out} == out
-    assert "input" not in c and isinstance(c["stage_ms"]["fill"], int)
+    assert isinstance(c["stage_ms"]["fill"], int)
+    assert "service_tier" not in b  # 채우기는 급하지 않다. 보통 등급
+    assert "비서를 불렀다" in b["input"]
+    quiet = fill_change() | {"called": False, "reason": detect.OUT_OF_MVP}
+    run(detect.fill(quiet, "회차 입력"))  # 부르지 않은 사건도 채운다. 미리 정한 까닭은 그대로
+    assert "비서를 부르지 않았다" in seen["body"]["input"]
+    assert (quiet["who"], quiet["reason"]) == ("교수", detect.OUT_OF_MVP)
 
 
 def test_fill_failure_keeps_blank(monkeypatch):
@@ -446,5 +456,5 @@ def test_fill_failure_keeps_blank(monkeypatch):
     handler = lambda request: httpx.Response(500, text="boom")  # noqa: E731
     monkeypatch.setattr(detect, "_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     c = fill_change()
-    run(detect.fill(c))
-    assert c["who"] == "" and "fill" not in c["stage_ms"] and "input" not in c
+    run(detect.fill(c, "회차 입력"))
+    assert c["who"] == "" and "fill" not in c["stage_ms"]

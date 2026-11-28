@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -103,9 +104,9 @@ CALL = dict(call=True, kind="event", category="schedule", what="12월 3일(목) 
 
 def test_inject_not_called_no_trigger(monkeypatch, query, harness, filled):
     c = post(monkeypatch, change(**CALL | {"call": False}))
-    assert harness.requests == [] and filled == []
-    assert query("select trigger_status, trigger_id, stage_ms ? 'save', stage_ms ? 'trigger' from aom.events"
-                 " where event_id = %s", c["event_id"]) == [(None, None, True, False)]
+    assert harness.requests == [] and len(filled) == 1  # 보내지는 않지만 참은 까닭과 나머지 칸은 채운다
+    assert query("select trigger_status, trigger_id, stage_ms ? 'save', stage_ms ? 'trigger', reason from aom.events"
+                 " where event_id = %s", c["event_id"]) == [(None, None, True, False, "채운 까닭")]
 
 
 def test_inject_save_fails_no_trigger(monkeypatch, db_url, harness):
@@ -116,6 +117,30 @@ def test_inject_save_fails_no_trigger(monkeypatch, db_url, harness):
     c = post(monkeypatch, change(**CALL))
     assert c["called"] is True and c["event_id"] is None
     assert harness.requests == []  # 저장에 실패하면 보내지 않는다 (A-8 6.5)
+    assert "input" not in c  # LLM 입력(직전 상태·최근 사건 포함)은 응답에 싣지 않는다
+
+
+def test_inject_retry_sends_same_body(monkeypatch, harness):
+    """503 뒤 재시도 사이에 채우기가 끝나도 같은 event_id로 같은 본문(채우기 전 칸)을 보낸다."""
+    harness.replies = [(503, {"detail": "바쁨"})]
+    c = post(monkeypatch, change(**CALL))
+    first, retry = harness.requests
+    assert c["who"] == "채운 사람" and json.loads(first.content)["context"]["who"] == ""
+    assert first.content == retry.content
+
+
+def test_inject_trigger_result_saved_before_fill(monkeypatch, query, harness):
+    """트리거 결과는 채우기를 기다리지 않고 적는다. 채우는 사이에 프로세스가 죽어도 남는다."""
+    seen = []
+
+    async def slow_fill(change, user_input):
+        await asyncio.sleep(0.3)
+        seen.append(query("select trigger_status, trigger_id from aom.events where event_id = %s", change["event_id"]))
+
+    monkeypatch.setattr(detect, "fill", slow_fill)
+    c = post(monkeypatch, change(**CALL))
+    assert seen == [[("sent", "t_1")]]
+    assert query("select trigger_status from aom.events where event_id = %s", c["event_id"]) == [("sent",)]
 
 
 def test_inject_trigger_failed(monkeypatch, query, harness):

@@ -43,7 +43,7 @@ def filled(monkeypatch):
     """부른 일의 나머지 칸을 채우는 LLM 호출 대신. 받은 입력은 list에 남는다. 테스트는 ask를 따로 바꿔 끼운다."""
     inputs = []
 
-    async def fake(instructions, schema, user_input, timeout, stop=None):
+    async def fake(instructions, schema, user_input, timeout, stop=None, tier=None):
         inputs.append(user_input)
         return dict(FILLED)
 

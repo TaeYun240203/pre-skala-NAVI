@@ -401,11 +401,13 @@ def test_stream_saves_event(client, fake_stt, fake_ask, query):
         assert ws.receive_json()["type"] == "transcript"
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
-    [(eid, called, reason, prompt, stage, models)] = query(
-        "select event_id, called, reason, prompt, stage_ms, models from aom.events where session_id = %s", sid)
+    [(eid, called, reason, prompt, who, stage, models)] = query(
+        "select event_id, called, reason, prompt, context->>'who', stage_ms, models from aom.events"
+        " where session_id = %s", sid)
     assert eid.startswith("e_")
-    assert (called, reason, prompt) == (False, "MVP 기준 밖", "")  # ⑥-a 뒤 값
-    assert set(stage) == {"stt", "detect", "gate", "save"} and isinstance(stage["stt"], int)
+    assert (called, reason, prompt) == (False, "MVP 기준 밖", "")  # ⑥-a 뒤 값. 채우기가 까닭을 덮지 않는다
+    assert who == "채운 사람"  # 부르지 않은 사건도 나머지 칸을 채운다
+    assert set(stage) == {"stt", "detect", "gate", "save", "fill"} and isinstance(stage["stt"], int)
     assert models == {"stt": STT_NAME, "detect": detect.MODEL}
 
 

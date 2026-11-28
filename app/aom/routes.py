@@ -18,10 +18,11 @@ from aom import db, detect, stt, trigger
 from aom.session import BYTES_PER_SECOND, device_time, received_at
 
 log = logging.getLogger("aom")
-if not log.handlers:  # uvicorn은 루트 로거를 두지 않아 INFO(회차 지연 등)가 버려진다
+if not log.handlers:  # uvicorn은 루트 로거를 두지 않아 aom 로그가 버려진다
     log.addHandler(logging.StreamHandler())
     log.handlers[0].setFormatter(logging.Formatter("%(asctime)s %(levelname)s aom %(message)s"))
-    log.setLevel(logging.INFO)
+    log.handlers[0].addFilter(lambda record: not logging.getLogger().handlers)  # 루트가 설정되면 그쪽에 맡긴다 (두 번 찍지 않게)
+    log.setLevel(os.environ.get("AOM_LOG_LEVEL", "WARNING"))  # 회차 지연 로그(INFO)는 잴 때만 켠다
 _warm_task = None
 
 
@@ -172,7 +173,7 @@ async def open_session(ws: WebSocket) -> Session:
 
     async def on_change(change):  # 처리 줄: LLM → ⑥-a → 저장 → 트리거 (A-8 4절)
         await save_event(s.user_id, s.session_id, change, {"stt": stt.STT_NAME, "detect": detect.MODEL})
-        if change["called"]:  # 재시도가 처리 줄을 막지 않게 따로 돌린다 (A-8 4절)
+        if change["kind"] == "event":  # 재시도·채우기가 처리 줄을 막지 않게 따로 돌린다 (A-8 4절)
             task = asyncio.create_task(finish_event(s.user_id, change))
             s.triggers.add(task)
             task.add_done_callback(s.triggers.discard)
@@ -209,24 +210,25 @@ async def save_event(user_id: str, session_id: uuid.UUID, change: dict, models: 
 
 
 async def finish_event(user_id: str, change: dict) -> None:
-    """⑧ 저장된 부른 일이면 트리거를 보내면서 나머지 칸을 채우고, 시간·결과·채운 칸을 한 번에 고친다 (A-8 2.8·6.5)."""
+    """⑧ 저장된 사건의 나머지 칸을 채우고, 부른 일이면 그동안 트리거를 보낸다. 트리거 결과를 먼저 적고 채운 칸은 뒤에 따로 고친다 (A-8 2.8·6.5)."""
+    text = change.pop("input", None)  # LLM 입력은 응답에 싣지 않는다
     if change["event_id"] is None:
         return
     status = trigger_id = None
-    if change["called"]:
-        async def send():
-            t = time.perf_counter()
-            r = await trigger.send(user_id, change)
-            change["stage_ms"]["trigger"] = round((time.perf_counter() - t) * 1000)  # 재시도 기다림 포함
-            return r
-
-        (status, trigger_id), _ = await asyncio.gather(send(), detect.fill(change))  # 트리거는 채우기를 기다리지 않는다
+    payload = trigger.body(change) if change["called"] else None  # 채우기 전 칸으로 굳힌다. 재시도도 같은 본문이다
+    fill = asyncio.create_task(detect.fill(change, text)) if text else None  # 트리거는 채우기를 기다리지 않는다
+    if payload:
+        t = time.perf_counter()
+        status, trigger_id = await trigger.send(user_id, payload)
+        change["stage_ms"]["trigger"] = round((time.perf_counter() - t) * 1000)  # 재시도 기다림 포함
         change["trigger_status"], change["trigger_id"] = status, trigger_id
-    try:
-        await db.finish_event(change["event_id"], change["stage_ms"], status, trigger_id,
-                              change if change["called"] else None)
-    except Exception:
-        log.exception("events 고치기 실패 (%s)", change["event_id"])
+    for filled in (None, change) if fill else (None,):
+        if filled:
+            await fill
+        try:
+            await db.finish_event(change["event_id"], change["stage_ms"], status, trigger_id, filled)
+        except Exception:
+            log.exception("events 고치기 실패 (%s)", change["event_id"])
 
 
 async def save_location(s: Session, msg: dict) -> None:

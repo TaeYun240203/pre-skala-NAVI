@@ -107,10 +107,13 @@ class SonioxStream:
             msg = json.loads(raw)
             if msg.get("error_code"):
                 raise SttError(f"{msg['error_code']} {msg.get('error_type')}: {msg.get('error_message')}")
+            done = False
             for s in assembler.feed(msg.get("tokens", [])):
+                done = True
                 yield s
             text = assembler.pending()
-            if text and text != last:
+            # 미확정 말이 문장 없이 사라지면 빈 값을 보내 앱이 지우게 한다. 문장이 나왔으면 transcript가 지운다
+            if text != last and (text or not done):
                 yield Partial(text)
             last = text
             if msg.get("finished"):
