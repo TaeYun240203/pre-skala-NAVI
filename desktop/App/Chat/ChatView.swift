@@ -72,8 +72,8 @@ struct ChatView: View {
             switch item {
             case .message(let id):
                 if let message = messages[id] {
-                    MessageRow(message: message, showsButtons: id == store.timeline.openButtonsMessageID,
-                               isSending: store.isSending, press: store.press)
+                    MessageRow(message: message, showsButtons: store.timeline.openButtonsMessageIDs.contains(id),
+                               isSending: store.isSending, press: { store.press($0, replyTo: id) })
                 }
             case .card(let seq):
                 if let card = cards[seq] {
