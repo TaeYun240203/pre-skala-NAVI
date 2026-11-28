@@ -15,7 +15,6 @@ private enum ProactiveLevel: String, CaseIterable {
 
 @MainActor
 struct SettingsView: View {
-    @AppStorage("settings.proactiveLevel") private var level = "normal"
     @AppStorage("launchMicOn") private var launchMic = true
     @AppStorage("launchLocationOn") private var launchLocation = true
 
@@ -23,11 +22,6 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section {
-                NavigationLink(value: SidebarPage.proactive) {
-                    LabeledContent("선톡", value: (ProactiveLevel(rawValue: level) ?? .normal).title)
-                }
-            }
             Section {
                 Toggle("마이크 켜기", isOn: ShotState.current == nil ? $launchMic : .constant(launchMic))
                     .toggleStyle(.switch)
