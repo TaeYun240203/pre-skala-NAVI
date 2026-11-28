@@ -6,7 +6,8 @@ import logging
 import os
 import time
 import uuid
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, Response, WebSocket, WebSocketDisconnect
@@ -14,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from aom import db, detect, stt
-from aom.session import BYTES_PER_SECOND, device_time
+from aom.session import BYTES_PER_SECOND, device_time, received_at
 
 log = logging.getLogger("aom")
 _warm_task = None
@@ -89,6 +90,8 @@ class Session:
     started_at: datetime
     stt: object  # stt.SonioxStream 또는 시험용 가짜
     detector: detect.Detector
+    # (누적 바이트, 받은 서버 시각). 발화 끝 t0를 짚는다(A-8 5.2). 0.1초 프레임이면 약 5분
+    frames: deque = field(default_factory=lambda: deque(maxlen=3000))
 
 
 def parse_time(value) -> datetime:
@@ -156,15 +159,44 @@ async def open_session(ws: WebSocket) -> Session:
             log.exception("sessions 종료 저장 실패 (session %s)", session_id)
         raise Close(1011, "internal", "STT를 열지 못했다")
 
-    async def send_state(change):
+    user_name = msg.get("user_name") if isinstance(msg.get("user_name"), str) else None  # Q8
+    s = Session(session_id, msg["user_id"], msg["device_id"], started_at, stream,
+                detect.Detector(user_name, None, *await load_context(msg["user_id"], started_at)))
+
+    async def on_change(change):  # 처리 줄: LLM → ⑥-a → 저장 → (6단계 트리거) (A-8 4절)
+        await save_event(s.user_id, s.session_id, change, {"stt": stt.STT_NAME, "detect": detect.MODEL})
         if change["kind"] == "state":
             await ws.send_json({"type": "state", "at": iso(change["when_end"]), "summary": change["current_state"]})
 
-    user_name = msg.get("user_name") if isinstance(msg.get("user_name"), str) else None  # Q8
+    s.detector.on_change = on_change
     await ws.send_json({"type": "ready", "session_id": str(session_id)})
-    return Session(
-        session_id, msg["user_id"], msg["device_id"], started_at, stream, detect.Detector(user_name, send_state)
-    )
+    return s
+
+
+async def load_context(user_id: str, started_at: datetime) -> tuple:
+    """직전 상태·최근 사건을 aom.events에서. 실패하면 빈 값으로 시작한다."""
+    try:
+        return await db.load_context(user_id, started_at - timedelta(seconds=detect.RECENT_S))
+    except Exception:
+        log.exception("events 읽기 실패 (user %s)", user_id)
+        return "", None, []
+
+
+async def save_event(user_id: str, session_id: uuid.UUID, change: dict, models: dict) -> None:
+    """⑦ 저장. 실패하면 event_id = None — 트리거를 보내지 않는다 (A-8 6.5)."""
+    t = time.perf_counter()
+    try:
+        change["event_id"] = await db.insert_event(user_id, session_id, change, models)
+    except Exception:
+        log.exception("events 저장 실패 (session %s)", session_id)
+        change["event_id"] = None
+        return
+    change["stage_ms"]["save"] = round((time.perf_counter() - t) * 1000)
+    try:
+        # ponytail: save 시간을 넣으려고 한 번 더 고친다. 6단계에서 트리거 결과 고치기와 합친다
+        await db.set_stage_ms(change["event_id"], change["stage_ms"])
+    except Exception:
+        log.exception("events stage_ms 저장 실패 (%s)", change["event_id"])
 
 
 async def save_location(s: Session, msg: dict) -> None:
@@ -186,6 +218,8 @@ async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
     """STT 확정 문장을 저장하고 앱에 보낸다. 단어 시각은 STT 스트림 시작 기준이다 (A-8 2.2)."""
     base = device_time(s.started_at, stt_offset)
     async for sentence in s.stt.sentences():
+        t0 = received_at(s.frames, stt_offset + sentence.end_ms * BYTES_PER_SECOND // 1000)
+        stt_ms = round((time.perf_counter() - t0) * 1000) if t0 else None  # A-8 5.2 stt
         start = base + timedelta(milliseconds=sentence.start_ms)
         end = base + timedelta(milliseconds=sentence.end_ms)
         try:
@@ -200,7 +234,7 @@ async def read_transcripts(ws: WebSocket, s: Session, stt_offset: int) -> None:
             except Exception:
                 log.warning("transcript 송신 실패 (session %s)", s.session_id)  # 앱이 먼저 끊었을 수 있다
         if detect.passes(sentence.text):  # 저장은 거르개와 무관하게 위에서 했다 (A-8 2.4)
-            s.detector.add(start, end, sentence.speaker, sentence.text)
+            s.detector.add(start, end, sentence.speaker, sentence.text, stt_ms)
             s.detector.poke()
 
 
@@ -236,6 +270,7 @@ async def stream(ws: WebSocket):
                 if len(data) % 2 or not FRAME_MIN <= len(data) <= FRAME_MAX:
                     log.warning("비정상 프레임 %d바이트 (session %s)", len(data), s.session_id)
                 nbytes += len(data)
+                s.frames.append((nbytes, time.perf_counter()))
                 # ponytail: STT가 끊기면 세션을 닫는다. 1·2·4초 재연결(A-8 6.2)은 7단계 전에
                 await s.stt.send(data)
                 continue
@@ -300,19 +335,39 @@ class InjectIn(BaseModel):
 
 @router.post("/aom/v1/inject")
 async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
-    """STT를 건너뛰고 전사문을 ④에 바로 넣는다. 문장마다 한 회차씩 돌려 나온 변화를 돌려준다 (A-8 8.2, Q7)."""
+    """STT를 건너뛰고 전사문을 ④에 바로 넣는다. 문장마다 한 회차씩 돌려 나온 변화를 돌려준다 (A-8 8.2, Q7).
+    스트림처럼 sessions·transcripts·events에 저장한다 — 6~7단계에서 주입으로 트리거·transcript_read를 시험한다."""
     if not token_ok(x_aom_token):
         return JSONResponse({"detail": "unauthorized"}, status_code=401)
-    d = detect.Detector(body.user_name)
+    times = [s.start for s in body.sentences] + ([body.location.at] if body.location else [])
+    if not times:
+        return JSONResponse({"detail": "sentences 또는 location이 필요하다"}, status_code=422)
+    sid, started_at = uuid.uuid4(), min(times)
+    try:
+        await db.insert_session(sid, body.user_id, "inject", started_at, datetime.now(timezone.utc))
+    except Exception:
+        log.exception("주입 세션 저장 실패")
+        return JSONResponse({"detail": "db_error"}, status_code=503)
+    d = detect.Detector(body.user_name, None, *await load_context(body.user_id, started_at))
     if body.location:
         d.moved(body.location.at, body.location.lat, body.location.lng)
     changes = []
     for i, s in enumerate(body.sentences, 1):
+        try:
+            await db.insert_transcript(body.user_id, sid, "inject", s.start, s.end, s.speaker, s.text, "inject")
+        except Exception:
+            log.exception("transcripts 저장 실패")
         if not detect.passes(s.text):
             continue
         d.add(s.start, s.end, s.speaker, s.text)
         t = time.perf_counter()
         change = await d.round()
         if change:
-            changes.append(change | {"after": i, "ms": round((time.perf_counter() - t) * 1000)})
+            ms = round((time.perf_counter() - t) * 1000)
+            await save_event(body.user_id, sid, change, {"stt": "inject", "detect": detect.MODEL})
+            changes.append(change | {"after": i, "ms": ms})
+    try:
+        await db.end_session(sid, max([s.end for s in body.sentences] + times), "stop")
+    except Exception:
+        log.exception("주입 세션 종료 저장 실패")
     return {"changes": changes, "failures": d.failures}

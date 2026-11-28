@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import os
+import time
 import unicodedata
 from datetime import datetime, timedelta
 
@@ -21,6 +22,9 @@ WINDOW_S = 180  # 전사문 창 N = 3분 (A-8 2.5 제안)
 MOVE_M = 100  # 위치만 바뀌어도 다시 돌리는 거리
 RECENT_S = 1800  # 같은 일을 두 번 내거나 부르지 않기 (A-8 2.6.2)
 MIN_CHARS = 2  # 공백·문장부호 뺀 글자 수가 이 이하면 거른다 (A-8 2.4)
+MVP_CATEGORIES = ("schedule", "promise", "todo")  # ⑥-a (A-8 2.6.1, A-1 2.5)
+OUT_OF_MVP = "MVP 기준 밖"
+PROMPT_MAX = 2000  # 유니코드 문자 수 (A-2 2.1)
 
 KINDS = ["none", "state", "event"]  # none = 변화 0건
 CATEGORIES = ["schedule", "promise", "person", "todo", "other"]
@@ -81,6 +85,20 @@ class LlmError(Exception):
 def passes(text: str) -> bool:
     """공백·문장부호·기호를 뺀 글자 수가 MIN_CHARS보다 많으면 ⑤로 넘긴다."""
     return sum(1 for ch in text if unicodedata.category(ch)[0] not in "PZS" and not ch.isspace()) > MIN_CHARS
+
+
+def gate(out: dict) -> dict:
+    """⑥-a MVP 기준 (LLM 없음). called·reason·prompt를 정한다."""
+    if out["kind"] == "event" and out["category"] in MVP_CATEGORIES:
+        out["called"] = out["call"]
+    else:
+        out["called"], out["reason"] = False, OUT_OF_MVP
+    if not out["called"]:
+        out["prompt"] = ""
+    if len(out["prompt"]) > PROMPT_MAX:
+        log.warning("prompt %d자 → %d자로 자름", len(out["prompt"]), PROMPT_MAX)
+        out["prompt"] = out["prompt"][:PROMPT_MAX]
+    return out
 
 
 def distance_m(lat1, lng1, lat2, lng2) -> float:
@@ -165,21 +183,22 @@ def fmt(t: datetime, day=False) -> str:
 class Detector:
     """세션 하나의 처리 줄. 한 번에 한 회차만 돈다 (A-8 2.5 "언제 돌리나")."""
 
-    def __init__(self, user_name: str | None, on_change=None):
+    def __init__(self, user_name: str | None, on_change=None, state="", state_at=None, recent=()):
         self.user_name = user_name
         self.on_change = on_change
-        self.sentences = []  # (번호, start, end, speaker, text)
+        self.sentences = []  # (번호, start, end, speaker, text, stt_ms)
         self.location = None  # (at, lat, lng)
         self.run_location = None  # 앞 회차 때의 위치
-        # ponytail: 직전 상태·최근 사건은 세션 메모리. 5단계에서 aom.events에서 읽게 바꾼다
-        self.state = ""
-        self.recent = []  # (when_end, category, what, call) — 부르지 않은 사건도 넣어 다시 내지 않게 한다
+        # 세션을 열 때 aom.events에서 읽어 오고, 세션 안에서는 저장하는 값과 같이 메모리에서 이어 간다
+        self.state, self.state_at = state, state_at
+        self.recent = list(recent)  # (when_end, category, what, called) — 부르지 않은 사건도 넣어 다시 내지 않게 한다
         self.failures = 0
         self.dirty = False
+        self.poked_at = None  # 다음 회차를 부른 마지막 poke (detect에 기다린 시간을 넣는다)
         self.task = None
 
-    def add(self, start: datetime, end: datetime, speaker: str | None, text: str) -> None:
-        self.sentences.append((len(self.sentences) + 1, start, end, speaker, text))
+    def add(self, start: datetime, end: datetime, speaker: str | None, text: str, stt_ms: int | None = None) -> None:
+        self.sentences.append((len(self.sentences) + 1, start, end, speaker, text, stt_ms))
 
     def moved(self, at: datetime, lat: float, lng: float) -> bool:
         self.location = (at, lat, lng)
@@ -199,16 +218,16 @@ class Detector:
         window = [s for s in self.sentences if s[2] >= now - timedelta(seconds=WINDOW_S)]
         recent = [e for e in self.recent if e[0] >= now - timedelta(seconds=RECENT_S)]
         lines = [f"현재 시각: {fmt(now, day=True)}", f"유저 이름: {self.user_name or '모름'}",
-                 f"직전 상태: {self.state or '없음'}"]
+                 f"직전 상태: {self.state or '없음'}" + (f" ({self.state_at.astimezone(now.tzinfo):%m-%d %H:%M})" if self.state_at else "")]
         if self.location:
             at, lat, lng = self.location
             lines.append(f"위치: 위도 {lat}, 경도 {lng} ({fmt(at)})")
         else:
             lines.append("위치: 없음")
         lines.append("최근 30분 동안 낸 사건:" + ("" if recent else " 없음"))
-        lines += [f"- {category}: {what} ({'부름' if call else '안 부름'})" for _, category, what, call in recent]
+        lines += [f"- {category}: {what} ({'부름' if called else '안 부름'})" for _, category, what, called in recent]
         lines.append(f"전사문 (최근 {WINDOW_S // 60}분):" + ("" if window else " 없음"))
-        lines += [f"[{n}] {fmt(start)} 화자 {speaker or '미상'}: {text}" for n, start, _, speaker, text in window]
+        lines += [f"[{n}] {fmt(start)} 화자 {speaker or '미상'}: {text}" for n, start, _, speaker, text, _ in window]
         return "\n".join(lines)
 
     def when(self, evidence: list[int]) -> tuple[datetime, datetime]:
@@ -219,7 +238,9 @@ class Detector:
         return self.location[0], self.location[0]
 
     async def round(self) -> dict | None:
-        """한 회차. 변화가 있으면 when_start·when_end를 붙여 돌려준다. 실패는 버린다 (A-8 6.3)."""
+        """한 회차. 변화가 있으면 ⑥-a를 거쳐 when·stage_ms를 붙여 돌려준다. 실패는 버린다 (A-8 6.3)."""
+        t0 = self.poked_at or time.perf_counter()
+        self.poked_at = None
         self.run_location = self.location
         try:
             out = await ask(self.build_input())
@@ -231,16 +252,20 @@ class Detector:
             return None
         if out["kind"] == "none":
             return None
+        gate(out)
         out["when_start"], out["when_end"] = self.when(out["evidence"])
+        out["stage_ms"] = {"stt": self.sentences[-1][5] if self.sentences else None,
+                           "detect": round((time.perf_counter() - t0) * 1000), "gate": 0}
         if out["kind"] == "state":
-            self.state = out["current_state"]
+            self.state, self.state_at = out["current_state"], out["when_end"]
         if out["kind"] == "event":
-            self.recent.append((out["when_end"], out["category"], out["what"], out["call"]))
+            self.recent.append((out["when_end"], out["category"], out["what"], out["called"]))
         return out
 
     def poke(self) -> None:
         """돌 거리가 생겼다. 도는 중이면 다음 회차 표시만 한다."""
         self.dirty = True
+        self.poked_at = time.perf_counter()
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self._loop())
 

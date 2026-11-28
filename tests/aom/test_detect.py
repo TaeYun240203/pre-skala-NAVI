@@ -259,3 +259,78 @@ def test_warm_without_key(monkeypatch):
 
     monkeypatch.setattr(detect, "ask", boom)
     run(detect.warm())
+
+
+@pytest.mark.parametrize("kind,category,call,called", [
+    ("event", "schedule", True, True),
+    ("event", "promise", True, True),
+    ("event", "todo", True, True),
+    ("event", "person", True, False),
+    ("event", "other", True, False),
+    ("state", "other", True, False),
+    ("event", "todo", False, False),
+])
+def test_gate(kind, category, call, called):
+    out = detect.gate(change(call=call, kind=kind, category=category, reason="모델 까닭", prompt="메모"))
+    assert out["called"] is called
+    assert out["prompt"] == ("메모" if called else "")
+    in_mvp = kind == "event" and category in detect.MVP_CATEGORIES
+    assert out["reason"] == ("모델 까닭" if in_mvp else "MVP 기준 밖")
+
+
+def test_prompt_cut(caplog):
+    out = detect.gate(change(call=True, kind="event", category="todo", prompt="가" * 2001))
+    assert out["prompt"] == "가" * 2000
+    assert "2001" in caplog.text
+
+
+def test_round_stage_ms(monkeypatch):
+    async def slow(user_input):
+        await asyncio.sleep(0.05)
+        return change(call=True, kind="event", category="schedule", evidence=[1])
+
+    monkeypatch.setattr(detect, "ask", slow)
+    d = Detector(None)
+    d.add(T0, T0 + timedelta(seconds=1), "1", "다음 주 목요일 휴강", stt_ms=700)
+    c = run(d.round())
+    assert c["called"] is True
+    assert c["stage_ms"]["stt"] == 700 and c["stage_ms"]["gate"] == 0
+    assert c["stage_ms"]["detect"] >= 50
+
+
+def test_detect_includes_wait(monkeypatch):
+    """도는 회차 때문에 기다린 시간도 다음 회차 detect에 들어간다 (A-8 5.2)."""
+    changes = []
+
+    async def on_change(c):
+        changes.append(c)
+
+    async def scenario():
+        async def slow(user_input):
+            await asyncio.sleep(0.1)
+            return change(kind="state", current_state="상태")
+
+        monkeypatch.setattr(detect, "ask", slow)
+        d = Detector(None, on_change)
+        d.add(T0, T0 + timedelta(seconds=1), "1", "첫 문장입니다")
+        d.poke()
+        await asyncio.sleep(0.01)
+        d.add(T0 + timedelta(seconds=2), T0 + timedelta(seconds=3), "1", "둘째 문장")
+        d.poke()  # 앞 회차가 약 0.09초 더 돈다
+        await d.drain(1)
+
+    run(scenario())
+    assert changes[1]["stage_ms"]["detect"] >= 180
+
+
+def test_carried_from_db_values(asked):
+    d = Detector(None, state="강의를 듣는 중", state_at=T0 - timedelta(hours=2),
+                 recent=[(T0 - timedelta(minutes=5), "schedule", "12월 3일 휴강", True)])
+    d.add(T0, T0 + timedelta(seconds=1), "1", "그날 뭐 하지")
+    asked.replies = [change(kind="event", category="person", what="민지 소개")]
+    c = run(d.round())
+    text = asked.inputs[0]
+    assert "강의를 듣는 중 (11-28 10:40)" in text
+    assert "schedule: 12월 3일 휴강 (부름)" in text
+    run_input = d.recent[-1]
+    assert run_input[1:] == ("person", "민지 소개", False) and c["called"] is False

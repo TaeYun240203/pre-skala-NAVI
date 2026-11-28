@@ -8,6 +8,7 @@ import argparse
 import json
 import os
 import statistics
+import uuid
 from datetime import datetime, timedelta
 
 import httpx
@@ -21,7 +22,8 @@ def body(scene):
          "end": (t0 + timedelta(seconds=sec + max(1, len(text) * 0.2))).isoformat()}
         for sec, spk, text in scene["sentences"]
     ]
-    out = {"user_id": "u_eval", "user_name": "김민수", "sentences": sentences}
+    # 직전 상태가 aom.events로 이어지므로 장면마다 새 유저
+    out = {"user_id": f"u_eval_{scene['id']}_{uuid.uuid4().hex[:6]}", "user_name": "김민수", "sentences": sentences}
     if "location" in scene:
         out["location"] = scene["location"] | {"at": scene["t0"]}
     return out

@@ -4,6 +4,9 @@ from datetime import datetime
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
+
+CONTEXT_KEYS = ("who", "where", "what", "how", "why", "detail")
 
 SCHEMA = """
 CREATE SCHEMA IF NOT EXISTS aom;
@@ -40,6 +43,27 @@ CREATE TABLE IF NOT EXISTS aom.transcripts (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS transcripts_user_start ON aom.transcripts (user_id, start);
+CREATE SEQUENCE IF NOT EXISTS aom.event_no;
+CREATE TABLE IF NOT EXISTS aom.events (
+  event_id text PRIMARY KEY DEFAULT 'e_' || nextval('aom.event_no'),
+  user_id text NOT NULL,
+  session_id uuid NOT NULL REFERENCES aom.sessions,
+  kind text NOT NULL CHECK (kind IN ('state', 'event')),
+  category text NOT NULL CHECK (category IN ('schedule', 'promise', 'person', 'todo', 'other')),
+  when_start timestamptz NOT NULL,
+  when_end timestamptz NOT NULL,
+  context jsonb NOT NULL,
+  current_state text NOT NULL,
+  called boolean NOT NULL,
+  reason text NOT NULL,
+  prompt text NOT NULL CHECK (char_length(prompt) <= 2000),
+  trigger_status text,
+  trigger_id text,
+  stage_ms jsonb NOT NULL,
+  models jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS events_user_when ON aom.events (user_id, when_start);
 CREATE TABLE IF NOT EXISTS aom.config (
   key text PRIMARY KEY,
   value text NOT NULL,
@@ -136,3 +160,37 @@ async def insert_transcript(
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
             (user_id, session_id, device_id, start, end, speaker, text, stt),
         )
+
+
+async def insert_event(user_id: str, session_id: UUID, change: dict, models: dict) -> str:
+    """⑥ 판단이 끝난 변화 한 줄 (A-1 2.4). trigger_status·trigger_id는 비워 둔다. event_id를 돌려준다."""
+    async with connect() as conn:
+        cur = await conn.execute(
+            "INSERT INTO aom.events (user_id, session_id, kind, category, when_start, when_end, context,"
+            " current_state, called, reason, prompt, stage_ms, models)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING event_id",
+            (user_id, session_id, change["kind"], change["category"], change["when_start"], change["when_end"],
+             Jsonb({k: change[k] for k in CONTEXT_KEYS}), change["current_state"], change["called"],
+             change["reason"], change["prompt"], Jsonb(change["stage_ms"]), Jsonb(models)),
+        )
+        return (await cur.fetchone())[0]
+
+
+async def set_stage_ms(event_id: str, stage_ms: dict) -> None:
+    async with connect() as conn:
+        await conn.execute("UPDATE aom.events SET stage_ms = %s WHERE event_id = %s", (Jsonb(stage_ms), event_id))
+
+
+async def load_context(user_id: str, since: datetime) -> tuple[str, datetime | None, list]:
+    """직전 상태(가장 최근 state, 세션 무관)와 since 뒤 사건들 (A-8 2.5)."""
+    async with connect() as conn:
+        cur = await conn.execute(
+            "SELECT current_state, when_end FROM aom.events WHERE user_id = %s AND kind = 'state'"
+            " ORDER BY when_end DESC LIMIT 1", (user_id,))
+        state = await cur.fetchone()
+        cur = await conn.execute(
+            "SELECT when_end, category, context->>'what', called FROM aom.events"
+            " WHERE user_id = %s AND kind = 'event' AND when_end >= %s ORDER BY when_end", (user_id, since))
+        recent = [tuple(r) for r in await cur.fetchall()]
+    text, at = state or ("", None)
+    return text, at, recent

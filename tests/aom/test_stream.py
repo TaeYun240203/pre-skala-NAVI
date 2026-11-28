@@ -389,3 +389,55 @@ def test_location_move_detects(client, fake_stt, fake_ask):
         expect_close(ws, 1000)
     assert len(fake_ask.inputs) == 2
     assert "37.5685" in fake_ask.inputs[1]
+
+
+def test_stream_saves_event(client, fake_stt, fake_ask, query):
+    fake_stt.emit = [(FRAME, Sentence("다음 주 목요일은 휴강입니다", 0, 90, "1"))]
+    fake_ask.replies = [no_change(call=True, kind="event", category="person", what="교수 소개", prompt="메모",
+                                  evidence=[1])]
+    with client.websocket_connect(URL) as ws:
+        sid = open_session(ws)
+        ws.send_bytes(bytes(FRAME))
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    [(eid, called, reason, prompt, stage, models)] = query(
+        "select event_id, called, reason, prompt, stage_ms, models from aom.events where session_id = %s", sid)
+    assert eid.startswith("e_")
+    assert (called, reason, prompt) == (False, "MVP 기준 밖", "")  # ⑥-a 뒤 값
+    assert set(stage) == {"stt", "detect", "gate", "save"} and isinstance(stage["stt"], int)
+    assert models == {"stt": STT_NAME, "detect": detect.MODEL}
+
+
+def test_stream_event_save_fails_state_still_sent(client, fake_stt, fake_ask, monkeypatch):
+    async def broken(*a):
+        raise RuntimeError("DB 끊김")
+
+    monkeypatch.setattr(routes.db, "insert_event", broken)
+    fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
+    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws)
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json()["type"] == "transcript"
+        assert ws.receive_json()["type"] == "state"
+        expect_close(ws, 1000)
+
+
+def test_stream_loads_prev_state(client, fake_stt, fake_ask):
+    """직전 상태는 세션이 바뀌어도 이어진다 (A-8 2.5)."""
+    fake_stt.on_finish = [Sentence("강의 시작하겠습니다", 0, 900, "1")]
+    fake_ask.replies = [no_change(kind="state", current_state="강의를 듣는 중", evidence=[1])]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws)
+        ws.send_json({"type": "stop"})
+        ws.receive_json(), ws.receive_json()
+        expect_close(ws, 1000)
+    fake_stt.__init__()  # 큐가 앞 세션의 이벤트 루프에 묶여 있다
+    fake_stt.on_finish = [Sentence("질문 있습니다", 0, 900, "2")]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws, started_at="2026-11-28T13:00:00.000+09:00")
+        ws.send_json({"type": "stop"})
+        ws.receive_json()
+        expect_close(ws, 1000)
+    assert "직전 상태: 강의를 듣는 중 (11-28 12:40)" in fake_ask.inputs[1]

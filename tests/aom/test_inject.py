@@ -46,7 +46,7 @@ def test_inject_no_server_token(monkeypatch):
     assert r.status_code == 401
 
 
-def test_inject_returns_changes(monkeypatch):
+def test_inject_returns_changes(monkeypatch, query):
     inputs = []
     replies = [change(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", evidence=[1]), change()]
 
@@ -65,3 +65,12 @@ def test_inject_returns_changes(monkeypatch):
     assert (c["when_start"], c["when_end"]) == ("2026-11-28T12:40:01+09:00", "2026-11-28T12:40:03+09:00")
     assert isinstance(c["ms"], int)
     assert out["failures"] == 0
+    assert c["called"] is True and c["event_id"].startswith("e_")
+    assert set(c["stage_ms"]) == {"stt", "detect", "gate", "save"}
+    [(sid, device, reason, dur)] = query(
+        "select session_id, device_id, end_reason, ended_at - started_at from aom.sessions where user_id = 'u_1'")
+    assert (device, reason, dur.total_seconds()) == ("inject", "stop", 7)
+    assert query("select text, stt from aom.transcripts where session_id = %s order by id", sid) == [
+        ("다음 주 목요일은 휴강입니다", "inject"), ("네.", "inject"), ("그날 뭐 하지", "inject")]
+    assert query("select event_id, models from aom.events where session_id = %s", sid) == [
+        (c["event_id"], {"stt": "inject", "detect": detect.MODEL})]
