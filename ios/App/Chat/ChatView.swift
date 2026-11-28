@@ -22,7 +22,7 @@ struct ChatShell: View {
     }
 
     private var chat: ChatView {
-        var chat = ChatView(model: model, onMenu: openDrawer)
+        var chat = ChatView(model: model)
         if showsGuide { chat.dismissGuide = { closeGuide() } }
         return chat
     }
@@ -31,6 +31,30 @@ struct ChatShell: View {
         ZStack(alignment: .leading) {
             NavigationStack(path: $path) {
                 chat.navigationDestination(for: SidebarPage.self, destination: sidebar)
+            }
+            .overlay(alignment: .top) {
+                if path.isEmpty && !drawerOpen {
+                    GeometryReader { area in
+                        let origin = area.frame(in: .global).minY
+                        let top = max(origin, area.safeAreaInsets.top)
+                        // The orthographic canvas has 30 pt of transparent space above the resting antennae.
+                        let trim: CGFloat = top >= 54 ? 38 : (top > 0 ? 24 : 0)
+                        NaviAvatar(state: model.chatStore.navi.state.rawValue)
+                            .frame(width: 216, height: 132)
+                            .frame(maxWidth: .infinity)
+                            .offset(y: top - origin - trim)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if path.isEmpty && !drawerOpen {
+                    GeometryReader { area in
+                        ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: openDrawer)
+                            .padding(.leading, Space.l)
+                            .padding(.top, area.safeAreaInsets.top)
+                    }
+                }
             }
             if drawerOpen {
                 SideDrawer(onSelect: { page in
@@ -77,15 +101,13 @@ struct ChatShell: View {
 @MainActor
 struct ChatView: View {
     let model: AppModel
-    let onMenu: () -> Void
     var dismissGuide: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var openPanel: ChatPanel?
     @State private var keyboardUp = false
 
-    init(model: AppModel, onMenu: @escaping () -> Void) {
+    init(model: AppModel) {
         self.model = model
-        self.onMenu = onMenu
         _openPanel = State(initialValue: ShotState.current?.panel)
         _keyboardUp = State(initialValue: ShotState.current?.panelCollapsed ?? false)
     }
@@ -103,12 +125,6 @@ struct ChatView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                NaviAvatar(state: store.navi.state.rawValue)
-                    .frame(width: 216, height: 132)
-                    .frame(maxWidth: .infinity)
-                    .allowsHitTesting(false)
-            }
             .safeAreaBar(edge: .bottom) {
                 VStack(spacing: 0) {
                     ComposerBar(store: store, listening: model.listening)
@@ -117,9 +133,11 @@ struct ChatView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onMenu) { Label("메뉴", systemImage: "line.3.horizontal") }
-                        .accessibilityIdentifier("chat.menu")
+                    Color.clear.frame(width: Size.hit, height: Size.hit)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .topBarTrailing) {
                     panelToggle(.terminal, id: "chat.terminal")
                 }

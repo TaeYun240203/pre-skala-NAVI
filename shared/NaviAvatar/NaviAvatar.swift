@@ -22,10 +22,9 @@ struct NaviAvatar: View {
                     RadialGradient(
                         stops: [.init(color: .black, location: 0.30), .init(color: .clear, location: 1)],
                         center: .center, startRadius: 0,
-                        endRadius: min(geometry.size.width / 1.15, geometry.size.height) * 0.48)
-                    .scaleEffect(x: 1.15, y: 1)
+                        endRadius: min(geometry.size.width, geometry.size.height) * 0.37)
                 }
-                .opacity(0.65)
+                .opacity(0.52)
             }
             WebView(renderer.page)
                 .webViewContentBackground(.hidden)
