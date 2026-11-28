@@ -1,11 +1,11 @@
 from dataclasses import replace
 
-from conftest import FakeConn
+from conftest import INTERNAL_TOKEN, FakeConn
 
 from app import hub, state
 
 BODY = {"task": "제목 조회", "site": "https://example.test", "placeholders": []}
-HEADERS = {"X-User-Id": "u_1"}
+HEADERS = {"X-User-Id": "u_1", "X-Internal-Token": INTERNAL_TOKEN}
 
 
 def post(client, body=BODY, headers=HEADERS):
@@ -43,7 +43,7 @@ def test_b3_bad_request(client):
     ):
         assert_error(post(client, body), 422, "bad_argument")
     assert_error(client.post("/computer/browse", content="{", headers=HEADERS), 422, "bad_argument")
-    assert_error(post(client, headers={}), 422, "bad_argument")
+    assert_error(post(client, headers={"X-Internal-Token": INTERNAL_TOKEN}), 422, "bad_argument")
 
 
 def test_b4_executor_error_and_timeout(client, monkeypatch):
@@ -64,8 +64,13 @@ def test_b5_cloudfront_is_rejected(client):
     assert response.status_code == 404 and not response.content
 
 
-def test_b6_internal_token_when_configured(client, monkeypatch):
-    monkeypatch.setattr(state, "settings", replace(state.settings, internal_token="internal-key"))
-    assert post(client).status_code == 401
+def test_b6_internal_token_required(client):
+    assert post(client, headers={"X-User-Id": "u_1"}).status_code == 401
     assert post(client, headers={**HEADERS, "X-Internal-Token": "other-key"}).status_code == 401
-    assert_error(post(client, headers={**HEADERS, "X-Internal-Token": "internal-key"}), 503, "not_connected")
+    assert_error(post(client), 503, "not_connected")
+
+
+def test_b7_internal_unset_denies(client, monkeypatch):
+    monkeypatch.setattr(state, "settings", replace(state.settings, internal_token=None))
+    assert post(client, headers={"X-User-Id": "u_1"}).status_code == 401
+    assert post(client).status_code == 401

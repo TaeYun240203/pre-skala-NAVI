@@ -19,7 +19,7 @@ curl -fsS http://localhost:8020/computer/health
 uv run python tools/call.py tool computer_status '{}'
 ```
 
-`APP_TOKEN`을 설정하면 `/workspace/v1/tickets`에서 같은 값의 `X-App-Token`을 확인합니다. `INTERNAL_TOKEN`을 설정하면 내부 경로인 `/computer/mcp`와 `/computer/browse`에서 계정 서비스와 같은 방식으로 `X-Internal-Token`을 확인합니다. 두 값을 비워도 중계가 시작됩니다. 개발 CLI는 `INTERNAL_TOKEN`이 있으면 같은 헤더를 붙입니다.
+`APP_TOKEN`을 설정하면 `/workspace/v1/tickets`에서 같은 값의 `X-App-Token`을 확인합니다. 내부 경로인 `/computer/mcp`와 `/computer/browse`는 계정 서비스와 같은 방식으로 `INTERNAL_TOKEN`과 같은 값의 `X-Internal-Token`을 요구합니다. `INTERNAL_TOKEN`을 비우면 중계는 시작되지만 내부 경로는 모두 401로 거절합니다. 개발 CLI는 `INTERNAL_TOKEN`이 있으면 같은 헤더를 붙입니다.
 
 컨테이너로 확인할 때는 호스트 중계를 먼저 종료하고 8020번을 사용합니다.
 
@@ -96,7 +96,7 @@ docker run -d --name skala-workspace --hostname skala-workspace --init --shm-siz
 | 포트와 상태 확인 | 8000, `GET /computer/health` |
 | 공개 경로 | `/computer/v1/connect`, `/computer/v1/stream`, `/workspace/v1/tickets`, `/workspace/v1/screen`, `/workspace/v1/terminal` |
 | 내부 경로 | `/computer/mcp`, `/computer/browse`, `/computer/health` |
-| 환경변수 | `BACKEND_URL`(기본값 `http://account`), `APP_TOKEN`, `INTERNAL_TOKEN`. 배포 틀은 `deploy/deployment.yaml`이며 이미지 자리는 `COMPUTER_IMAGE`입니다 |
+| 환경변수 | `BACKEND_URL`(기본값 `http://account`), `APP_TOKEN`, `INTERNAL_TOKEN`(내부 경로에 필수, 비우면 내부 경로를 401로 거절). 배포 틀은 `deploy/deployment.yaml`이며 이미지 자리는 `COMPUTER_IMAGE`입니다 |
 | DB 스키마 | 없음 |
 | 웹소켓 유지 | 서버에서 20초 간격으로 ping을 보냅니다 |
 | 프로세스와 Pod | 워커와 Pod를 각각 하나로 유지합니다. 교체 시 기존 Pod를 내린 뒤 새 Pod를 올립니다 |
@@ -107,7 +107,7 @@ docker run -d --name skala-workspace --hostname skala-workspace --init --shm-siz
 
 ## 하네스 연결
 
-1. 내부 `/computer/mcp`를 등록하고 호출마다 해당 턴의 `X-User-Id`를 보냅니다. 중계에 `INTERNAL_TOKEN`을 설정했다면 `X-Internal-Token`도 보냅니다.
+1. 내부 `/computer/mcp`를 등록하고 호출마다 해당 턴의 `X-User-Id`와 중계의 `INTERNAL_TOKEN`과 같은 `X-Internal-Token`을 보냅니다.
 2. 화면 결과의 PNG 이미지 블록을 모델에 전달합니다.
 3. 호출 제한을 740초보다 길게 설정합니다. 중계는 결과를 최대 735초 기다리고 취소 송신에 최대 1초를 씁니다.
 4. 화면과 셸 출력은 외부에서 들어온 데이터로 다룹니다.

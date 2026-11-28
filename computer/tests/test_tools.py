@@ -2,7 +2,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from conftest import FakeConn, mcp_call, mcp_list, mcp_request
+from conftest import INTERNAL_TOKEN, FakeConn, mcp_call, mcp_list, mcp_request
 
 from app import state
 from app.hub import deadline_for
@@ -143,7 +143,7 @@ def test_t12_executor_denial(client, executor):
 
 
 def test_t13_mcp_is_internal_and_post_only(client):
-    assert client.get("/computer/mcp").status_code == 405
+    assert client.get("/computer/mcp", headers={"X-Internal-Token": INTERNAL_TOKEN}).status_code == 405
     headers, body = mcp_request("computer_status", {}, "u_1")
     headers["X-Amz-Cf-Id"] = "proxy"
     assert client.post("/computer/mcp", headers=headers, json=body).status_code == 404
@@ -169,12 +169,23 @@ def test_t15_malformed_executor_results(client, executor):
     assert_error(call(client, "screenshot", target="workspace"), "failed")
 
 
-def test_t16_internal_token_when_configured(client, monkeypatch):
-    monkeypatch.setattr(state, "settings", replace(state.settings, internal_token="internal-key"))
+def test_internal_token_accepted(client):
     headers, body = mcp_request("computer_status", {}, "u_1")
-    for value in (None, "other-key"):
-        sent = headers if value is None else {**headers, "X-Internal-Token": value}
+    missing = {key: value for key, value in headers.items() if key != "X-Internal-Token"}
+    for sent in (missing, {**headers, "X-Internal-Token": "other-key"}):
         response = client.post("/computer/mcp", headers=sent, json=body)
         assert response.status_code == 401 and response.json()["detail"]
-    response = client.post("/computer/mcp", headers={**headers, "X-Internal-Token": "internal-key"}, json=body)
+    response = client.post("/computer/mcp", headers=headers, json=body)
     assert response.status_code == 200 and not response.json()["result"].get("isError")
+
+
+def test_internal_unset_denies(client, monkeypatch):
+    monkeypatch.setattr(state, "settings", replace(state.settings, internal_token=None))
+    headers, body = mcp_request("computer_status", {}, "u_1")
+    missing = {key: value for key, value in headers.items() if key != "X-Internal-Token"}
+    for sent in (missing, headers):
+        response = client.post("/computer/mcp", headers=sent, json=body)
+        assert response.status_code == 401 and response.json()["detail"]
+    browse = {"task": "x", "site": "https://example.test", "placeholders": []}
+    for sent in ({"X-User-Id": "u_1"}, {"X-User-Id": "u_1", "X-Internal-Token": "internal-key"}):
+        assert client.post("/computer/browse", headers=sent, json=browse).status_code == 401

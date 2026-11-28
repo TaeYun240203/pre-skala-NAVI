@@ -11,6 +11,8 @@ from app import state
 from app.hub import Conn
 from app.main import create_app
 
+INTERNAL_TOKEN = "internal-key"
+
 
 @pytest.fixture
 def anyio_backend():
@@ -26,6 +28,7 @@ def fake_backend_calls():
 def client(monkeypatch, fake_backend_calls):
     monkeypatch.setenv("BACKEND_URL", "http://backend.test")
     monkeypatch.setenv("APP_TOKEN", "viewer-test")
+    monkeypatch.setenv("INTERNAL_TOKEN", INTERNAL_TOKEN)
 
     def handle(request):
         authorization = request.headers.get("Authorization")
@@ -96,6 +99,7 @@ def mcp_request(name, arguments, user_id):
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": version,
         "Mcp-Method": method,
+        "X-Internal-Token": INTERNAL_TOKEN,
     }
     params = {
         "_meta": {
