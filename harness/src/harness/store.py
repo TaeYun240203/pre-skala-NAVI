@@ -44,6 +44,13 @@ async def pending_triggers(connection: asyncpg.Connection, user_id: str) -> list
     )
 
 
+async def users_with_pending_triggers(connection: asyncpg.Connection) -> list[str]:
+    rows = await connection.fetch(
+        "SELECT DISTINCT user_id FROM harness.triggers WHERE outcome IS NULL ORDER BY user_id"
+    )
+    return [row["user_id"] for row in rows]
+
+
 async def open_run(connection: asyncpg.Connection, user_id: str, trigger_ids: Sequence[str], *, model: str | None = None) -> str:
     async with connection.transaction():
         members = await connection.fetch(

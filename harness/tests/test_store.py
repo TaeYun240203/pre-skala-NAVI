@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 
@@ -30,6 +31,73 @@ async def test_migration_is_idempotent(connection: asyncpg.Connection) -> None:
     assert await store.admit_trigger(connection, "u_1", "chat", "1", {}) == (first[0], True)
     second = await store.admit_trigger(connection, "u_1", "chat", "2", {})
     assert int(second[0][2:]) > int(first[0][2:])
+
+
+async def test_migration_creates_nothing_outside_harness(connection: asyncpg.Connection) -> None:
+    # Given no harness schema, restored by rollback even if an assertion fails.
+    transaction = connection.transaction()
+    await transaction.start()
+    try:
+        await connection.execute("DROP SCHEMA harness CASCADE")
+        queries = (
+            "SELECT * FROM pg_namespace WHERE nspname <> 'harness' ORDER BY oid",
+            "SELECT * FROM pg_extension ORDER BY oid",
+            """SELECT c.oid, c.relname, c.relkind, c.relnamespace FROM pg_class c
+               JOIN pg_namespace n ON n.oid=c.relnamespace
+               WHERE n.nspname <> 'harness' AND n.nspname NOT LIKE 'pg_toast%'
+               ORDER BY c.oid""",
+        )
+        before = [await connection.fetch(query) for query in queries]
+        # When startup creates the schema from scratch.
+        await store.migrate(connection)
+        # Then no other namespace, extension, or non-TOAST relation is created.
+        assert [await connection.fetch(query) for query in queries] == before
+        tables = await connection.fetch("SELECT tablename FROM pg_tables WHERE schemaname='harness'")
+        assert {row["tablename"] for row in tables} == {
+            "triggers", "runs", "outbox", "schedules", "tool_effects", "run_steps",
+        }
+    finally:
+        await transaction.rollback()
+
+
+async def test_generated_ids_have_numeric_suffixes(connection: asyncpg.Connection) -> None:
+    # Given a user with no rows.
+    at = datetime(2026, 11, 29, tzinfo=UTC)
+    # When the store allocates trigger, run, and schedule identifiers.
+    trigger_id, _ = await store.admit_trigger(connection, "u_1", "chat", "1", {})
+    run_id = await store.open_run(connection, "u_1", [trigger_id])
+    schedule = await store.create_schedule(connection, "u_1", "title", "task", "once", at)
+    # Then all identifiers use the contract's prefix and a positive number.
+    for prefix, value in (("t", trigger_id), ("r", run_id), ("s", schedule["schedule_id"])):
+        assert re.fullmatch(rf"{prefix}_[1-9][0-9]*", value)
+
+
+@pytest.mark.parametrize("completed_outcome", ["replied", "silent", "error"])
+async def test_users_with_pending_triggers(connection: asyncpg.Connection, completed_outcome: str) -> None:
+    # Given duplicate pending users, an unfinished run, and a completed-only user.
+    for user_id, source in (("u_2", "1"), ("u_1", "1"), ("u_1", "2"), ("u_3", "1")):
+        trigger_id, _ = await store.admit_trigger(connection, user_id, "chat", source, {})
+        if user_id in {"u_2", "u_3"}:
+            run_id = await store.open_run(connection, user_id, [trigger_id])
+            if user_id == "u_3":
+                await store.finish_run(connection, user_id, run_id, completed_outcome)
+    # When recovery discovers users needing work.
+    users = await store.users_with_pending_triggers(connection)
+    # Then each pending user appears once, including the unfinished run's owner.
+    assert users == ["u_1", "u_2"]
+
+
+async def test_users_with_pending_triggers_when_empty(connection: asyncpg.Connection) -> None:
+    # Given an empty trigger table, when recovery scans it, then no users need work.
+    assert await store.users_with_pending_triggers(connection) == []
+
+
+async def test_type_rejects_unknown_value(connection: asyncpg.Connection) -> None:
+    # Given an empty trigger table, when an invalid type is admitted.
+    with pytest.raises(asyncpg.CheckViolationError) as caught:
+        await store.admit_trigger(connection, "u_1", "unknown", "1", {})
+    # Then PostgreSQL rejects it at the type constraint.
+    assert caught.value.constraint_name == "triggers_type_check"
 
 
 async def test_admit_duplicate_returns_first_id(connection: asyncpg.Connection) -> None:
@@ -96,8 +164,9 @@ async def test_outcome_rejects_unknown_value(connection: asyncpg.Connection) -> 
     trigger_id, _ = await store.admit_trigger(connection, "u_1", "chat", "1", {})
     run_id = await store.open_run(connection, "u_1", [trigger_id])
     # When an invalid outcome is persisted.
-    with pytest.raises(asyncpg.CheckViolationError):
+    with pytest.raises(asyncpg.CheckViolationError) as caught:
         await store.finish_run(connection, "u_1", run_id, "done")
+    assert caught.value.constraint_name == "triggers_outcome_check"
     # Then the transaction leaves both the run and trigger pending.
     assert await store.find_open_run(connection, "u_1", run_id) is not None
     assert [row["trigger_id"] for row in await store.pending_triggers(connection, "u_1")] == [trigger_id]
