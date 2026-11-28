@@ -5,7 +5,7 @@ import json
 import os
 import sys
 import types
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import asyncpg
 import httpx
@@ -333,6 +333,21 @@ async def test_clock_waits_until_earliest_next_at(pool: asyncpg.Pool) -> None:
     async with pool.acquire() as connection:
         await store.update_schedule(connection, "u_1", fired_once, last_fired_at=NOW - timedelta(seconds=5))
     assert await clock.seconds_until_next(NOW) == 30.0  # an already-fired once row waits for its run, not the clock
+
+
+async def test_clock_does_not_fire_on_a_skipped_date(pool: asyncpg.Pool) -> None:
+    monday = datetime(2026, 11, 30, 7, 30, tzinfo=KST)
+    schedule_id = await add(pool, monday, repeat="weekdays")
+    async with pool.acquire() as connection:
+        await store.update_schedule(connection, "u_1", schedule_id, skip_dates=[date(2026, 12, 1)])
+    enqueued = Enqueued()
+    assert len(await scheduler.tick(pool, monday + timedelta(seconds=1), enqueue=enqueued)) == 1
+    wednesday = datetime(2026, 12, 2, 7, 30, tzinfo=KST)
+    assert (await schedule_row(pool, schedule_id))["next_at"] == wednesday  # Tuesday is passed over
+    assert await scheduler.tick(pool, datetime(2026, 12, 1, 23, 59, tzinfo=KST), enqueue=enqueued) == []
+    assert len(await scheduler.tick(pool, wednesday, enqueue=enqueued)) == 1
+    assert [json.loads(t["body"])["fired_at"][:10] for t in await schedule_triggers(pool)] == ["2026-11-30", "2026-12-02"]
+    assert (await schedule_row(pool, schedule_id))["next_at"] == datetime(2026, 12, 3, 7, 30, tzinfo=KST)
 
 
 async def test_schedule_tool_wakes_clock_after_its_transaction(pool: asyncpg.Pool) -> None:

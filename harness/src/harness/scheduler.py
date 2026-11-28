@@ -3,9 +3,9 @@
 import asyncio
 import dataclasses
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any
 
@@ -20,7 +20,7 @@ log = logging.getLogger("harness.scheduler")
 
 REPEATS = ("once", "daily", "weekdays", "weekly")
 TITLE_MAX = 20
-WAKING_TOOLS = frozenset({"schedule_create", "schedule_cancel"})
+WAKING_TOOLS = frozenset({"schedule_create", "schedule_cancel", "schedule_skip"})
 Clock = Callable[[], datetime]
 Enqueue = Callable[[str, str], Awaitable[None]]
 RunTurn = Callable[[TurnContext], Awaitable[str]]
@@ -34,8 +34,11 @@ def _fits(repeat: str, base: datetime, candidate: datetime) -> bool:
     return True
 
 
-def next_occurrence(repeat: str, base: datetime, now: datetime) -> datetime | None:
-    """First firing strictly after both `base` and `now`, at `base`'s wall time in +09:00; None for once."""
+def next_occurrence(repeat: str, base: datetime, now: datetime, skip: Collection[date] = ()) -> datetime | None:
+    """First firing strictly after both `base` and `now`, at `base`'s wall time in +09:00; None for once.
+
+    `skip` is the row's `skip_dates`: +09:00 dates passed over like days the rule does not cover.
+    """
     if repeat not in REPEATS:
         raise ValueError(f"unknown repeat {repeat!r}")
     if repeat == "once":
@@ -43,7 +46,7 @@ def next_occurrence(repeat: str, base: datetime, now: datetime) -> datetime | No
     base, now = base.astimezone(KST), now.astimezone(KST)
     after = max(base, now)
     candidate = datetime.combine(after.date(), base.timetz())
-    while candidate <= after or not _fits(repeat, base, candidate):
+    while candidate <= after or not _fits(repeat, base, candidate) or candidate.date() in skip:
         candidate += timedelta(days=1)
     return candidate
 
@@ -61,7 +64,21 @@ def schedule_item(row: asyncpg.Record) -> dict:
     return {
         "schedule_id": row["schedule_id"], "title": row["title"], "repeat": row["repeat"],
         "next_at": format_time(row["next_at"]), "enabled": row["enabled"], "created_at": format_time(row["created_at"]),
+        "skip_dates": sorted(day.isoformat() for day in row["skip_dates"]),
     }
+
+
+def _runs_on(repeat: str, base: datetime, day: date) -> bool:
+    """Whether a rule whose next run is `base` (+09:00) covers `day`, before skips."""
+    candidate = datetime.combine(day, base.timetz())
+    return candidate == base if repeat == "once" else candidate >= base and _fits(repeat, base, candidate)
+
+
+def fires_on(row: asyncpg.Record, day: date) -> bool:
+    """Whether the row will still fire on +09:00 date `day`."""
+    if not row["enabled"] or day in row["skip_dates"] or row["last_fired_at"] == row["next_at"]:
+        return False
+    return _runs_on(row["repeat"], row["next_at"].astimezone(KST), day)
 
 
 def _bad(reason: str) -> ToolResult:
@@ -73,6 +90,14 @@ def _text(args: dict, name: str) -> str | None:
     if not isinstance(value, str) or not value.strip() or "\x00" in value:
         return None
     return value
+
+
+def _day(args: dict, name: str) -> date | None:
+    value = args.get(name)
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date() if isinstance(value, str) else None
+    except ValueError:
+        return None
 
 
 def _anchor_message_id(ctx: TurnContextLike) -> int | None:
@@ -122,9 +147,13 @@ async def schedule_create(ctx: TurnContextLike, args: dict, *, conn: Any = None,
 
 
 async def schedule_list(ctx: TurnContextLike, args: dict, *, conn: Any = None, pool: asyncpg.Pool, clock: Clock) -> ToolResult:
+    day = _day(args, "date")
+    if args.get("date") is not None and day is None:
+        return _bad("date must be YYYY-MM-DD.")
     async with _connection(pool, conn) as connection:
         rows = await store.list_schedules(connection, ctx.user_id)
-    return ToolResult(data={"schedules": [schedule_item(row) for row in rows]})
+    items = [schedule_item(row) | ({} if day is None else {"fires_on_date": fires_on(row, day)}) for row in rows]
+    return ToolResult(data={"schedules": items})
 
 
 async def schedule_cancel(ctx: TurnContextLike, args: dict, *, conn: Any = None, pool: asyncpg.Pool, clock: Clock) -> ToolResult:
@@ -138,6 +167,44 @@ async def schedule_cancel(ctx: TurnContextLike, args: dict, *, conn: Any = None,
     return ToolResult(data={"schedule_id": schedule_id, "cancelled": True})
 
 
+async def schedule_skip(ctx: TurnContextLike, args: dict, *, conn: Any = None, pool: asyncpg.Pool, clock: Clock) -> ToolResult:
+    """Take one date out of a repeating schedule, or put it back, keeping `next_at` off skipped dates."""
+    schedule_id, day, restore = _text(args, "schedule_id"), _day(args, "date"), args.get("restore")
+    if schedule_id is None:
+        return _bad("schedule_id must be a non-empty string.")
+    if day is None:
+        return _bad("date must be YYYY-MM-DD.")
+    if restore is not None and not isinstance(restore, bool):  # models send null for an optional argument
+        return _bad("restore must be true or false.")
+    now = clock()
+    # The row lock keeps the clock from moving next_at onto the date while it is being skipped.
+    async with _connection(pool, conn) as connection, connection.transaction():
+        row = await store.get_schedule(connection, ctx.user_id, schedule_id, for_update=True)
+        if row is None:
+            return ToolResult(is_error=True, text=f"not_found: No schedule {schedule_id!r}.")
+        if row["repeat"] == "once":
+            return _bad("a once schedule has no other dates; use schedule_cancel to remove it.")
+        base, skips = row["next_at"].astimezone(KST), set(row["skip_dates"])
+        candidate = datetime.combine(day, base.timetz())
+        # A date skipped earlier may lie before next_at, which has moved past it.
+        if candidate <= now or not (_runs_on(row["repeat"], base, day) or day in skips):
+            return ToolResult(is_error=True, text=(
+                f"bad_time: schedule {schedule_id} ({row['repeat']}) has no upcoming run on {day.isoformat()}; "
+                f"its next run is {format_time(base)}."
+            ))
+        next_at = None
+        if restore:
+            skips.discard(day)
+            if candidate < base:
+                next_at = candidate
+        else:
+            skips.add(day)
+            if day == base.date():
+                next_at = next_occurrence(row["repeat"], base, now, skips)
+        row = await store.update_schedule(connection, ctx.user_id, schedule_id, next_at=next_at, skip_dates=sorted(skips))
+    return ToolResult(data=schedule_item(row))
+
+
 CREATE_SCHEMA = {
     "type": "object",
     "properties": {
@@ -148,11 +215,23 @@ CREATE_SCHEMA = {
     },
     "required": ["title", "task", "at", "repeat"],
 }
-LIST_SCHEMA = {"type": "object", "properties": {}}
+LIST_SCHEMA = {
+    "type": "object",
+    "properties": {"date": {"type": "string", "description": "Optional YYYY-MM-DD in +09:00; each schedule then has fires_on_date."}},
+}
 CANCEL_SCHEMA = {
     "type": "object",
     "properties": {"schedule_id": {"type": "string", "description": "Id from schedule_list, e.g. s_12."}},
     "required": ["schedule_id"],
+}
+SKIP_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "schedule_id": {"type": "string", "description": "Id from schedule_list, e.g. s_12."},
+        "date": {"type": "string", "description": "The one date to skip or restore, YYYY-MM-DD in +09:00."},
+        "restore": {"type": "boolean", "description": "true brings a skipped date back. Default false."},
+    },
+    "required": ["schedule_id", "date"],
 }
 
 
@@ -161,10 +240,15 @@ def register(registry: ToolRegistry, *, pool: asyncpg.Pool, settings: Any, clock
     registry.extend([
         ToolSpec("schedule_create", "Create a schedule; at the time mr.skala runs `task`.", CREATE_SCHEMA,
                  partial(schedule_create, **bound), journal=True),
-        ToolSpec("schedule_list", "List this user's schedules, nearest next run first.", LIST_SCHEMA,
+        ToolSpec("schedule_list", "List this user's schedules, nearest next run first. With `date`, each one also says "
+                 "whether it runs on that date (fires_on_date); skip_dates are dates taken out by schedule_skip.", LIST_SCHEMA,
                  partial(schedule_list, **bound)),
-        ToolSpec("schedule_cancel", "Delete one of this user's schedules.", CANCEL_SCHEMA,
+        ToolSpec("schedule_cancel", "Permanently delete a whole schedule: every future run of a repeating one, with no undo. "
+                 "For a single date use schedule_skip.", CANCEL_SCHEMA,
                  partial(schedule_cancel, **bound), journal=True),
+        ToolSpec("schedule_skip", "Skip one date of a repeating schedule and keep every other run; `restore` brings that "
+                 "date back.", SKIP_SCHEMA,
+                 partial(schedule_skip, **bound), journal=True),
     ])
 
 
@@ -173,7 +257,7 @@ class WakingRegistry(ToolRegistry):
     """ToolRegistry whose schedule tools wake the clock once `dispatch` returns.
 
     `dispatch` returns after `invoke` has committed the journal transaction, so the woken
-    clock reads the new or deleted row (C §4: create/cancel wake the clock).
+    clock reads the new, changed or deleted row (C §4: create/cancel/skip wake the clock).
     """
 
     wake: Callable[[], None] | None = None
@@ -216,7 +300,7 @@ async def fire_due(pool: asyncpg.Pool, now: datetime) -> list[tuple[str, str]]:
             body = {"type": "schedule", "schedule_id": schedule_id, "fired_at": format_time(at), "title": row["title"], "task": row["task"]}
             trigger_id, duplicate = await store.admit_trigger(connection, user_id, "schedule", source_key(trigger), body)
             await store.update_schedule(
-                connection, user_id, schedule_id, next_at=next_occurrence(row["repeat"], at, now), last_fired_at=at,
+                connection, user_id, schedule_id, next_at=next_occurrence(row["repeat"], at, now, row["skip_dates"]), last_fired_at=at,
             )
             log.info("schedule fired user_id=%s schedule_id=%s fired_at=%s trigger_id=%s duplicate=%s",
                      user_id, schedule_id, format_time(at), trigger_id, duplicate)

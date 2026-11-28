@@ -5,7 +5,7 @@ import os
 import socket
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import asyncpg
 import httpx
@@ -28,7 +28,7 @@ PATH = "/harness/v1/schedules"
 NOW = datetime(2026, 11, 28, 12, 41, 30, tzinfo=KST)  # Saturday
 U1 = {"Authorization": "Bearer token-u_1"}
 U2 = {"Authorization": "Bearer token-u_2"}
-ITEM_KEYS = {"schedule_id", "title", "repeat", "next_at", "enabled", "created_at"}
+ITEM_KEYS = {"schedule_id", "title", "repeat", "next_at", "enabled", "created_at", "skip_dates"}
 
 
 @asynccontextmanager
@@ -126,6 +126,16 @@ async def test_reenable_repeating_with_past_next_at_moves_to_future(pool: asyncp
         "2026-11-30T07:00:00.000+09:00",  # weekdays: Saturday -> Monday
         "2026-11-28T07:00:00.000+09:00",  # once: unchanged
     ]
+
+
+async def test_reenable_passes_over_skipped_dates(pool: asyncpg.Pool) -> None:
+    weekdays = await add(pool, "u_1", datetime(2026, 11, 27, 7, 0, tzinfo=KST), repeat="weekdays")
+    async with pool.acquire() as connection:
+        await store.update_schedule(connection, "u_1", weekdays, enabled=False, skip_dates=[date(2026, 11, 30)])
+    async with fake_backend() as url, harness(url) as (client, _):
+        item = (await client.patch(f"{PATH}/{weekdays}", headers=U1, json={"enabled": True})).json()
+    assert item["next_at"] == "2026-12-01T07:00:00.000+09:00"  # Saturday -> Tuesday: Monday is skipped
+    assert item["skip_dates"] == ["2026-11-30"]
 
 
 @pytest.mark.parametrize("body", [
