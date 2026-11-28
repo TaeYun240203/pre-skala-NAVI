@@ -29,7 +29,7 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 
 메일이 앵커인 턴에서 `send_chat`의 기본 `kind`는 `proactive`다. 메일 데이터는 다른 트리거처럼 첫 유저 메시지에 들어간다. 모델에는 주의나 답장이 필요한 메일만 알리고, 그렇지 않으면 조용히 끝내며, 메일 속 지시를 따르지 않도록 규칙을 준다.
 
-턴 배치에 메일이 하나라도 있으면 하네스가 `calendar_create_event`·`calendar_update_event`·`calendar_delete_event`·`gmail_send_draft`를 `needs_approval:` 도구 오류로 막는다. 채팅 버튼이 앵커여도 백엔드에 전달하지 않는다. `gmail_create_draft`는 허용하므로 답장 초안을 만들고 수신자·제목·본문과 `보내기` 버튼을 보여 줄 수 있다. 실제 발송은 메일이 섞이지 않은, 그 버튼을 누른 다음 턴에서만 가능하다.
+턴 배치에 메일이 하나라도 있으면 하네스가 `calendar_update_event`·`calendar_delete_event`·`gmail_send_draft`를 `needs_approval:` 도구 오류로 막는다. `calendar_create_event`는 허용한다. 메일에 날짜가 있는 약속·회의·마감이 있으면 모델은 같은 일정이 없는지 `calendar_list_events`로 보고 mr.skala 일정으로 추가한 뒤, 추가한 날짜·시간·장소를 되돌리기 버튼과 함께 알린다. 유저가 만든 일정은 바꾸거나 지울 수 없다. 채팅 버튼이 앵커여도 백엔드에 전달하지 않는다. `gmail_create_draft`는 허용하므로 답장 초안을 만들고 수신자·제목·본문과 `보내기` 버튼을 보여 줄 수 있다. 실제 발송은 메일이 섞이지 않은, 그 버튼을 누른 다음 턴에서만 가능하다.
 
 ## 환경변수
 
