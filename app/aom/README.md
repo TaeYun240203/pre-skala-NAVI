@@ -30,14 +30,14 @@ AOM이 건드린 공용 파일(이것뿐): `app/main.py`(import 1줄 + `include_
 
 - **하네스**: 부른 일(`called = true`)마다 `POST {HARNESS_TRIGGER_URL}`(기본 `http://localhost:8080/harness/v1/triggers`), 헤더 `X-User-Id`(`INTERNAL_TOKEN`이 있으면 `X-Internal-Token`도), 본문은 `하네스 계약` 3.4. 5초 대기, 503·무응답이면 1·2·4초 뒤 다시. 결과는 `aom.events.trigger_status`(`sent`·`duplicate`·`failed`)·`trigger_id`. 하네스가 다른 주소에 뜨면 `k8s/deployment.yaml` env에 `HARNESS_TRIGGER_URL`만 넣으면 된다.
 - **하네스가 읽는 표**: `aom.events`, `aom.transcripts`, `aom.locations`, `aom.sessions`(스키마는 `db.py` `SCHEMA`). 저장 뒤에 트리거를 보내므로 받자마자 `event_id`로 찾을 수 있다.
-- **트리거 본문은 판단 칸만**: 빨리 보내려고 `context`는 `what`만 채우고 `who`·`where`·`how`·`why`·`detail`과 `current_state`·`reason`·`prompt`는 빈 값으로 보낸다. 나머지 칸은 약 2초 뒤 `aom.events` 같은 줄에 채워진다(`prompt`는 계속 빈 값). 자세한 말은 `when` 구간의 `aom.transcripts`에 있다.
+- **트리거 본문은 판단 칸만**: 빨리 보내려고 `context`는 `what`만 채우고 `who`·`where`·`how`·`why`·`detail`과 `current_state`·`reason`은 빈 값으로 보낸다. `prompt`는 한 줄 메모(100자 안)로 실어 보낸다(하네스가 "AOM memo"로 턴에 넣는다). 빈 칸은 약 2초 뒤 `aom.events` 같은 줄에 채워진다(부르지 않은 일도 채운다, 실패하면 빈 값). 다시 보낼 때도 처음과 같은 본문이고, `trigger_status`는 채우기를 기다리지 않고 먼저 적는다. 자세한 말은 `when` 구간의 `aom.transcripts`에 있다.
 - **앱**: 웹소켓으로 `ready`·`transcript`·`state`·`error`를 보낸다.
 - **앱 (선택) 미확정 전사**: `start`에 `"partial": true`를 넣은 세션에만 `{"type": "partial", "text": "..."}`를 보낸다(기본 꺼짐).
-  `text`는 아직 `transcript`로 나가지 않은 말 전체이고 바뀔 때마다 다시 온다. 같은 말의 `transcript`가 오면 앱은 `partial` 표시를 지우고 그것으로 바꾼다. 저장하지 않으며 시각·화자는 없다.
+  `text`는 아직 `transcript`로 나가지 않은 말 전체이고 바뀔 때마다 다시 온다. 같은 말의 `transcript`가 오면 앱은 `partial` 표시를 지우고 그것으로 바꾼다. `text`가 빈 값이면(미확정 말이 문장 없이 사라짐) 표시를 지운다. 저장하지 않으며 시각·화자는 없다.
 
 ## 환경변수
 
-`DATABASE_URL`(필수), `AOM_WS_TOKEN`(필수), `HARNESS_TRIGGER_URL`(선택), `INTERNAL_TOKEN`(하네스 트리거 헤더 `X-Internal-Token`, 클러스터에서는 Secret `account-env`), `SONIOX_API_KEY`·`OPENAI_API_KEY`(없으면 `aom.config`에서 읽음).
+`DATABASE_URL`(필수), `AOM_WS_TOKEN`(필수), `HARNESS_TRIGGER_URL`(선택), `INTERNAL_TOKEN`(하네스 트리거 헤더 `X-Internal-Token`, 클러스터에서는 Secret `account-env`), `SONIOX_API_KEY`·`OPENAI_API_KEY`(없으면 `aom.config`에서 읽음), `AOM_LOG_LEVEL`(기본 `WARNING`. 회차 지연 로그를 `tools/aom/bench.py`로 잴 때만 `INFO`).
 
 ## 시험
 
