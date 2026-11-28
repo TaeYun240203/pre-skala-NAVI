@@ -72,6 +72,10 @@ struct VaultAddView: View {
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("vault.form.totpNote")
                     }
+                    field("결제 비밀번호", "선택", .paymentPassword, $form.paymentPassword, id: "paymentPassword", secure: true)
+                    Text("쿠팡 쿠페이처럼 결제할 때 따로 넣는 비밀번호예요")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 } else {
                     field("카드 번호", "숫자만", .cardNumber, $form.cardNumber, id: "cardNumber")
                     field("유효기간", "MM/YY", .cardExpiry, $form.cardExpiry, id: "cardExpiry")

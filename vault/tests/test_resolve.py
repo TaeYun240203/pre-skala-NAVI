@@ -222,3 +222,12 @@ def test_t35_json_body_limit_in_bytes(client, grant):
     _assert_error(
         client.post(_URL, headers=headers, content=content + b" "), 422, "bad_argument"
     )
+
+
+def test_login_payment_password_resolves_for_its_site(client, grant):
+    ref = put_row("u_1", "login", _SHOP, "쇼핑 로그인", _LOGIN | {"payment_password": "246810"})
+    placeholders = _placeholders(ref, "username", "payment_password")
+    grant(placeholders)
+    response = _resolve(client, placeholders, origin=_SHOP)
+    assert response.status_code == 200
+    assert response.json()["values"][placeholders[1]] == "246810"

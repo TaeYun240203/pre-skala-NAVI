@@ -16,7 +16,7 @@ REPLY_LIMIT = 1_048_576
 CHILD_COMMAND = ["/opt/skala/browse-venv/bin/python", str(Path(__file__).with_name("browse_child.py"))]
 PLACEHOLDER = re.compile(
     r"\{\{vault:(v_[0-9]{1,18})\."
-    r"(username|password|totp|card_number|card_expiry|card_cvc|card_holder)\}\}"
+    r"(username|password|totp|payment_password|card_number|card_expiry|card_cvc|card_holder)\}\}"
 )
 MASK = "***"
 

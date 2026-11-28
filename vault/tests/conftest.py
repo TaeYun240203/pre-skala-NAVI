@@ -26,7 +26,7 @@ os.environ["INTERNAL_TOKEN"] = INTERNAL_TOKEN
 
 _AUTHORIZATION = {"u_1": "Bearer token-u1", "u_2": "Bearer token-u2"}
 _FIELDS = {
-    "login": ("username", "password", "totp_seed"),
+    "login": ("username", "password", "totp_seed", "payment_password"),
     "card": ("card_number", "card_expiry", "card_cvc", "card_holder"),
 }
 _MCP_VERSION = "2026-07-28"

@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 _PLACEHOLDER = re.compile(
     r"\{\{vault:(v_[0-9]{1,18})\."
-    r"(username|password|totp|card_number|card_expiry|card_cvc|card_holder)\}\}"
+    r"(username|password|totp|payment_password|card_number|card_expiry|card_cvc|card_holder)\}\}"
 )
 _browse_numbers = count(1)
 running_browses: dict[int, tuple[str, frozenset[str]]] = {}

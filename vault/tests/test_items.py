@@ -333,6 +333,9 @@ def test_t19_invalid_top_level_fields(client, field, value, code):
         ("card_holder", "", "bad_value"),
         ("card_holder", "name\0", "bad_value"),
         ("card_holder", "name\ud800", "bad_value"),
+        ("payment_password", "", "bad_payment_password"),
+        ("payment_password", "1" * 65, "bad_payment_password"),
+        ("payment_password", "12\0", "bad_payment_password"),
     ],
 )
 def test_t19_invalid_values(client, field, value, code):
@@ -376,3 +379,19 @@ def test_t34_body_size_boundary(client):
     assert client.put(_ITEMS, headers=headers, content=body).status_code == 200
     response = client.put(_ITEMS, headers=headers, content=body + b" ")
     _assert_error(response, 422, "bad_body")
+
+
+def test_login_payment_password_is_optional_field(client):
+    saved = _put(client, _LOGIN | {"values": _LOGIN["values"] | {"payment_password": "123456"}})
+    assert saved["fields"] == ["username", "password", "payment_password"]
+    assert "123456" not in json.dumps(_list(client))
+
+
+def test_card_rejects_payment_password(client):
+    body = _CARD | {"values": _CARD["values"] | {"payment_password": "123456"}}
+    response = client.put(
+        _ITEMS,
+        headers=app_headers("u_1") | {"Content-Type": "application/json"},
+        content=json.dumps(body).encode("utf-8"),
+    )
+    _assert_error(response, 422, "bad_values")

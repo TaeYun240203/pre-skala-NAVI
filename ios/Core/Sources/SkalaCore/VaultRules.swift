@@ -5,7 +5,7 @@ public enum VaultKind: String {
 }
 
 public enum VaultField: Hashable {
-    case site, label, username, password, totp, cardNumber, cardExpiry, cardCvc, cardHolder
+    case site, label, username, password, totp, paymentPassword, cardNumber, cardExpiry, cardCvc, cardHolder
 }
 
 public enum VaultFieldError: Equatable {
@@ -19,6 +19,7 @@ public struct VaultForm: Equatable {
     public var username = ""
     public var password = ""
     public var totp = ""
+    public var paymentPassword = ""
     public var cardNumber = ""
     public var cardExpiry = ""
     public var cardCvc = ""
@@ -83,6 +84,7 @@ public enum VaultRules {
             case .dropped: totpDropped = true
             case let .invalid(error): errors[.totp] = error
             }
+            checkValue(form.paymentPassword, field: .paymentPassword, key: "payment_password", required: false)
         case .card:
             let number = form.cardNumber.filter { $0 != " " && $0 != "-" }
             let expiry = form.cardExpiry.trimmingCharacters(in: .whitespacesAndNewlines)

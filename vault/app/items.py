@@ -7,8 +7,12 @@ from .errors import VaultError
 from .timeutil import format_at
 
 _FIELDS = {
-    "login": ("username", "password", "totp_seed"),
+    "login": ("username", "password", "totp_seed", "payment_password"),
     "card": ("card_number", "card_expiry", "card_cvc", "card_holder"),
+}
+_REQUIRED = {
+    "login": ("username", "password"),
+    "card": ("card_number", "card_expiry", "card_cvc"),
 }
 _ONBOARDING_FIELDS = {
     "nationality": ("국적", 80),
@@ -41,7 +45,7 @@ def _check_values(kind: str, values: object) -> list[str]:
     allowed = _FIELDS[kind]
     if (
         not isinstance(values, dict)
-        or not values.keys() >= set(allowed[:-1])
+        or not values.keys() >= set(_REQUIRED[kind])
         or not values.keys() <= set(allowed)
         or not all(isinstance(value, str) for value in values.values())
     ):
@@ -70,6 +74,10 @@ def _check_values(kind: str, values: object) -> list[str]:
             raise VaultError(
                 "bad_value", 422, "입력값의 길이 또는 문자를 확인해 주세요."
             )
+    if "payment_password" in values and not _valid_text(values["payment_password"], 64):
+        raise VaultError(
+            "bad_payment_password", 422, "결제 비밀번호는 1~64자로 입력해 주세요."
+        )
     return [field for field in allowed if field in values]
 
 

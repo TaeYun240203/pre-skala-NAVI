@@ -121,6 +121,11 @@ final class VaultRulesTests: XCTestCase {
         XCTAssertNotNil(dropped.body)
         XCTAssertNil(dropped.body?.values["totp_seed"])
         XCTAssertTrue(dropped.totpDropped)
+        entry.paymentPassword = "123456"
+        XCTAssertEqual(VaultRules.check(entry).body?.values["payment_password"], "123456")
+        entry.paymentPassword = String(repeating: "1", count: VaultRules.maxValueLength + 1)
+        XCTAssertEqual(VaultRules.check(entry).errors[.paymentPassword], .tooLong)
+        entry.paymentPassword = ""
         entry.username = ""
         XCTAssertTrue(VaultRules.check(entry).errors.isEmpty)
         XCTAssertNil(VaultRules.check(entry).body)
