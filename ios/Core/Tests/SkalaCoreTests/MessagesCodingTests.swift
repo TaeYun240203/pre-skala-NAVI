@@ -74,6 +74,17 @@ final class MessagesCodingTests: XCTestCase {
         XCTAssertEqual(AOMIncoming.parse(#"{"type":"error","code":42}"#), .error(code: "", message: ""))
     }
 
+    func testNaviStateFramesAndReconnectSnapshot() {
+        let snapshot = NaviStateSnapshot(state: .needsInput, revision: 23)
+        XCTAssertEqual(ChatSocketIncoming.parse(#"{"type":"navi_state","state":"needs_input","revision":23}"#),
+                       .naviState(snapshot))
+        XCTAssertEqual(ChatSocketIncoming.parse(#"{"type":"ready","last_id":8,"navi_state":{"state":"needs_input","revision":23}}"#),
+                       .ready(lastId: 8, naviState: snapshot))
+        XCTAssertEqual(ChatSocketIncoming.parse(#"{"type":"navi_state","state":"mystery","revision":24}"#), .other)
+        XCTAssertEqual(ChatSocketIncoming.parse(#"{"type":"ready","last_id":8,"navi_state":{"state":"mystery","revision":24}}"#),
+                       .ready(lastId: 8))
+    }
+
     func testK26SendOmitsReplyAndProfileWritesNulls() throws {
         let typed = try encode(SendMessageBody(text: "안녕하세요", clientId: "test"))
         let reply = try encode(SendMessageBody(text: "네", clientId: "test", replyTo: 129))

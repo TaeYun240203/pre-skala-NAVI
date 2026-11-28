@@ -21,6 +21,7 @@ final class ChatStore {
     private var gapRevision = 0
 
     var timeline = ChatTimeline()
+    private(set) var navi = NaviStateSnapshot.idle
     private(set) var isSending = false
     var errorText: String?
     var hasOlder = true
@@ -68,6 +69,7 @@ final class ChatStore {
         guard !stopped, socket == nil, pollTask == nil else { return }
         if let period = api.config.chatPollSeconds {
             pollTask = Task { [weak self] in
+                await self?.refreshNavi()
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(period))
                     guard !Task.isCancelled else { break }
@@ -86,6 +88,7 @@ final class ChatStore {
 
     func disconnect() {
         stopped = true
+        navi = NaviStateSnapshot.idle
         socket?.disconnect()
         socket = nil
         pollTask?.cancel()
@@ -105,7 +108,10 @@ final class ChatStore {
     private func receive(_ event: ChatSocketIncoming) async {
         guard !stopped else { return }
         switch event {
-        case .ready(let lastId):
+        case .naviState(let snapshot):
+            applyNavi(snapshot)
+        case .ready(let lastId, let snapshot):
+            if let snapshot { applyNavi(snapshot) }
             log("chat", "ready last_id=\(lastId)")
             await retryGap()
             await catchUp(lastId: lastId)
@@ -144,7 +150,23 @@ final class ChatStore {
         gapRevision += 1
     }
 
+    private func applyNavi(_ snapshot: NaviStateSnapshot) {
+        guard !stopped, snapshot.revision > navi.revision else { return }
+        navi = snapshot
+    }
+
+    private func refreshNavi() async {
+        if let snapshot = try? await api.naviState() { applyNavi(snapshot) }
+    }
+
     private func poll() async {
+        guard !stopped else { return }
+        async let avatar: Void = refreshNavi()
+        await pollMessages()
+        await avatar
+    }
+
+    private func pollMessages() async {
         guard !stopped else { return }
         await retryGap()
         guard !stopped else { return }

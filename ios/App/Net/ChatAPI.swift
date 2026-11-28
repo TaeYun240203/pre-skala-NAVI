@@ -8,6 +8,11 @@ struct ChatAPI {
 
     private var endpoint: URL { base.appending(path: "chat/v1/messages") }
 
+    func naviState() async throws -> NaviStateSnapshot {
+        let response = try await http.send("GET", to: base.appending(path: "chat/v1/navi-state"), headers: .module)
+        return try http.decode(NaviStateSnapshot.self, from: response)
+    }
+
     func messages(limit: Int, before: Int? = nil, after: Int? = nil) async throws -> [ChatMessage] {
         var query = [URLQueryItem(name: "limit", value: String(limit))]
         if let before { query.append(URLQueryItem(name: "before", value: String(before))) }
