@@ -21,7 +21,7 @@ uv run python tools/call.py tool computer_status '{}'
 
 `APP_TOKEN`을 설정하면 `/workspace/v1/tickets`에서 같은 값의 `X-App-Token`을 확인합니다. 내부 경로인 `/computer/mcp`와 `/computer/browse`는 계정 서비스와 같은 방식으로 `INTERNAL_TOKEN`과 같은 값의 `X-Internal-Token`을 요구합니다. `INTERNAL_TOKEN`을 비우면 중계는 시작되지만 내부 경로는 모두 401로 거절합니다. 개발 CLI는 `INTERNAL_TOKEN`이 있으면 같은 헤더를 붙입니다.
 
-`WORKSPACE_PROVISION_TOKEN`을 설정하면 중계가 워크스페이스 관리자(`WORKSPACE_SUPERVISOR_URL`, 기본값 `http://workspace:8100`)의 `POST /seats`로 유저 자리를 만듭니다. 앱은 `POST /workspace/v1/seat`로 자리를 청하고, 표 요청 때 워크스페이스가 붙어 있지 않으면 중계가 그 요청의 로그인 토큰으로 자리를 만든 뒤 `WORKSPACE_START_WAIT_S`(기본 20초)까지 연결을 기다립니다. 시간 안에 붙지 않으면 `503 workspace_starting`, 자리가 다 찼으면 `503 workspace_full`, 관리자에 닿지 못하면 `503 workspace_unavailable`입니다. 중계는 유저마다 마지막 로그인 토큰을 메모리에만 두고, `/computer/browse`와 `computer_*`의 `workspace` 호출이 연결을 찾지 못하면 그 토큰으로 자리를 다시 만들어 기다립니다. 토큰은 로그에 남기지 않습니다. `WORKSPACE_PROVISION_TOKEN`을 비우면 자리를 만들지 않고 표 요청은 지금처럼 404입니다.
+`WORKSPACE_PROVISION_TOKEN`을 설정하면 중계가 워크스페이스 관리자(`WORKSPACE_SUPERVISOR_URL`, 기본값 `http://workspace:8100`)의 `POST /seats`로 유저 자리를 만듭니다. 앱은 `POST /workspace/v1/seat`로 자리를 청하고(워크스페이스가 이미 붙어 있으면 중계는 관리자를 부르지 않고 200 `connected`를 돌려주며, 앱은 이를 `created`/`replaced`와 같은 성공으로 봅니다), 표 요청 때 워크스페이스가 붙어 있지 않으면 중계가 그 요청의 로그인 토큰으로 자리를 만든 뒤 `WORKSPACE_START_WAIT_S`(기본 20초)까지 연결을 기다립니다. 시간 안에 붙지 않으면 `503 workspace_starting`, 자리가 다 찼으면 `503 workspace_full`, 관리자에 닿지 못하면 `503 workspace_unavailable`입니다. 중계는 유저마다 마지막 로그인 토큰을 메모리에만 두고, `/computer/browse`와 `computer_*`의 `workspace` 호출이 연결을 찾지 못하면 그 토큰으로 자리를 다시 만들어 기다립니다. 토큰은 로그에 남기지 않습니다. `WORKSPACE_PROVISION_TOKEN`을 비우면 자리를 만들지 않고 표 요청은 지금처럼 404입니다.
 
 컨테이너로 확인할 때는 호스트 중계를 먼저 종료하고 8020번을 사용합니다.
 

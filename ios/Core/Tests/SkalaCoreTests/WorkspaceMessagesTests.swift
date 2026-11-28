@@ -27,6 +27,8 @@ final class WorkspaceMessagesTests: XCTestCase {
         XCTAssertEqual(TicketOutcome.from(status: 404, detail: "workspace_starting"), .stop(.notFound))
         XCTAssertEqual(SeatOutcome.from(status: 200, body: Data(#"{"status":"created"}"#.utf8)), .created)
         XCTAssertEqual(SeatOutcome.from(status: 200, body: Data(#"{"status":"replaced"}"#.utf8)), .replaced)
+        XCTAssertEqual(SeatOutcome.from(status: 200, body: Data(#"{"status":"connected"}"#.utf8)), .replaced)
+        XCTAssertEqual(SeatOutcome.from(status: 200, body: Data(#"{"status":"bogus"}"#.utf8)), .failed(200))
         XCTAssertEqual(SeatOutcome.from(status: 503, detail: "workspace_full"), .full)
         XCTAssertEqual(SeatOutcome.from(status: 503, detail: "workspace_unavailable"), .unavailable)
         XCTAssertEqual(SeatOutcome.from(status: 401, detail: "x"), .unauthorized)

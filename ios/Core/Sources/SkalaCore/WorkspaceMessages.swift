@@ -61,7 +61,7 @@ public enum SeatOutcome: Equatable {
         struct Reply: Decodable { let status: String }
         switch (try? SkalaJSON.decoder().decode(Reply.self, from: body))?.status {
         case "created": return .created
-        case "replaced": return .replaced
+        case "replaced", "connected": return .replaced
         default: return .failed(status)
         }
     }
