@@ -1,3 +1,4 @@
+import hmac
 import logging
 from typing import Annotated
 
@@ -6,7 +7,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, Field
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 from app import messages, state
 from app.auth import valid_user_id
@@ -175,6 +176,14 @@ async def read_chat(
     )
 
 
+def _internal_token_ok(values: list[str]) -> bool:
+    """설정된 내부 토큰과 똑같은 X-Internal-Token이 꼭 하나 있어야 통과한다. 설정이 없으면 모두 막는다."""
+    expected = state.settings.internal_token if state.settings is not None else None
+    if not expected or len(values) != 1:
+        return False
+    return hmac.compare_digest(expected.encode(), values[0].encode())
+
+
 def build_mcp_app():
     inner = mcp.streamable_http_app(
         stateless_http=True,
@@ -191,6 +200,10 @@ def build_mcp_app():
                 return
             if request.method != "POST":
                 await Response(status_code=405)(scope, receive, send)
+                return
+            if not _internal_token_ok(request.headers.getlist("x-internal-token")):
+                response = JSONResponse({"detail": "internal_token_required"}, status_code=401)
+                await response(scope, receive, send)
                 return
         await inner(scope, receive, send)
 

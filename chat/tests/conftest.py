@@ -8,12 +8,14 @@ from app.main import create_app
 
 LOCAL_DATABASE_URL = "postgresql://postgres:postgres@localhost:5433/postgres"
 PROTOCOL_VERSION = "2026-07-28"
+INTERNAL_TOKEN = "test-internal-token"
 
 if not os.environ.get("DATABASE_URL"):
     os.environ["DATABASE_URL"] = LOCAL_DATABASE_URL
 os.environ["HARNESS_TRIGGER_URL"] = ""
 os.environ["BACKEND_URL"] = ""
 os.environ.pop("APP_TOKEN", None)
+os.environ["INTERNAL_TOKEN"] = INTERNAL_TOKEN
 
 
 @pytest.fixture
@@ -47,6 +49,7 @@ def mcp_request(name, arguments, user_id):
         "MCP-Protocol-Version": PROTOCOL_VERSION,
         "Mcp-Method": "tools/call",
         "Mcp-Name": name,
+        "X-Internal-Token": INTERNAL_TOKEN,
     }
     if user_id is not None:
         headers["X-User-Id"] = user_id
@@ -70,6 +73,7 @@ def mcp_list(client):
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": PROTOCOL_VERSION,
         "Mcp-Method": "tools/list",
+        "X-Internal-Token": INTERNAL_TOKEN,
     }
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": _meta()}}
     result = client.post("/chat/mcp", headers=headers, json=body).json()["result"]

@@ -40,6 +40,11 @@ spec:
               value: http://harness/harness/v1/triggers
             - name: BACKEND_URL
               value: http://account
+            - name: INTERNAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: account-env
+                  key: INTERNAL_TOKEN
           readinessProbe:
             httpGet:
               path: /chat/health

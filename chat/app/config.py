@@ -11,6 +11,7 @@ class Settings:
     harness_trigger_url: str | None
     backend_url: str | None
     app_token: str | None
+    internal_token: str | None = None
 
 
 def _optional(name: str) -> str | None:
@@ -34,4 +35,5 @@ def load_settings() -> Settings:
         harness_trigger_url=_defaulted("HARNESS_TRIGGER_URL", DEFAULT_HARNESS_TRIGGER_URL),
         backend_url=_defaulted("BACKEND_URL", DEFAULT_BACKEND_URL),
         app_token=_optional("APP_TOKEN"),
+        internal_token=_optional("INTERNAL_TOKEN"),
     )
