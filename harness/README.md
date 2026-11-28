@@ -1,0 +1,81 @@
+# harness
+
+mr.skala의 두뇌 역할을 하는 독립 서비스다. 채팅 서버와 AOM이 보내는 트리거(채팅 메시지, AOM 개입 판단)와 하네스 안의 예약 시계가 만드는 트리거를 받아 유저별로 한 줄씩 세워 처리한다. 한 턴마다 모델과 도구를 오가며 답을 만들고, 답은 채팅 MCP의 `send_chat`으로만 내보낸다. 받은 트리거, 턴 기록, 예약, 기억은 공용 Postgres의 `harness` 스키마에 남기고, AOM이 남긴 오프라인 기록은 `aom` 스키마에서 읽기만 한다.
+
+계정 모듈(`account/`)과 같은 방식으로 따로 빌드되고 따로 배포된다. 스타터 앱(`app/`)과는 코드도 이미지도 공유하지 않는다.
+
+## 주소
+
+| 용도 | 주소 | 누가 부르나 |
+| --- | --- | --- |
+| 트리거 입구 (클러스터 안) | `http://harness/harness/v1/triggers` | 채팅 서버, AOM (AOM은 `HARNESS_TRIGGER_URL`에 이 값을 넣는다) |
+| 상태 확인 (클러스터 안) | `http://harness/harness/health` | 쿠버네티스 readiness probe |
+| 예약 API (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/schedules` | iPhone/Mac 앱 (`access_token`으로 유저 확인) |
+
+Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으로 넘긴다. 공용 인그레스에는 `/harness/v1/schedules` 경로만 연다. 트리거 입구와 상태 확인은 공개 주소로 들어오면 `404`를 돌려준다(CloudFront가 붙이는 `X-Amz-Cf-Id` 헤더로 공개 요청을 가려낸다). 예약 API가 인증에 실패하면 본문에 `"service": "harness"`를 함께 넣어, 공개 주소에서 확인할 때 nginx나 스타터 앱의 401과 구별되게 한다.
+
+## 환경변수
+
+모든 설정은 환경변수로 받는다. 표의 모든 이름은 `HARNESS_` 접두어를 붙인 형태로도 받는데, URL과 토큰 여섯 개(`CHAT_MCP_URL`, `BACKEND_MCP_URL`, `BACKEND_URL`, `INTERNAL_TOKEN`, `COMPUTER_MCP_URL`, `VAULT_MCP_URL`)는 접두어 없는 이름이 있으면 그쪽이 이긴다.
+
+| 이름 | 기본값 | 뜻 |
+| --- | --- | --- |
+| `HARNESS_DATABASE_URL` | 없음 (없으면 `DATABASE_URL`) | Postgres 접속 주소. 둘 다 없으면 시작하지 않는다 |
+| `HARNESS_LLM_PROVIDER` | 키를 보고 고름 | `openai`, `anthropic`, `scripted`(로컬 시험용). 비워 두면 `OPENAI_API_KEY`가 있으면 `openai`, 없고 `ANTHROPIC_API_KEY`가 있으면 `anthropic`. 셋 다 없으면 시작하지 않는다 |
+| `OPENAI_API_KEY` | 없음 | OpenAI 모델과 임베딩용 키 |
+| `ANTHROPIC_API_KEY` | 없음 | Claude로 바꿀 때 쓰는 키 |
+| `HARNESS_OPENAI_MODEL` | `gpt-6.1-sol` | OpenAI 공급자일 때 모델 |
+| `HARNESS_MODEL` | `claude-opus-5-5` | Anthropic 공급자일 때 모델 |
+| `HARNESS_EMBED_MODEL` | `text-embedding-3-small` | 기억 임베딩 모델 |
+| `HARNESS_EMBED_DIMS` | `1536` | 임베딩 차원 |
+| `CHAT_MCP_URL` | `http://chat/chat/mcp` | 채팅 MCP 주소 |
+| `BACKEND_MCP_URL` | `http://account/mcp` | 계정 모듈의 MCP 주소 (프로필, 캘린더, 메일) |
+| `BACKEND_URL` | `http://account` | 계정 모듈 HTTP 주소 (예약 API의 `access_token` 확인) |
+| `INTERNAL_TOKEN` | 없음 | 계정 모듈 MCP에 `X-Internal-Token`으로 보내는 값 |
+| `COMPUTER_MCP_URL` | 없음 | 컴퓨터 실행기 MCP (선택) |
+| `VAULT_MCP_URL` | 없음 | 볼트 MCP (선택) |
+| `HARNESS_MAX_STEPS` | `12` | 한 턴의 모델 호출 최대 횟수 |
+| `HARNESS_TURN_TIMEOUT_S` | `120` | 한 턴의 제한 시간(초) |
+| `HARNESS_MAX_TOKENS` | `4096` | 모델 응답 한 번의 최대 토큰 |
+| `HARNESS_PORT` | `8000` | 설정에 남는 포트 값. 이미지는 항상 8000번으로 띄운다 |
+
+## 비밀값과 설정 출처
+
+배포 템플릿(`deploy/deployment.yaml`)이 읽는 것들이다. 하네스 쪽에서 비밀값을 만들지 않는다.
+
+| 출처 | 종류 | 꼭 필요한가 | 넣어 주는 사람 | 들어 있는 것 |
+| --- | --- | --- | --- | --- |
+| `rds-credentials` | Secret | 예 | 운영진 | `DATABASE_URL` 등 공용 DB 접속 정보 |
+| `openai-credentials` | Secret | 선택 | 운영진 | `OPENAI_API_KEY` |
+| `account-env`의 `INTERNAL_TOKEN` 키 | Secret | 선택 | 계정 모듈 담당 | 계정 모듈과 같은 내부 토큰 |
+| `harness-env` | Secret | 선택 | 하네스 담당 | `ANTHROPIC_API_KEY` 등 하네스만 쓰는 비밀값 |
+| `harness-config` | ConfigMap | 선택 | 하네스 담당 | 모델 이름, 한도 같은 비밀이 아닌 값 |
+
+`BACKEND_MCP_URL`, `BACKEND_URL`, `CHAT_MCP_URL`, `HARNESS_PORT`는 템플릿의 `env`에 직접 적혀 있어 다른 것 없이도 뜬다. 쿠버네티스에서는 `env`가 `envFrom`보다 앞서므로, 이 네 값을 바꾸려면 `harness-config`가 아니라 템플릿을 고쳐야 한다. 모델 키가 하나도 없으면 컨테이너는 시작 단계에서 빠진 키 이름을 로그에 남기고 종료한다.
+
+## 빌드와 배포
+
+- `harness/**` 또는 `.github/workflows/deploy-harness.yaml`이 바뀐 push와 PR마다 `test` 잡이 pgvector Postgres를 붙여 전체 pytest를 돌린다.
+- `main`에 들어온 경우에만 `deploy` 잡이 이어서 돈다. 이미지 `psh-14:harness-<커밋 sha>`를 ECR에 올리고, 템플릿의 `image: HARNESS_IMAGE`를 이미지 digest로 바꾼 `k8s/harness-deployment.yaml`을 `deploy(harness): <sha7> [skip ci]` 메시지로 `main`에 올린다. Argo CD가 그 파일을 적용한다.
+- 로컬 빌드: `docker buildx build --platform linux/amd64 -t harness:local harness` (buildx가 없으면 `docker build`로 같은 인자를 쓴다).
+- 로컬 실행 예: `docker run --rm -p 18700:8000 --add-host host.docker.internal:host-gateway -e HARNESS_DATABASE_URL=postgresql://postgres:postgres@host.docker.internal:5434/<db> -e HARNESS_LLM_PROVIDER=scripted harness:local`. 컨테이너는 UID 10001로 돈다.
+
+## 띄우는 수
+
+언제나 하나다(`replicas: 1`, `strategy: Recreate`). 유저별 줄과 예약 시계가 프로세스 안에 있어서 둘이 뜨면 같은 트리거를 두 번 처리하고 예약도 두 번 울린다. 새 버전을 올릴 때는 기존 파드를 먼저 내리므로 잠깐 받지 못하는 시간이 있다. 그동안 들어온 트리거는 부르는 쪽이 `503`을 받고 다시 보내며, 이미 `202`로 받은 트리거는 재시작 뒤 복구 단계에서 이어서 처리한다.
+
+## 알려진 한계
+
+- 채팅 서버가 아직 배포되지 않았다. 채팅 MCP에 닿지 못해도 하네스는 떠 있지만, 그동안의 턴은 `error`로 끝나고 기록에 남는다.
+- AOM이 아직 `aom.events` 표를 만들지 않았다. 오프라인 기록 검색 도구는 그동안 `aom_unavailable`을 돌려준다.
+- 공개 경로는 공용 인그레스에 `/harness/v1/schedules` 블록이 더해진 뒤에야 열린다. 공개 주소는 판교 캠퍼스 네트워크 밖에서는 확인할 수 없다.
+- 리소스 한도는 계정 모듈과 같은 CPU 500m, 메모리 512Mi다. 기억 기능이 메모리를 더 쓰면 올려야 한다.
+- `scripted` 공급자는 정해 둔 응답만 돌려주는 시험용이라 운영에서 쓰지 않는다.
+- 턴이 재시작 뒤 다시 돌아도 하네스 도구(예약 만들기·취소, 기억 저장)는 기록해 둔 결과를 돌려주므로 한 번만 실행된다. 컴퓨터 도구와 보관함(vault) 도구는 이런 기록을 남기지 않으므로, 다시 도는 턴에서 한 번 더 실행될 수 있다.
+
+## 계약과 다른 점
+
+- 하네스 계약은 MVP에서 MCP 호출에 인증이 없다고 했지만, 실제 계정 모듈은 MCP 요청마다 `X-Internal-Token`을 요구한다. 그래서 하네스는 `account-env`의 같은 토큰을 읽어 모든 백엔드 MCP 호출에 `X-User-Id`와 함께 붙인다. 토큰이 없거나 틀리면 백엔드 도구 호출은 `internal:` 오류로 끝나고 턴은 계속된다.
+- 유저 ID는 계정 모듈이 쓰는 `u_` 뒤에 숫자가 붙는 형식(`u_1` 같은)만 받는다. 형식이 맞지 않는 `X-User-Id`는 `400`이다.
+- 트리거 입구와 상태 확인을 공개 주소에서 막는 방법은 계정 모듈을 따라 `X-Amz-Cf-Id` 헤더 유무로 정했다.
+- 서비스 이름은 팀 관례(서비스 이름 = 모듈 이름)를 따라 `harness`, `account`, `chat`으로 잡았다. 채팅 서버가 다른 이름으로 배포되면 `CHAT_MCP_URL`을 바꿔야 한다.

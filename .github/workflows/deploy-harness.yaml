@@ -44,3 +44,72 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m pytest -q
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    concurrency:
+      group: harness-deploy
+      cancel-in-progress: true
+    permissions:
+      id-token: write
+      contents: write
+    env:
+      AWS_REGION: ap-northeast-2
+      ECR_REPOSITORY: psh-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::881490135253:role/pre-skala-hackathon-psh-14-gha
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and publish harness image
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./harness
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:harness-${{ github.sha }}
+          cache-from: type=gha,scope=harness
+          cache-to: type=gha,scope=harness,mode=max
+      - name: Publish the deployment manifest for Argo CD
+        env:
+          HARNESS_IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}@${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$HARNESS_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]]
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          for attempt in 1 2 3; do
+            git fetch origin main
+            if ! git diff --quiet "$GITHUB_SHA" origin/main -- harness .github/workflows/deploy-harness.yaml; then
+              echo "Harness source changed while this image was building."
+              exit 0
+            fi
+
+            git switch --detach origin/main
+            template=harness/deploy/deployment.yaml
+            manifest=k8s/harness-deployment.yaml
+            grep -q '^ *image: HARNESS_IMAGE$' "$template"
+            sed "s|image: HARNESS_IMAGE$|image: $HARNESS_IMAGE|" "$template" > "$manifest"
+            git add -- "$manifest"
+            if git diff --cached --quiet; then
+              exit 0
+            fi
+            git commit -m "deploy(harness): ${GITHUB_SHA::7} [skip ci]"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "Manifest push attempt $attempt failed."
+          done
+
+          echo "Unable to publish the harness deployment manifest."
+          exit 1
