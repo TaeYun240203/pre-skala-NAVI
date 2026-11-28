@@ -18,8 +18,10 @@ class InvalidRunMembers(ValueError):
 
 
 async def migrate(connection: asyncpg.Connection) -> None:
+    """Apply every `migrations/*.sql` in name order in one transaction; each file is idempotent."""
     async with connection.transaction():
-        await connection.execute(Path(__file__).with_name("migrations").joinpath("001_init.sql").read_text())
+        for path in sorted(Path(__file__).with_name("migrations").glob("*.sql")):
+            await connection.execute(path.read_text())
 
 
 async def admit_trigger(connection: asyncpg.Connection, user_id: str, type: str, source_key: str, body: JsonValue) -> tuple[str, bool]:
@@ -175,4 +177,13 @@ async def put_step(connection: asyncpg.Connection, user_id: str, run_id: str, st
         """INSERT INTO harness.run_steps (run_id,step,reply)
            SELECT run_id,$3,$4::jsonb FROM harness.runs WHERE user_id=$1 AND run_id=$2
            ON CONFLICT (run_id,step) DO NOTHING RETURNING true""", user_id, run_id, step, json.dumps(reply),
+    ) is True
+
+
+async def update_run_log(connection: asyncpg.Connection, user_id: str, run_id: str, *, model: str | None, tool_calls: JsonValue, tokens_in: int, tokens_out: int) -> bool:
+    """Overwrite the turn's log; `finish_run` without these arguments keeps it."""
+    return await connection.fetchval(
+        """UPDATE harness.runs SET model=$3, tool_calls=$4::jsonb, tokens_in=$5, tokens_out=$6
+           WHERE user_id=$1 AND run_id=$2 RETURNING true""",
+        user_id, run_id, model, json.dumps(tool_calls), tokens_in, tokens_out,
     ) is True

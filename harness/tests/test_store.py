@@ -53,9 +53,10 @@ async def test_migration_creates_nothing_outside_harness(connection: asyncpg.Con
         # Then no other namespace, extension, or non-TOAST relation is created.
         assert [await connection.fetch(query) for query in queries] == before
         tables = await connection.fetch("SELECT tablename FROM pg_tables WHERE schemaname='harness'")
+        memory = {"memory"} if await connection.fetchval("SELECT to_regtype('vector')") is not None else set()
         assert {row["tablename"] for row in tables} == {
             "triggers", "runs", "outbox", "schedules", "tool_effects", "run_steps",
-        }
+        } | memory
     finally:
         await transaction.rollback()
 
