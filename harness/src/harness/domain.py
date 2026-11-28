@@ -53,8 +53,18 @@ class ScheduleTrigger(_Body):
     fired_at: AwareDatetime
 
 
-TriggerBody = Annotated[ChatTrigger | AomTrigger | ScheduleTrigger, Field(discriminator="type")]
-TRIGGER_BODY: TypeAdapter[ChatTrigger | AomTrigger | ScheduleTrigger] = TypeAdapter(TriggerBody)
+class VoiceTrigger(_Body):
+    """What was said right after the wake word ("NAVI야"); AOM sends it without its LLM gate."""
+
+    type: Literal["voice"]
+    utterance_id: str
+    text: str
+    at: AwareDatetime
+    speaker: str | None = None
+
+
+TriggerBody = Annotated[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger, Field(discriminator="type")]
+TRIGGER_BODY: TypeAdapter[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger] = TypeAdapter(TriggerBody)
 
 
 def _finite(text: str) -> float:
@@ -89,7 +99,7 @@ def format_time(value: AwareDatetime) -> str:
     return value.astimezone(KST).isoformat(timespec="milliseconds")
 
 
-def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger) -> str:
+def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger) -> str:
     """Dedupe key within (user_id, type), C §5.2."""
     match body:
         case ChatTrigger():
@@ -98,6 +108,8 @@ def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger) -> str:
             return body.event_id
         case ScheduleTrigger():
             return body.schedule_id + "|" + format_time(body.fired_at)
+        case VoiceTrigger():
+            return body.utterance_id
 
 
 class TurnContext(BaseModel):
