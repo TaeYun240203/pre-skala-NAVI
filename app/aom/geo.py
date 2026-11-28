@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from aom import db
 
 log = logging.getLogger("aom")
-URL = "https://naveropenapi.apigw.ntruss.com/map-reversegeocode/v2/gc"
+URL = "https://maps.apigw.ntruss.com/map-reversegeocode/v2/gc"
 _db_keys: dict[str, str | None] = {}
 _transport: httpx.AsyncBaseTransport | None = None
 

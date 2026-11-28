@@ -24,7 +24,7 @@ from harness.config import Settings
 from harness.domain import format_time
 from harness.tools import ToolRegistry, ToolSpec, TurnContextLike
 
-NCP = "https://naveropenapi.apigw.ntruss.com"
+NCP = "https://maps.apigw.ntruss.com"
 DRIVING_URL = f"{NCP}/map-direction/v1/driving"
 GEOCODE_URL = f"{NCP}/map-geocode/v2/geocode"
 ODSAY = "https://api.odsay.com/v1/api"
@@ -359,7 +359,8 @@ def make_route_options(pool: asyncpg.Pool, keys: Keys, clock: Callable[[], datet
                     notes.append(f"위치가 {origin_info['age_seconds'] // 60}분 전 것이다")
             dest = await resolve_place(client, keys, destination, origin, notes)
             if dest is None:
-                return ToolResult(is_error=True, text=f"place_not_found: {destination!r}. Pass a station name, a street address or 'lat,lng'; look up a shop or landmark's address yourself, or ask the user. {'; '.join(notes)}".strip())
+                hint = "a street address, 'lat,lng'" + (" or a station name" if keys.odsay else "")
+                return ToolResult(is_error=True, text=f"place_not_found: {destination!r}. Pass {hint}; look up a shop or landmark's address yourself, or ask the user. {'; '.join(notes)}".strip())
             calls = [attempt("대중교통", transit_options(client, keys, origin, dest), notes) if keys.odsay else None,
                      attempt("택시", taxi_options(client, keys, origin, dest), notes) if keys.ncp else None]
             found = await asyncio.gather(*(call for call in calls if call is not None))
@@ -383,7 +384,7 @@ def make_route_options(pool: asyncpg.Pool, keys: Keys, clock: Callable[[], datet
 ROUTE_OPTIONS_SCHEMA = {
     "type": "object",
     "properties": {
-        "destination": {"type": "string", "description": "Where the user is going: a station (e.g. 삼성역), a street address or 'lat,lng'. For a shop or landmark, find its address yourself first (calendar event location, memory, what you know)."},
+        "destination": {"type": "string", "description": "Where the user is going: a street address or 'lat,lng'. A station name (e.g. 삼성역) resolves only when transit (ODsay) is configured; otherwise pass the station's address or coordinates. For a shop or landmark, find its address yourself first (calendar event location, memory, what you know)."},
         "arrive_by": {"type": "string", "description": f"Optional. When the user must arrive. {aom.TIME_HELP}"},
         "origin": {"type": "string", "description": "Optional. Start place (station, street address or 'lat,lng') when the user names one; default is the user's last GPS location."},
         "max_cost_won": {"type": "integer", "minimum": 0, "description": "Optional. Most the user will pay, in won."},
