@@ -2,6 +2,8 @@ import Foundation
 
 @MainActor
 struct AppConfig {
+    static let defaultHost = "hack2026-team14.pre-skala.com"
+
     let backendBase: URL
     let chatBase: URL
     let harnessBase: URL
@@ -24,7 +26,7 @@ struct AppConfig {
 
         let secure = value("SKALA_SECURE") != "NO"
         let scheme = secure ? "https" : "http"
-        let skala = Self.host(value("SKALA_HOST"), scheme: scheme)
+        let skala = Self.host(value("SKALA_HOST"), scheme: scheme) ?? Self.host(Self.defaultHost, scheme: scheme)
         let backend = Self.host(value("BACKEND_HOST"), scheme: scheme) ?? skala
         let chat = Self.host(value("CHAT_HOST"), scheme: scheme) ?? skala
         let harness = Self.host(value("HARNESS_HOST"), scheme: scheme) ?? skala

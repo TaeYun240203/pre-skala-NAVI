@@ -25,7 +25,9 @@ xcrun devicectl device process launch --device "${CORE_DEVICE_ID}" com.agentica.
 
 ## 서버 설정
 
-`Local.xcconfig`에 프로토콜 없이 호스트와 포트만 넣습니다. 로컬 개발에서 `SKALA_SECURE = NO`면 HTTP와 WS를 쓰고, 나머지 값에서는 HTTPS와 WSS를 씁니다. 실기기는 `ipconfig getifaddr en0`로 확인한 Mac LAN 주소를 사용합니다. 시뮬레이터는 `127.0.0.1`을 사용합니다.
+`Local.example.xcconfig`의 기본값은 팀 공개 주소 `hack2026-team14.pre-skala.com`(HTTPS·WSS)입니다. 이 한 주소 아래에서 계정은 `/api/*`, 예약은 `/harness/v1/schedules`, AOM은 `/aom/v1/stream`, 채팅은 `/chat/v1/*`로 갈립니다. `SKALA_HOST`가 비어도 앱은 같은 공개 주소를 씁니다. `APP_TOKEN`은 `main`의 `k8s/deployment.yaml`에 있는 `AOM_WS_TOKEN`과 같은 값이고, AOM `start.token`과 채팅의 `X-App-Token`에 쓰입니다. 볼트와 워크스페이스는 아직 공개 주소에 없어 `VAULT_HOST`, `WORKSPACE_HOST`를 비워 두며, 비어 있으면 화면에 설정 없음이 표시됩니다.
+
+아래 가짜 상대로 시험할 때만 `Local.xcconfig`의 값을 바꿉니다. 프로토콜 없이 호스트와 포트만 넣습니다. 로컬 개발에서 `SKALA_SECURE = NO`면 HTTP와 WS를 쓰고, 나머지 값에서는 HTTPS와 WSS를 씁니다. 실기기는 `ipconfig getifaddr en0`로 확인한 Mac LAN 주소를 사용합니다. 시뮬레이터는 `127.0.0.1`을 사용합니다.
 
 | 포트 | 상대 | 로컬 설정 |
 | --- | --- | --- |
@@ -37,7 +39,7 @@ xcrun devicectl device process launch --device "${CORE_DEVICE_ID}" com.agentica.
 | 8010 | Mac 앱의 응답 시험 | 데스크톱 전용 |
 | 8012 | iPhone 앱의 응답 시험 | 7단계 |
 
-`BACKEND_HOST`, `AOM_HOST`, `HARNESS_HOST`는 상대를 따로 지정할 때만 적습니다. `VAULT_HOST`가 비면 볼트가 설정 없음으로 표시됩니다. 로컬 가짜 상대에는 `APP_TOKEN`을 비워 둡니다. 평소에는 `CHAT_POLL_SECONDS`도 비웁니다. 초 값을 주면 채팅은 웹소켓 대신 그 간격으로 기록을 읽습니다.
+`BACKEND_HOST`, `AOM_HOST`, `HARNESS_HOST`는 상대를 따로 지정할 때만 적습니다. `VAULT_HOST`가 비면 볼트가 설정 없음으로 표시됩니다. 가짜 상대와 로컬 채팅은 `APP_TOKEN` 환경변수를 주지 않으면 토큰을 확인하지 않으므로 기본값을 그대로 둬도 됩니다. 평소에는 `CHAT_POLL_SECONDS`도 비웁니다. 초 값을 주면 채팅은 웹소켓 대신 그 간격으로 기록을 읽습니다.
 
 공유 시험에서는 오케스트레이터가 공유 채팅을, 도구 담당이 가짜 상대를 띄웁니다. 별도 환경에서는 `ios/`에서 `uv run tools/fake_peers.py`를 시작하고, 이어서 `uv run tools/fake_vault.py`를 시작합니다. 로컬 채팅은 `chat/`에서 `docker compose up -d`로 DB를 띄운 뒤 그 DB의 `DATABASE_URL`을 설정하고 `uv run uvicorn app.main:app --host 0.0.0.0 --port 8000`으로 실행합니다.
 

@@ -2,6 +2,8 @@ import Foundation
 
 @MainActor
 struct AppConfig {
+    static let defaultHost = "hack2026-team14.pre-skala.com"
+
     let backendBase: URL
     let chatBase: URL
     let harnessBase: URL
@@ -22,7 +24,7 @@ struct AppConfig {
         let http = secure ? "https" : "http"
         let websocket = secure ? "wss" : "ws"
         let primary = Self.address(value("SKALA_HOST"), scheme: http)
-            ?? URLComponents(string: "\(http)://localhost")!
+            ?? Self.address(Self.defaultHost, scheme: http)!
 
         func endpoint(_ key: String, scheme: String, path: String = "") -> URL {
             var components = Self.address(value(key), scheme: scheme) ?? primary
