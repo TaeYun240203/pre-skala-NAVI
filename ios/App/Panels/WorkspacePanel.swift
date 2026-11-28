@@ -9,6 +9,10 @@ struct WorkspacePanel: View {
     @State private var link: PanelLink
     @State private var socket: TerminalSocket?
     @State private var terminal = TerminalBuffer()
+    @State private var inputReady = false
+    @FocusState private var inputFocused: Bool
+
+    private var canInput: Bool { panel == .terminal && state == .connected && link.interactive && inputReady }
 
     init(panel: ChatPanel, api: WorkspaceAPI?, collapsed: Bool) {
         self.panel = panel
@@ -30,10 +34,17 @@ struct WorkspacePanel: View {
             }) {
                 content
             }
-            .frame(height: collapsed ? 0 : nil)
+            .frame(height: collapsed ? (inputFocused ? 96 : 0) : nil)
             .clipped()
-            .accessibilityHidden(collapsed)
-            PanelStatusLine(dot: state.dot, text: state.status)
+            .accessibilityHidden(collapsed && !inputFocused)
+            if canInput && (!collapsed || inputFocused) {
+                TerminalInputBar(focused: $inputFocused) { data in
+                    guard canInput else { return false }
+                    return socket?.sendInput(data) ?? false
+                }
+                .id(link.attempt)
+            }
+            PanelStatusLine(dot: state.dot, text: (canInput || (panel == .monitor && state == .connected)) ? "연결됨 · 입력 가능" : state.status)
         }
         .onAppear {
             guard shot == nil else { return }
@@ -44,6 +55,7 @@ struct WorkspacePanel: View {
             socket?.close()
             socket = nil
             link.stop()
+            inputReady = false
             terminal.reset()
         }
         .onChange(of: link.attempt) { _, attempt in
@@ -51,6 +63,7 @@ struct WorkspacePanel: View {
         }
         .onChange(of: link.state) { _, state in
             if state == .waiting || state == .stopped {
+                inputReady = false
                 socket?.close()
                 socket = nil
             }
@@ -95,6 +108,7 @@ struct WorkspacePanel: View {
     private func startTerminal(attempt: Int) {
         socket?.close()
         socket = nil
+        inputReady = false
         terminal.reset()
         guard attempt > 0, let address = link.socketURL else { return }
         let current = link
@@ -104,6 +118,7 @@ struct WorkspacePanel: View {
         newSocket.onIncoming = { [weak current] frame in
             guard let current, !current.isDisposed, current.attempt == attempt else { return }
             switch frame {
+            case let .ready(enabled): inputReady = enabled
             case let .output(data): terminal.append(data)
             case .reset: terminal.reset()
             case .other: break

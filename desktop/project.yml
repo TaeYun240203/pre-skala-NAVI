@@ -12,6 +12,7 @@ targets:
     platform: macOS
     deploymentTarget: '26.0'
     sources:
+      - path: ../shared/TerminalInput
       - path: App
         excludes:
           - Resources/web

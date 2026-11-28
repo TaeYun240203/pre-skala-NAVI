@@ -76,7 +76,7 @@ def openbox_argv(number):
 def x11vnc_argv(number):
     return [
         "x11vnc", "-display", f":{number}", "-auth", str(xauthority(number)),
-        "-viewonly", "-nosel", "-shared", "-forever",
+        "-nosel", "-shared", "-forever",
         "-rfbport", "0", "-rfbportv6", "-1", "-noipv6", "-unixsock", str(vnc_socket(number)),
     ]
 

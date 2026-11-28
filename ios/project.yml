@@ -13,6 +13,7 @@ targets:
     platform: iOS
     deploymentTarget: "26.0"
     sources:
+      - path: ../shared/TerminalInput
       - App
       - Shared
       - path: WebPanel

@@ -1,13 +1,26 @@
 import Foundation
 
+public struct TerminalInput: Encodable {
+    public static let maximumBytes = 16 * 1024
+    private let type = "input"
+    private let data: String
+
+    public static func frame(_ data: String) -> String? {
+        guard !data.isEmpty, data.utf8.count <= maximumBytes,
+              let encoded = try? JSONEncoder().encode(Self(data: data)) else { return nil }
+        return String(decoding: encoded, as: UTF8.self)
+    }
+}
+
 public enum TerminalIncoming: Equatable {
+    case ready(input: Bool)
     case output(String)
     case reset
     case other
 
     private struct Frame: Decodable {
         private enum CodingKeys: String, CodingKey {
-            case type, data
+            case type, data, input
         }
 
         let event: TerminalIncoming
@@ -15,6 +28,7 @@ public enum TerminalIncoming: Equatable {
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             switch try fields.decode(String.self, forKey: .type) {
+            case "ready": event = .ready(input: try fields.decode(Bool.self, forKey: .input))
             case "output": event = .output(try fields.decode(String.self, forKey: .data))
             case "reset": event = .reset
             default: event = .other

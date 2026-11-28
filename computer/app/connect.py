@@ -78,7 +78,8 @@ async def connect_executor(websocket: WebSocket):
             return
         target = hello["target"]
         screen = hello["screen"]
-        candidate = Conn(user_id, target, screen["width"], screen["height"], websocket.send_json)
+        candidate = Conn(user_id, target, screen["width"], screen["height"], websocket.send_json,
+                         terminal_input=target == "workspace" and hello.get("terminal_input") is True)
         if not hub.add(candidate):
             await reject(websocket, "already_connected", user_id, target)
             return

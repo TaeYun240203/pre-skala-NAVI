@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "desktop/**"
+      - "shared/TerminalInput/**"
       - "ios/Core/**"            # 앱이 쓰는 공용 코어
       - "computer/executor/**"   # 앱 안에 넣는 실행기
       - ".github/workflows/desktop-package.yaml"

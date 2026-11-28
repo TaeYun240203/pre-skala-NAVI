@@ -5,7 +5,7 @@ struct ScreenTabView: View {
     let model: ScreenModel
 
     var body: some View {
-        WorkspacePanel(display: model.display, tab: .screen, retry: model.retryNow) {
+        WorkspacePanel(display: model.display, tab: .screen, retry: model.retryNow, canInput: true) {
             if let display = model.renderDisplay {
                 if display == .connected {
                     VStack(spacing: Space.s) {
@@ -29,6 +29,7 @@ struct WorkspacePanel<Content: View>: View {
     let display: PanelDisplay
     let tab: PanelTab
     let retry: () -> Void
+    var canInput = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -48,7 +49,7 @@ struct WorkspacePanel<Content: View>: View {
                 .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: Radius.m))
                 .clipShape(RoundedRectangle(cornerRadius: Radius.m))
                 .accessibilityIdentifier("panel.screen")
-                PanelStatusLine(display: display)
+                PanelStatusLine(display: display, canInput: canInput)
             }
         }
     }
@@ -92,6 +93,7 @@ struct WorkspacePanel<Content: View>: View {
 
 private struct PanelStatusLine: View {
     let display: PanelDisplay
+    let canInput: Bool
 
     private var title: String {
         switch display {
@@ -99,7 +101,7 @@ private struct PanelStatusLine: View {
         case .notConfigured: "설정 없음"
         case .connecting: "붙는 중"
         case .starting: "준비 중"
-        case .connected: "연결됨 · 보기 전용"
+        case .connected: canInput ? "연결됨 · 입력 가능" : "연결됨 · 보기 전용"
         case .waiting: "끊김 · 다시 붙는 중"
         case .stopped: "멈춤"
         }

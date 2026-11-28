@@ -86,25 +86,23 @@ async def _stop_group(pid):
         os.killpg(pid, signal.SIGKILL)
 
 
+def seat_process(as_user):
+    account = pwd.getpwnam(as_user)
+    env = child_env()
+    env.update(HOME=account.pw_dir, USER=as_user, LOGNAME=as_user)
+    return {"cwd": account.pw_dir, "env": env, "user": account.pw_uid, "group": account.pw_gid, "extra_groups": []}
+
+
 async def run_shell(command, timeout_s, as_user):
-    cwd = str(Path.home())
-    identity = {}
-    if as_user is None:
-        env = local_env()
-    else:
-        env = child_env()
-        account = pwd.getpwnam(as_user)
-        cwd = account.pw_dir
-        env.update(HOME=cwd, USER=as_user, LOGNAME=as_user)
-        identity.update(user=account.pw_uid, group=account.pw_gid, extra_groups=[])
+    options = {"cwd": str(Path.home()), "env": local_env()} if as_user is None else seat_process(as_user)
     started = monotonic()
     launch = asyncio.create_task(asyncio.create_subprocess_exec(
         "/bin/bash", "-c", command,
-        cwd=cwd, env=env, start_new_session=True,
+        start_new_session=True,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        **identity,
+        **options,
     ))
     cancelled = False
     try:

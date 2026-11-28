@@ -36,6 +36,19 @@ final class WorkspaceMessagesTests: XCTestCase {
         XCTAssertEqual((0..<11).map { _ in retries.next() }, Array(repeating: 2, count: 10) + [nil])
     }
 
+    func testTerminalInputFrames() throws {
+        XCTAssertEqual(TerminalIncoming.parse(#"{"type":"ready","input":true}"#), .ready(input: true))
+        XCTAssertEqual(TerminalIncoming.parse(#"{"type":"ready","input":false}"#), .ready(input: false))
+        XCTAssertEqual(TerminalIncoming.parse(#"{"type":"ready"}"#), .other)
+        for input in ["한글 명령\r", "\r", "\u{03}", String(repeating: "x", count: TerminalInput.maximumBytes)] {
+            let frame = try XCTUnwrap(TerminalInput.frame(input))
+            let json = try JSONDecoder().decode([String: String].self, from: Data(frame.utf8))
+            XCTAssertEqual(json, ["type": "input", "data": input])
+        }
+        XCTAssertNil(TerminalInput.frame(""))
+        XCTAssertNil(TerminalInput.frame(String(repeating: "가", count: TerminalInput.maximumBytes / 3 + 1)))
+    }
+
     func testK44TerminalFrames() {
         let output = #"{"type":"output","data":"demo > ls\r\nDocuments  Downloads\r\n"}"#
         XCTAssertEqual(TerminalIncoming.parse(output), .output("demo > ls\r\nDocuments  Downloads\r\n"))

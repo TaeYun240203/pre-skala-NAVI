@@ -76,7 +76,7 @@ curl -fsS -H "X-Provision-Token: $WORKSPACE_PROVISION_TOKEN" -H 'Content-Type: a
 | 항목 | 값 |
 | --- | --- |
 | 셸 계정 | `seat<n>`(uid·gid 2000+n), 홈 `/home/seats/<user_id>`(0700). 둘러보기용 `browse<n>`(uid 3000+n, 그룹 `seat<n>`) |
-| 화면 | `xdisplay` 계정의 `Xvfb :<n> -auth /run/seats/<n>/Xauthority -nolisten tcp`(`-ac` 없음), `openbox`, `x11vnc -rfbport 0 -rfbportv6 -1 -noipv6 -unixsock /run/seats/<n>/vnc/vnc.sock`(TCP 없음, 비밀번호 없이 읽기 전용). `-rfbport 0`만 주면 libvncserver가 IPv6 5900번을 모든 주소에 엽니다 |
+| 화면 | `xdisplay` 계정의 `Xvfb :<n> -auth /run/seats/<n>/Xauthority -nolisten tcp`(`-ac` 없음), `openbox`, `x11vnc -rfbport 0 -rfbportv6 -1 -noipv6 -unixsock /run/seats/<n>/vnc/vnc.sock`(TCP 없음, 앱의 사용자별 화면 티켓으로 접속). `-rfbport 0`만 주면 libvncserver가 IPv6 5900번을 모든 주소에 엽니다 |
 | 쿠키 | `/run/seats/<n>/Xauthority`, `xdisplay:seat<n>` 0640. 쿠키 값은 표준 입력으로 `xauth`에 넘겨 프로세스 인자에 남기지 않습니다 |
 | 임시 폴더와 VNC | `/run/seats/<n>/tmp`(`seat<n>` 0700), `/run/seats/<n>/vnc`(`xdisplay` 0700, root 실행기만 접근) |
 | 실행기 | root로 `executor.py`를 띄우고 `SERVER_URL`, `ACCESS_TOKEN`, `EXECUTOR_TARGET`, `DISPLAY`, `SEAT_USER`, `SEAT_BROWSE_USER`, `SEAT_HOME`, `SEAT_XAUTHORITY`, `SEAT_TMPDIR`, `VNC_SOCKET`, `HOME`, `PATH`, `LANG`와 위의 선택 값만 줍니다 |
@@ -111,6 +111,8 @@ curl -fsS -H "X-Provision-Token: $WORKSPACE_PROVISION_TOKEN" -H 'Content-Type: a
 | `ticket` | `ticket --for screen --token "$ACCESS_TOKEN" --app-token "$APP_TOKEN"`으로 일회용 표의 JSON을 받습니다. 검증 중에는 응답을 변수에 받아 표를 화면에 표시하지 않습니다 |
 | `screen-probe` | `screen-probe --token "$ACCESS_TOKEN" --app-token "$APP_TOKEN"`으로 RFB 인사를 확인합니다 |
 | `terminal` | `terminal --token "$ACCESS_TOKEN" --app-token "$APP_TOKEN"`으로 출력 흐름을 열고 Ctrl-C로 닫습니다 |
+
+앱은 조작 가능한 터미널을 열 때 `terminal_input` 티켓을 받아 `/workspace/v1/terminal?interactive=1&ticket=…`에 연결합니다. `ready.input`이 참인 세션으로만 입력을 전송합니다. 각 연결에서 해당 사용자의 워크스페이스 계정으로 PTY를 열며 Return과 Ctrl+C가 그 셸에 전달됩니다. 구형 실행기에서는 기존 `terminal` 티켓으로 출력만 구독합니다.
 
 중계에 `APP_TOKEN`을 설정하지 않았다면 보기 명령에서 `--app-token`을 생략할 수 있습니다.
 
@@ -176,7 +178,7 @@ curl -fsS -H "X-Provision-Token: $WORKSPACE_PROVISION_TOKEN" -H 'Content-Type: a
 | 컨테이너 종료 | `--init`과 `--stop-timeout 10`을 준 뒤 중지합니다. 실행기에서 `sigterm`, `exit`을 확인하고 컨테이너 종료 코드 143을 확인합니다 |
 | X11 실행 계정과 메뉴 | 화면 프로세스 소유자가 `xdisplay`, X 소켓 디렉터리가 root 소유 1777, 화면 캐시가 `xdisplay` 소유 0700인지 확인합니다. 우클릭 시 빈 `label`로 등록한 메뉴가 오류 없이 열려야 합니다 |
 | VNC 주소와 화면 크기 | 5900번(`VNC_PORT`로 바꿈, `VNC_SOCKET`이 있으면 그 유닉스 소켓이 우선)이 루프백에서만 열리고 `screen-probe`가 `RFB 003.008`을 받는지 확인합니다. `xdotool getdisplaygeometry`의 출력은 `1280 800`이며 `scrot -o -p`의 PNG가 1280×800인지 봅니다 |
-| 입력과 화면 | VNC는 읽기 전용으로 두고 실행기가 XTEST로 넣은 클릭과 타이핑을 화면에서 봅니다. ASCII 2,000자는 입력 칸에서 길이와 SHA-256으로 확인합니다. 혼합 한글은 입력 원문과 비교하고 붙여넣기 직후 클립보드가 비는지 봅니다 |
+| 입력과 화면 | 앱에서 화면을 탭하거나 클릭해 워크스페이스에 입력이 도착하는지 확인합니다. 실행기가 XTEST로 넣은 클릭과 타이핑도 같은 화면에서 보입니다. ASCII 2,000자는 입력 칸에서 길이와 SHA-256으로 확인합니다. 혼합 한글은 입력 원문과 비교하고 붙여넣기 직후 클립보드가 비는지 봅니다 |
 | VNC 연결 유지 | RFB 초기화 후 65초 동안 화면 요청을 멈췄다가 Pong과 1×1 Raw 갱신을 받는지 봅니다. VNC 클립보드 교환은 양쪽에서 막힙니다 |
 | Chromium | `skala` 계정으로 `browser https://example.com`을 띄웁니다. 브라우저의 `--no-sandbox` 경고와 프로필 보존을 확인합니다 |
 | 가짜 데스크톱 종료 | 가짜 데스크톱에 Ctrl-C를 보낸 뒤 실행기의 `stdin closed`, `exit`과 종료 코드 0을 봅니다 |
