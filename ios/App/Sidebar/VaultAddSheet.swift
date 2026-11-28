@@ -133,6 +133,11 @@ struct VaultAddFields: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("vault.form.totpNote")
                 }
+                field("결제 비밀번호", prompt: "선택", text: $form.paymentPassword, field: .paymentPassword,
+                      id: "paymentPassword", secure: true)
+                Text("쿠팡 쿠페이처럼 결제할 때 따로 넣는 비밀번호예요")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             } else {
                 field("카드 번호", prompt: "숫자만", text: $form.cardNumber, field: .cardNumber,
                       id: "cardNumber", keyboard: .numberPad, type: .creditCardNumber)
