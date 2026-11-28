@@ -5,6 +5,8 @@ import sys
 import psycopg
 import pytest
 
+from aom import db
+
 # psycopg async는 Windows 기본 ProactorEventLoop에서 돌지 않는다
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -16,8 +18,9 @@ def db_url():
     if not url:
         pytest.skip("DATABASE_URL 없음")
     with psycopg.connect(url, autocommit=True) as conn:
-        if conn.execute("select to_regclass('aom.sessions')").fetchone()[0]:
-            conn.execute("truncate aom.locations, aom.sessions")
+        conn.execute("drop schema if exists aom cascade")
+    db._schema_ready = False
+    asyncio.run(db.ping())  # 스키마를 새로 만든다
     return url
 
 

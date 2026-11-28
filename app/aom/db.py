@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS aom.locations (
   speed_mps double precision
 );
 CREATE INDEX IF NOT EXISTS locations_user_at ON aom.locations (user_id, at);
+CREATE TABLE IF NOT EXISTS aom.config (
+  key text PRIMARY KEY,
+  value text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 """
 
 _schema_ready = False
@@ -83,4 +88,20 @@ async def insert_location(
             "INSERT INTO aom.locations (user_id, session_id, at, lat, lng, accuracy_m, speed_mps)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s)",
             (user_id, session_id, at, lat, lng, accuracy_m, speed_mps),
+        )
+
+
+async def get_config(key: str) -> str | None:
+    async with connect() as conn:
+        cur = await conn.execute("SELECT value FROM aom.config WHERE key = %s", (key,))
+        row = await cur.fetchone()
+    return row[0] if row else None
+
+
+async def set_config(key: str, value: str) -> None:
+    async with connect() as conn:
+        await conn.execute(
+            "INSERT INTO aom.config (key, value) VALUES (%s, %s)"
+            " ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()",
+            (key, value),
         )
