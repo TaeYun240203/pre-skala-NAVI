@@ -256,8 +256,12 @@ enum ShotFixture {
     }
 
     static var stock: StockSnapshot {
-        StockSnapshot(code: "005930", name: "삼성전자", chartUrl: "https://m.stock.naver.com/fchart/domestic/stock/005930",
-                      at: "2026-11-28T12:40:00.000+09:00")
+        let closes: [Double] = [196_500, 191_800, 188_200, 190_400, 184_900, 180_600, 182_900, 166_900, 171_500, 179_500]
+        return StockSnapshot(
+            code: "005930", name: "삼성전자", chartUrl: "https://m.stock.naver.com/fchart/domestic/stock/005930",
+            at: "2026-11-28T12:40:00.000+09:00",
+            points: closes.enumerated().map { .init(date: String(format: "2026-11-%02d", 16 + $0.offset), close: $0.element) }
+        )
     }
 
     static func vaultForm(_ shot: ShotState) -> VaultForm {

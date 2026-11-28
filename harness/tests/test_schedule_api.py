@@ -305,7 +305,17 @@ async def test_latest_route_for_the_map(pool: asyncpg.Pool) -> None:
 
 
 async def test_latest_stock_for_the_card(pool: asyncpg.Pool) -> None:
-    async with fake_backend() as url, harness(url) as (client, _):
+    points = [{"date": "2026-11-26", "close": 171500}, {"date": "2026-11-27", "close": 179500}]
+    asked = []
+
+    async def chart(code: str, now: datetime) -> list[dict]:
+        asked.append((code, now))
+        if code == "035720":
+            raise httpx.ConnectError("down")
+        return points
+
+    async with fake_backend() as url, harness(url) as (client, app):
+        app.state.stock_chart = chart
         none = await client.get("/harness/v1/stock", headers=U1)
         async with pool.acquire() as connection:
             await connection.execute("""INSERT INTO harness.stock_master (code,name,market) VALUES
@@ -314,9 +324,12 @@ async def test_latest_stock_for_the_card(pool: asyncpg.Pool) -> None:
                 ('u_1','005930','삼성전자','t_1',$1), ('u_1','000660','SK하이닉스','t_2',$2), ('u_2','035720','카카오','t_3',$1)""",
                                      NOW - timedelta(minutes=5), NOW - timedelta(minutes=1))
         mine = await client.get("/harness/v1/stock", headers=U1)
+        chart_down = await client.get("/harness/v1/stock", headers=U2)
         anonymous = await client.get("/harness/v1/stock")
     for response, status in ((none, 404), (anonymous, 401)):
         assert_harness_error(response, status)
     assert mine.status_code == 200 and mine.json() == {
         "code": "000660", "name": "SK하이닉스", "chart_url": "https://m.stock.naver.com/fchart/domestic/stock/000660",
-        "at": "2026-11-28T12:40:30.000+09:00"}
+        "at": "2026-11-28T12:40:30.000+09:00", "points": points}
+    assert chart_down.status_code == 200 and chart_down.json()["points"] == []
+    assert asked == [("000660", NOW), ("035720", NOW)]

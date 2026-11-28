@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 
-from harness import store
+from harness import naver_chart, store
 from harness.adapters.maps import ROUTE_KEEP
 from harness.domain import KST, format_time
 from harness.scheduler import next_occurrence, schedule_item
@@ -195,7 +195,7 @@ async def latest_route(request: Request, user_id: AppUser) -> dict:
 
 @router.get("/harness/v1/stock")
 async def latest_stock(request: Request, user_id: AppUser) -> dict:
-    """The stock the user mentioned most recently, with its chart page, for the app's stock card."""
+    """The stock the user mentioned most recently, with about three months of daily closes, for the app's stock card."""
     try:
         async with _pool(request).acquire(timeout=5) as connection:
             stock = await store.latest_stock(connection, user_id)
@@ -204,5 +204,11 @@ async def latest_stock(request: Request, user_id: AppUser) -> dict:
         raise ScheduleApiError(503, "Database unavailable") from error
     if stock is None:
         raise ScheduleApiError(404, "No stock")
+    chart = getattr(request.app.state, "stock_chart", naver_chart.daily_closes)
+    try:
+        points = await chart(stock["code"], _now(request))
+    except (httpx.HTTPError, ValueError) as error:
+        log.warning("stock chart failed code=%s: %s", stock["code"], type(error).__name__)
+        points = []
     return {"code": stock["code"], "name": stock["name"], "chart_url": CHART_URL.format(code=stock["code"]),
-            "at": format_time(stock["seen_at"])}
+            "at": format_time(stock["seen_at"]), "points": points}

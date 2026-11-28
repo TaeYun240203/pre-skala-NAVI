@@ -12,7 +12,7 @@ NAVI의 두뇌 역할을 하는 독립 서비스다. 채팅 서버와 AOM이 보
 | 상태 확인 (클러스터 안) | `http://harness/harness/health` | 쿠버네티스 readiness probe |
 | 예약 API (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/schedules` | iPhone/Mac 앱 (`access_token`으로 유저 확인) |
 | 최근 경로 (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/route` | iPhone 앱 지도. 6시간 안의 마지막 `route_options` 비교와 수단마다의 선(`[위도, 경도]`). 없으면 `404`. 인증은 예약 API와 같다 |
-| 최근 종목 (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/stock` | iPhone 앱 주식 차트 패널. 마지막으로 말한 종목의 `code`·`name`·`chart_url`·`at`. 없으면 `404`. 인증은 예약 API와 같다 |
+| 최근 종목 (공개) | `https://hack2026-team14.pre-skala.com/harness/v1/stock` | iPhone 앱 주식 차트 패널. 마지막으로 말한 종목의 `code`·`name`·`chart_url`·`at`·`points`(일별 종가). 없으면 `404`. 인증은 예약 API와 같다 |
 
 Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으로 넘긴다. 공용 인그레스에는 `/harness/v1/schedules`, `/harness/v1/route`, `/harness/v1/stock` 경로만 연다. 트리거 입구를 공개 주소로 부르면 `404`가 돌아오는데, 공용 인그레스가 이 경로를 하네스로 넘기지 않아 스타터 앱이 답하기 때문이다. 하네스 자신도 계정 모듈과 같은 규칙으로 `X-Amz-Cf-Id` 헤더가 붙은 요청에는 `404`를 준다. 그 다음 트리거 입구는 `X-Internal-Token` 헤더가 정확히 하나이고 `INTERNAL_TOKEN`과 같은지 본다. 없거나, 틀리거나, 두 번 오거나, 하네스에 `INTERNAL_TOKEN`이 없으면 `401`과 `{"detail":"internal token required"}`를 주고 트리거를 남기지 않는다. 이 검사는 `X-User-Id` 검사보다 먼저다. 상태 확인은 이 헤더를 보지 않는다. 공용 인그레스가 이 경로를 열지 않을 뿐이고, 파드에 닿는 요청이면 누구에게나 정상일 때 `200`을 돌려준다. 예약 API가 인증에 실패하면 본문에 `"service": "harness"`를 함께 넣어, 공개 주소에서 확인할 때 nginx나 스타터 앱의 401과 구별되게 한다.
 
@@ -71,7 +71,7 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 
 AOM의 `interest` 이벤트에서 들은 상장 회사 이름을 `stock_watch`로 저장하면 유저·종목마다 평일 예약 하나를 만든다. 이름이 여러 종목과 맞으면 저장하지 않고 후보를 돌려주며, 모델은 버튼으로 종목을 확인한다. 예약 턴은 `stock_check`가 `should_alert=true`를 돌려줄 때만 `notify_text`를 그대로 `send_chat(notify="alert")` 한 번으로 보낸다. 알림 한 개 안에 종목명, 가격, 전일 종가 대비 하락률, 시세 시각이 들어간다. 하루·유저·종목마다 한 번 기록하며 같은 트리거 재실행에는 같은 시세를 돌려준다.
 
-채팅에서 종목 이야기를 해도 같은 `stock_watch`를 쓴다. 저장할 때마다 `stock_watches.seen_at`을 그 시각으로 바꾸고 `chart_url`(네이버 증권 전체 화면 차트 `https://m.stock.naver.com/fchart/domestic/stock/<코드>`)을 돌려준다. 모델은 `send_chat(notify="silent", panel="stock")`로 짧게 알리고, 앱은 그 메시지를 받으면 주식 차트 패널을 연다. 패널은 공개 `GET /harness/v1/stock`(앱 `access_token`)으로 `seen_at`이 가장 최근인 종목의 `code`, `name`, `chart_url`, `at`을 받는다. 없으면 404다. 클러스터 DB의 `stock_master`가 비어 있으면 `stock_watch`가 `not_found`를 돌려주므로 배포 뒤 `dev/load_stock_master.py`를 한 번 돌린다.
+채팅에서 종목 이야기를 해도 같은 `stock_watch`를 쓴다. 저장할 때마다 `stock_watches.seen_at`을 그 시각으로 바꾸고 `chart_url`(네이버 증권 전체 화면 차트 `https://m.stock.naver.com/fchart/domestic/stock/<코드>`)을 돌려준다. 모델은 `send_chat(notify="silent", panel="stock")`로 짧게 알리고, 앱은 그 메시지를 받으면 주식 차트 패널을 연다. 패널은 공개 `GET /harness/v1/stock`(앱 `access_token`)으로 `seen_at`이 가장 최근인 종목의 `code`, `name`, `chart_url`, `at`과 `points`(약 3개월 일별 종가 `[{date, close}]`, 오래된 순)를 받아 앱에서 직접 그린다. 없으면 404다. `points`는 키가 필요 없는 네이버 증권 차트 API(`api.stock.naver.com/chart/domestic/item/<코드>/day`, 비공식)에서 종목마다 60초 캐시로 받고, 실패하면 빈 목록이다. 마지막 종가는 넥스트레이드 시간외를 포함할 수 있다. 클러스터 DB의 `stock_master`가 비어 있으면 `stock_watch`가 `not_found`를 돌려주므로 배포 뒤 `dev/load_stock_master.py`를 한 번 돌린다.
 
 키가 없을 때 쓰는 다음 금융(`https://finance.daum.net/api/quotes/A<코드>`)은 공개 문서가 없는 웹 API라 예고 없이 바뀌거나 막힐 수 있다. `Referer: https://finance.daum.net/` 헤더가 없으면 403을 준다. `tradePrice`와 `tradeTime`은 20:00까지 이어지는 넥스트레이드 시간외 거래를 포함하므로, 가격은 정규장 가격인 `regularTradePrice`, 전일 종가는 `prevClosingPrice`, 시세 시각은 `tradeDate`·`tradeTime`과 그날 15:30 중 이른 쪽을 쓴다. 15:30이 지났는데 `regularTradePrice`가 없으면 보내지 않는다. `.venv/bin/python dev/daum_smoke.py --code 005930`으로 실제 조회를 확인한다(DB·키 필요 없음).
 

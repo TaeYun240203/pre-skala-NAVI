@@ -113,7 +113,7 @@ xcrun xcresulttool get test-results summary --path results/monkey-1.xcresult
 
 `WORKSPACE_HOST`에 워크스페이스 호스트와 포트를 넣습니다. 비어 있으면 워크스페이스 화면 패널에 설정 없음이 표시됩니다. 시뮬레이터에서는 빌드 명령에 `WORKSPACE_HOST=127.0.0.1:8004`를 추가합니다. 화면을 열 때마다 새 연결 표를 받습니다.
 
-주식 차트 패널(서랍의 `주식 차트`)은 하네스 `GET /harness/v1/stock`에서 마지막으로 말한 종목을 받아 네이버 증권 차트 페이지를 보여 줍니다. 열려 있는 동안 15초마다 다시 확인하고, `panel: "stock"`이 붙은 새 메시지가 오면 바로 엽니다. 터미널 패널은 없앴습니다.
+주식 차트 패널(서랍의 `주식 차트`)은 하네스 `GET /harness/v1/stock`에서 마지막으로 말한 종목과 약 3개월의 일별 종가(`points`)를 받아 Swift Charts로 카드 크기에 맞춰 그립니다. 머리에 종목명, 마지막 종가, 전일 대비 등락률(오르면 빨강, 내리면 파랑)을 둡니다. 열려 있는 동안 15초마다 다시 확인하고, `panel: "stock"`이 붙은 새 메시지가 오면 바로 엽니다. 터미널 패널은 없앴습니다.
 
 로그인에 성공한 직후와, 저장된 로그인으로 앱이 시작되거나 다시 앞으로 올 때 앱은 `POST /workspace/v1/seat`로 워크스페이스 자리를 청합니다. 결과를 기다리지 않고, 실패하면 로그 한 줄만 남깁니다. 표를 청했을 때 `503 workspace_starting`이 오면 패널에 준비 중을 띄우고 2초마다 다시 청합니다. 열 번이 넘으면 보통의 다시 붙기 간격으로 돌아갑니다. `503 workspace_full`이면 "워크스페이스 자리가 모두 찼어요"를 띄우고 멈추며, `503 workspace_unavailable`은 붙지 못했을 때와 같은 안내로 다시 시도합니다. 가짜 워크스페이스는 `FAKE_WORKSPACE_FAIL`에 `starting`, `full`, `unavailable`을 넣으면 그 응답을 냅니다(`full`, `unavailable`은 자리 요청에도 같은 `503`).
 
