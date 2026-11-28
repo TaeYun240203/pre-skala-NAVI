@@ -8,7 +8,16 @@ from time import monotonic
 
 CAPTURE_LIMIT = 65_536
 CHILD_ENV_KEYS = ("PATH", "LANG", "DISPLAY", "XAUTHORITY", "TMPDIR")
+LOCAL_STRIPPED_KEYS = {"ACCESS_TOKEN", "SERVER_URL", "EXECUTOR_TARGET", "OPENAI_API_KEY", "VAULT_URL", "BROWSE_MODEL"}
+LOCAL_STRIPPED_PREFIXES = ("WORKSPACE_", "SEAT_")
 _background_drains = set()
+
+
+def local_env():
+    return {
+        name: value for name, value in os.environ.items()
+        if name not in LOCAL_STRIPPED_KEYS and not name.startswith(LOCAL_STRIPPED_PREFIXES)
+    }
 
 
 def child_env(*extra_keys):
@@ -81,7 +90,7 @@ async def run_shell(command, timeout_s, as_user):
     cwd = str(Path.home())
     identity = {}
     if as_user is None:
-        env = child_env("HOME", "USER", "LOGNAME")
+        env = local_env()
     else:
         env = child_env()
         account = pwd.getpwnam(as_user)

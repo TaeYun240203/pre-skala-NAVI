@@ -160,13 +160,23 @@ def _seat_environment(monkeypatch, tmp_path):
     }
 
 
-async def test_shell_env_has_no_tokens(monkeypatch, tmp_path):
-    expected = _seat_environment(monkeypatch, tmp_path)
-    for name in ("HOME", "USER", "LOGNAME"):
-        expected[name] = os.environ[name]
+_LOCAL_STRIPPED = (
+    *_SECRETS, "EXECUTOR_TARGET", "BROWSE_MODEL", "WORKSPACE_ANY", "SEAT_XAUTHORITY", "SEAT_TMPDIR", "SEAT_USER",
+)
+
+
+async def test_local_shell_env_keeps_desktop_env_without_secrets(monkeypatch):
+    for name in _LOCAL_STRIPPED:
+        monkeypatch.setenv(name, "시험값")
+    kept = {"TERM": "xterm-256color", "SHELL": "/bin/zsh", "LC_ALL": "ko_KR.UTF-8", "SSH_AUTH_SOCK": "/tmp/agent"}
+    for name, value in kept.items():
+        monkeypatch.setenv(name, value)
     result = await run_shell("exec env", 5, None)
     assert result["exit_code"] == 0
-    assert _env_lines(result["stdout"]) == expected
+    env = _env_lines(result["stdout"])
+    assert {name: env.get(name) for name in kept} == kept
+    assert env["HOME"] == os.environ["HOME"]
+    assert not set(_LOCAL_STRIPPED).intersection(env)
 
 
 async def test_shell_env_for_seat_user_is_allowlist(monkeypatch, tmp_path):
