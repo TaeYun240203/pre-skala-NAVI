@@ -192,6 +192,7 @@ class Detector:
         self.on_change = on_change
         self.sentences = []  # (번호, start, end, speaker, text, stt_ms)
         self.location = None  # (at, lat, lng)
+        self.locations = []  # 받은 순서대로. 트리거에 그 시각의 위치를 싣는다 (A-8 2.8)
         self.run_location = None  # 앞 회차 때의 위치
         # 세션을 열 때 aom.events에서 읽어 오고, 세션 안에서는 저장하는 값과 같이 메모리에서 이어 간다
         self.state, self.state_at = state, state_at
@@ -206,6 +207,7 @@ class Detector:
 
     def moved(self, at: datetime, lat: float, lng: float) -> bool:
         self.location = (at, lat, lng)
+        self.locations.append(self.location)
         if self.run_location is None:
             return False
         return distance_m(self.run_location[1], self.run_location[2], lat, lng) > MOVE_M
@@ -258,6 +260,7 @@ class Detector:
             return None
         gate(out)
         out["when_start"], out["when_end"] = self.when(out["evidence"])
+        out["location"] = next((p for p in reversed(self.locations) if p[0] <= out["when_end"]), None)
         # 지시만으로는 같은 사건을 다음 회차에 또 부르는 일이 남는다(5단계 dev d13). 글이 똑같을 때만 막는다
         since = out["when_end"] - timedelta(seconds=RECENT_S)
         if out["called"] and any(c and t >= since and (cat, w) == (out["category"], out["what"])

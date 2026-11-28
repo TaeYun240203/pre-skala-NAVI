@@ -59,12 +59,15 @@ def test_event_roundtrip(query):
     e1 = run(db.insert_event("u_1", sid, event(), models))
     e2 = run(db.insert_event("u_1", sid, event(kind="state", category="other", called=False, prompt=""), models))
     assert e1.startswith("e_") and e2.startswith("e_") and e1 != e2
-    run(db.set_stage_ms(e1, {"stt": 700, "detect": 1500, "gate": 0, "save": 12}))
+    run(db.finish_event(e1, {"stt": 700, "detect": 1500, "gate": 0, "save": 12}))
     [(ctx, stage, mods, status, tid, called)] = query(
         "select context, stage_ms, models, trigger_status, trigger_id, called from aom.events where event_id = %s", e1)
     assert ctx == {"who": "교수", "where": "강의실", "what": "12월 3일(목) 휴강", "how": "", "why": "학회", "detail": ""}
     assert stage["save"] == 12 and mods == models
     assert (status, tid, called) == (None, None, True)
+    run(db.finish_event(e1, {"save": 12, "trigger": 30}, "sent", "t_8812"))  # UPDATE 하나로 셋 다
+    assert query("select stage_ms, trigger_status, trigger_id from aom.events where event_id = %s", e1) == [
+        ({"save": 12, "trigger": 30}, "sent", "t_8812")]
 
 
 def test_event_check_prompt_len(db_url):

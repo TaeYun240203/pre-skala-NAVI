@@ -2,10 +2,11 @@ import asyncio
 import os
 import sys
 
+import httpx
 import psycopg
 import pytest
 
-from aom import db
+from aom import db, trigger
 
 # psycopg async는 Windows 기본 ProactorEventLoop에서 돌지 않는다
 if sys.platform == "win32":
@@ -31,3 +32,30 @@ def query(db_url):
             return conn.execute(sql, params).fetchall()
 
     return run
+
+
+@pytest.fixture(autouse=True)
+def harness(monkeypatch):
+    """하네스 대신. replies는 (상태 코드, 본문) 또는 예외, 비면 202. 재시도 기다림은 sleeps에 적고 바로 지나간다."""
+
+    class Fake:
+        def __init__(self):
+            self.requests, self.replies, self.sleeps, self.delay = [], [], [], 0
+
+        async def handle(self, request):
+            self.requests.append(request)
+            await asyncio.sleep(self.delay)
+            reply = self.replies.pop(0) if self.replies else (
+                202, {"trigger_id": f"t_{len(self.requests)}", "duplicate": False})
+            if isinstance(reply, Exception):
+                raise reply
+            return httpx.Response(reply[0], json=reply[1])
+
+        async def sleep(self, seconds):
+            self.sleeps.append(seconds)
+
+    fake = Fake()
+    monkeypatch.setattr(trigger, "client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake.handle)),
+                        raising=False)
+    monkeypatch.setattr(trigger, "sleep", fake.sleep, raising=False)
+    return fake

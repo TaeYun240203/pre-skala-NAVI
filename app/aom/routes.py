@@ -14,7 +14,7 @@ from fastapi import APIRouter, Header, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from aom import db, detect, stt
+from aom import db, detect, stt, trigger
 from aom.session import BYTES_PER_SECOND, device_time, received_at
 
 log = logging.getLogger("aom")
@@ -32,6 +32,7 @@ router = APIRouter(on_startup=[start_warm])
 START_TIMEOUT_S = 5
 IDLE_TIMEOUT_S = 60  # 음성도 메시지도 없을 때. pong 검사는 uvicorn ping(20초)이 한다
 STT_DRAIN_S = 10  # 끝낼 때 STT 남은 문장을 기다리는 한도
+TRIGGER_DRAIN_S = 30  # 끝낼 때 남은 트리거를 기다리는 한도 (5초 × 4번 + 1·2·4초 = 27초)
 MAX_TEXT_BYTES = 4096
 MAX_BINARY_BYTES = 65536
 START_FIELDS = ("v", "token", "user_id", "device_id", "session_id", "started_at", "audio")
@@ -92,6 +93,7 @@ class Session:
     detector: detect.Detector
     # (누적 바이트, 받은 서버 시각). 발화 끝 t0를 짚는다(A-8 5.2). 0.1초 프레임이면 약 5분
     frames: deque = field(default_factory=lambda: deque(maxlen=3000))
+    triggers: set = field(default_factory=set)  # 보내는 중인 트리거 task
 
 
 def parse_time(value) -> datetime:
@@ -163,8 +165,14 @@ async def open_session(ws: WebSocket) -> Session:
     s = Session(session_id, msg["user_id"], msg["device_id"], started_at, stream,
                 detect.Detector(user_name, None, *await load_context(msg["user_id"], started_at)))
 
-    async def on_change(change):  # 처리 줄: LLM → ⑥-a → 저장 → (6단계 트리거) (A-8 4절)
+    async def on_change(change):  # 처리 줄: LLM → ⑥-a → 저장 → 트리거 (A-8 4절)
         await save_event(s.user_id, s.session_id, change, {"stt": stt.STT_NAME, "detect": detect.MODEL})
+        if change["called"]:  # 재시도가 처리 줄을 막지 않게 따로 돌린다 (A-8 4절)
+            task = asyncio.create_task(finish_event(s.user_id, change))
+            s.triggers.add(task)
+            task.add_done_callback(s.triggers.discard)
+        else:
+            await finish_event(s.user_id, change)
         if change["kind"] == "state":
             await ws.send_json({"type": "state", "at": iso(change["when_end"]), "summary": change["current_state"]})
 
@@ -192,11 +200,22 @@ async def save_event(user_id: str, session_id: uuid.UUID, change: dict, models: 
         change["event_id"] = None
         return
     change["stage_ms"]["save"] = round((time.perf_counter() - t) * 1000)
+
+
+async def finish_event(user_id: str, change: dict) -> None:
+    """⑧ 저장된 부른 일이면 트리거를 보내고, save·trigger 시간과 결과를 한 번에 고친다 (A-8 2.8·6.5)."""
+    if change["event_id"] is None:
+        return
+    status = trigger_id = None
+    if change["called"]:
+        t = time.perf_counter()
+        status, trigger_id = await trigger.send(user_id, change)
+        change["stage_ms"]["trigger"] = round((time.perf_counter() - t) * 1000)  # 재시도 기다림 포함
+        change["trigger_status"], change["trigger_id"] = status, trigger_id
     try:
-        # ponytail: save 시간을 넣으려고 한 번 더 고친다. 6단계에서 트리거 결과 고치기와 합친다
-        await db.set_stage_ms(change["event_id"], change["stage_ms"])
+        await db.finish_event(change["event_id"], change["stage_ms"], status, trigger_id)
     except Exception:
-        log.exception("events stage_ms 저장 실패 (%s)", change["event_id"])
+        log.exception("events 고치기 실패 (%s)", change["event_id"])
 
 
 async def save_location(s: Session, msg: dict) -> None:
@@ -302,6 +321,8 @@ async def stream(ws: WebSocket):
             log.exception("STT 마무리 실패 (session %s)", s.session_id)
             reader.cancel()
         await s.detector.drain(detect.LLM_TIMEOUT_S + 1)
+        if s.triggers:
+            await asyncio.wait(s.triggers, timeout=TRIGGER_DRAIN_S)
         try:
             await db.end_session(
                 s.session_id, device_time(s.started_at, nbytes), ending.end_reason if ending else "error"
@@ -365,6 +386,7 @@ async def inject(body: InjectIn, x_aom_token: str | None = Header(None)):
         if change:
             ms = round((time.perf_counter() - t) * 1000)
             await save_event(body.user_id, sid, change, {"stt": "inject", "detect": detect.MODEL})
+            await finish_event(body.user_id, change)
             changes.append(change | {"after": i, "ms": ms})
     try:
         await db.end_session(sid, max([s.end for s in body.sentences] + times), "stop")

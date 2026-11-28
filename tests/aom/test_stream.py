@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import time
 import uuid
 import wave
@@ -441,3 +442,58 @@ def test_stream_loads_prev_state(client, fake_stt, fake_ask):
         ws.receive_json()
         expect_close(ws, 1000)
     assert "직전 상태: 강의를 듣는 중 (11-28 12:40)" in fake_ask.inputs[1]
+
+
+CALL = dict(call=True, kind="event", category="schedule", what="12월 3일(목) 휴강", prompt="메모", evidence=[1])
+
+
+def test_stream_sends_trigger(client, fake_stt, fake_ask, query, harness):
+    fake_stt.emit = [(FRAME, Sentence("다음 주 목요일은 휴강입니다", 0, 90, "1"))]
+    fake_ask.replies = [no_change(**CALL)]
+    with client.websocket_connect(URL) as ws:
+        sid = open_session(ws)
+        ws.send_json({"type": "location", "at": "2026-11-28T12:40:00.000+09:00", "lat": 37.5665, "lng": 126.978})
+        ws.send_bytes(bytes(FRAME))
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    [(eid, status, tid, stage)] = query(
+        "select event_id, trigger_status, trigger_id, stage_ms from aom.events where session_id = %s", sid)
+    assert (status, tid) == ("sent", "t_1")  # 닫기 전에 남은 트리거를 기다렸다
+    assert set(stage) == {"stt", "detect", "gate", "save", "trigger"}
+    [req] = harness.requests
+    sent = json.loads(req.content)
+    assert req.headers["X-User-Id"] == "u_1" and sent["event_id"] == eid
+    assert sent["when"] == {"start": "2026-11-28T12:40:00.000+09:00", "end": "2026-11-28T12:40:00.090+09:00"}
+    assert sent["location"]["lat"] == 37.5665
+
+
+def test_stream_trigger_off_the_line(client, fake_stt, fake_ask, harness):
+    """트리거가 느려도 처리 줄은 다음 회차로 간다 (A-8 4절)."""
+    order = []
+    handle, ask = harness.handle, fake_ask.__call__
+
+    async def slow_harness(request):
+        harness.delay = 0.3
+        r = await handle(request)
+        order.append("trigger")
+        return r
+
+    async def logged_ask(user_input):
+        order.append("ask")
+        return await ask(user_input)
+
+    harness.handle = slow_harness
+    routes.detect.ask = logged_ask  # fake_ask fixture의 monkeypatch가 끝에 되돌린다
+    fake_stt.emit = [(FRAME, Sentence("다음 주 목요일은 휴강입니다", 0, 90, "1")),
+                     (FRAME * 2, Sentence("강의 계속하겠습니다", 100, 190, "1"))]
+    fake_ask.replies = [no_change(**CALL)]
+    with client.websocket_connect(URL) as ws:
+        open_session(ws)
+        ws.send_bytes(bytes(FRAME))
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_bytes(bytes(FRAME))
+        assert ws.receive_json()["type"] == "transcript"
+        ws.send_json({"type": "stop"})
+        expect_close(ws, 1000)
+    assert order == ["ask", "ask", "trigger"]

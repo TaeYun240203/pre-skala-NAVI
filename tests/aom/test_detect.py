@@ -346,3 +346,16 @@ def test_same_call_not_repeated(asked):
     second = run(d.round())
     assert (second["called"], second["reason"], second["prompt"]) == (False, detect.ALREADY_CALLED, "")
     assert run(d.round())["called"] is True  # 30분 지난 일은 다시 부를 수 있다
+
+
+def test_round_location(asked):
+    """트리거에 실을 위치 = when_end와 같거나 이른 마지막 위치 (A-8 2.8)."""
+    asked.replies = [change(kind="event", category="schedule", evidence=[1]),
+                     change(kind="event", category="todo", what="다른 일", evidence=[1])]
+    d = Detector(None)
+    d.add(T0 + timedelta(seconds=5), T0 + timedelta(seconds=10), "1", "다음 주 목요일 휴강")
+    assert run(d.round())["location"] is None
+    d.moved(T0, 37.5, 127.0)
+    d.moved(T0 + timedelta(seconds=10), 37.6, 127.1)
+    d.moved(T0 + timedelta(seconds=11), 37.7, 127.2)  # when_end 뒤
+    assert run(d.round())["location"] == (T0 + timedelta(seconds=10), 37.6, 127.1)

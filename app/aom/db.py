@@ -176,9 +176,13 @@ async def insert_event(user_id: str, session_id: UUID, change: dict, models: dic
         return (await cur.fetchone())[0]
 
 
-async def set_stage_ms(event_id: str, stage_ms: dict) -> None:
+async def finish_event(event_id: str, stage_ms: dict, trigger_status: str | None = None,
+                       trigger_id: str | None = None) -> None:
+    """저장 뒤에 아는 값(save·trigger 시간, 트리거 결과)을 한 번에 고친다 (A-2 3.1)."""
     async with connect() as conn:
-        await conn.execute("UPDATE aom.events SET stage_ms = %s WHERE event_id = %s", (Jsonb(stage_ms), event_id))
+        await conn.execute(
+            "UPDATE aom.events SET stage_ms = %s, trigger_status = %s, trigger_id = %s WHERE event_id = %s",
+            (Jsonb(stage_ms), trigger_status, trigger_id, event_id))
 
 
 async def load_context(user_id: str, since: datetime) -> tuple[str, datetime | None, list]:
