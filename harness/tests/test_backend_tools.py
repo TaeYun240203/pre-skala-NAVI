@@ -21,10 +21,11 @@ from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 import harness.app
-from harness import backend_tools
+from harness import backend_tools, store
 from harness.adapters.mcp import backend_server as plain_backend_server
 from harness.app import create_app, mcp_servers
 from harness.config import Settings
+from harness.domain import TRIGGER_BODY, source_key
 from harness.fakes import backend, chat_mcp
 from harness.fakes.mcp_results import success
 from harness.fakes.runtime import serve_app
@@ -99,7 +100,16 @@ class Stack:
     chat: httpx2.AsyncClient
 
     async def trigger(self, user_id: str, body: dict) -> httpx2.Response:
-        return await self.harness.post("/harness/v1/triggers", headers={"X-User-Id": user_id}, json=body)
+        token = self.app.state.settings.internal_token
+        headers = {"X-User-Id": user_id, **({"X-Internal-Token": token} if token else {})}
+        return await self.harness.post("/harness/v1/triggers", headers=headers, json=body)
+
+    async def admit(self, user_id: str, body: dict) -> str:
+        """Admit and enqueue a trigger past the HTTP entry, which refuses everything while the harness has no token."""
+        async with self.app.state.pool.acquire() as connection:
+            trigger_id, _ = await store.admit_trigger(connection, user_id, body["type"], source_key(TRIGGER_BODY.validate_json(json.dumps(body))), body)
+        await self.app.state.enqueue(user_id, trigger_id)
+        return trigger_id
 
     async def settle(self, user_id: str) -> None:
         await asyncio.wait_for(self.app.state.queues.drain(user_id), WAIT)
@@ -199,14 +209,14 @@ async def test_wrong_internal_token_is_internal_error(pool, script, token: str |
     recorder = Recorder(backend.create_app(internal_token=TOKEN))
     async with serve_app(recorder, port=0) as backend_base:
         async with stack(backend_base + "/mcp", internal_token=token) as s:
-            response = await s.trigger("u_1", CHAT)
+            trigger_id = (await s.trigger("u_1", CHAT)).json()["trigger_id"] if token else await s.admit("u_1", CHAT)
             await s.settle("u_1")
             offered = {tool["name"] for tool in s.requests[0]["tools"]}
             result = tool_messages(s.requests[1])[0]
     # Then the calendar call is an `internal:` error result for the model and the turn still ends.
     assert BACKEND_NAMES <= offered
     assert (result["is_error"], text_of(result)) == (True, "internal: backend rejected the internal token")
-    outcome, error, calls = await run_row(pool, response.json()["trigger_id"])
+    outcome, error, calls = await run_row(pool, trigger_id)
     assert (outcome, error) == ("replied", None)
     assert [(c["name"], c["ok"]) for c in calls] == [("calendar_list_events", False), ("send_chat", True)]
     sent = {h.getlist("x-internal-token")[0] if h.getlist("x-internal-token") else None for h in recorder.seen}
@@ -220,7 +230,7 @@ async def test_missing_internal_token_logs_once_at_startup(pool, script, caplog:
         async with serve_app(backend.create_app(internal_token=TOKEN), port=0) as backend_base:
             async with stack(backend_base + "/mcp", internal_token=None) as s:
                 for message_id in (1, 2):
-                    await s.trigger("u_1", {**CHAT, "message_id": message_id})
+                    await s.admit("u_1", {**CHAT, "message_id": message_id})
                     await s.settle("u_1")
             startup = [r for r in caplog.records if "INTERNAL_TOKEN" in r.getMessage()]
             caplog.clear()

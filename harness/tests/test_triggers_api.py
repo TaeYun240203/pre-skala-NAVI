@@ -21,7 +21,9 @@ URL = os.environ.get(
     "postgresql://postgres:postgres@localhost:5434/harness_test",
 )
 PATH = "/harness/v1/triggers"
-USER = {"X-User-Id": "u_1"}
+TOKEN = "test-internal-token"
+AUTH = {"X-Internal-Token": TOKEN}
+USER = {"X-User-Id": "u_1", **AUTH}
 
 CHAT = {"type": "chat", "message_id": 128, "text": "hi", "at": "2026-11-28T12:40:58.200+09:00"}
 AOM = {
@@ -61,8 +63,8 @@ async def started(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
             yield client
 
 
-def make_app(database_url: str = URL) -> FastAPI:
-    return create_app(Settings(database_url=database_url, llm_provider="scripted"))
+def make_app(database_url: str = URL, internal_token: str | None = TOKEN) -> FastAPI:
+    return create_app(Settings(database_url=database_url, llm_provider="scripted", internal_token=internal_token))
 
 
 @pytest_asyncio.fixture
@@ -156,7 +158,7 @@ async def test_finished_duplicate_is_not_reenqueued(harness, pool) -> None:
 async def test_same_message_id_other_user_is_new(harness) -> None:
     client, enqueue, _ = harness
     first = await client.post(PATH, headers=USER, json=CHAT)
-    other = await client.post(PATH, headers={"X-User-Id": "u_2"}, json=CHAT)
+    other = await client.post(PATH, headers={"X-User-Id": "u_2", **AUTH}, json=CHAT)
     assert (first.status_code, other.status_code) == (202, 202)
     assert first.json()["trigger_id"] != other.json()["trigger_id"]
     assert [call[0] for call in enqueue.calls] == ["u_1", "u_2"]
@@ -180,7 +182,7 @@ async def test_duplicate_after_app_restart_returns_first_id(pool) -> None:
 
 async def test_missing_user_header_400(harness, pool) -> None:
     client, enqueue, _ = harness
-    assert_error(await client.post(PATH, json=CHAT), 400)
+    assert_error(await client.post(PATH, headers=AUTH, json=CHAT), 400)
     assert await count_triggers(pool) == 0
     assert enqueue.calls == []
 
@@ -191,14 +193,14 @@ async def test_missing_user_header_400(harness, pool) -> None:
 )
 async def test_bad_user_id_400(harness, pool, user_id) -> None:
     client, enqueue, _ = harness
-    assert_error(await client.post(PATH, headers={"X-User-Id": user_id}, json=CHAT), 400)
+    assert_error(await client.post(PATH, headers={"X-User-Id": user_id, **AUTH}, json=CHAT), 400)
     assert await count_triggers(pool) == 0
     assert enqueue.calls == []
 
 
 async def test_longest_user_id_is_accepted(harness) -> None:
     client, _, _ = harness
-    response = await client.post(PATH, headers={"X-User-Id": "u_" + "9" * 19}, json=CHAT)
+    response = await client.post(PATH, headers={"X-User-Id": "u_" + "9" * 19, **AUTH}, json=CHAT)
     assert response.status_code == 202
 
 
@@ -206,6 +208,49 @@ async def test_longest_user_id_is_accepted(harness) -> None:
 async def test_public_request_404(harness, pool, headers) -> None:
     client, enqueue, _ = harness
     assert_error(await client.post(PATH, headers=headers, json=CHAT), 404)
+    assert await count_triggers(pool) == 0
+    assert enqueue.calls == []
+
+
+async def test_trigger_accepts_internal_token(harness, pool) -> None:
+    client, enqueue, _ = harness
+    response = await client.post(PATH, headers=USER, json=CHAT)
+    assert response.status_code == 202, response.text
+    assert await count_triggers(pool) == 1
+    assert [call[0] for call in enqueue.calls] == ["u_1"]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [("X-User-Id", "u_1")],
+        [("X-User-Id", "u_1"), ("X-Internal-Token", "wrong")],
+        [("X-User-Id", "u_1"), ("X-Internal-Token", "")],
+        [("X-User-Id", "u_1"), ("X-Internal-Token", TOKEN + "x")],
+        [("X-User-Id", "u_1"), ("X-Internal-Token", TOKEN), ("X-Internal-Token", TOKEN)],
+        [("X-User-Id", "u_1"), ("X-Internal-Token", "wrong"), ("X-Internal-Token", TOKEN)],
+        [],
+        [("X-User-Id", "not-a-user")],
+    ],
+)
+async def test_trigger_rejects_missing_token(harness, pool, headers) -> None:
+    client, enqueue, _ = harness
+    response = await client.post(PATH, headers=headers, json=CHAT)
+    assert_error(response, 401)
+    assert response.json()["detail"] == "internal token required"
+    assert await count_triggers(pool) == 0
+    assert enqueue.calls == []
+
+
+@pytest.mark.parametrize("configured", [None, ""])
+@pytest.mark.parametrize("headers", [{"X-User-Id": "u_1"}, {"X-User-Id": "u_1", "X-Internal-Token": ""}, USER])
+async def test_trigger_rejects_when_unconfigured(pool, configured, headers) -> None:
+    app = make_app(internal_token=configured)
+    enqueue = Enqueue(pool)
+    app.state.enqueue = enqueue
+    async with started(app) as client:
+        response = await client.post(PATH, headers=headers, json=CHAT)
+    assert_error(response, 401)
     assert await count_triggers(pool) == 0
     assert enqueue.calls == []
 
@@ -365,7 +410,7 @@ async def test_storage_data_error_is_422(harness, pool, monkeypatch) -> None:
 @pytest.mark.parametrize("values", [("u_1", "u_2"), ("u_1", "u_1")])
 async def test_duplicate_user_header_400(harness, pool, values) -> None:
     client, enqueue, _ = harness
-    headers = [("X-User-Id", value) for value in values]
+    headers = [("X-User-Id", value) for value in values] + list(AUTH.items())
     assert_error(await client.post(PATH, headers=headers, json=CHAT), 400)
     assert await count_triggers(pool) == 0
     assert enqueue.calls == []

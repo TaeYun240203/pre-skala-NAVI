@@ -55,7 +55,8 @@ def wake_nothing() -> None:
 
 
 def mcp_servers(settings: Settings) -> list[McpServer]:
-    servers = [McpServer(CHAT_SERVER, settings.chat_mcp_url)] if settings.chat_mcp_url else []
+    token = {"X-Internal-Token": settings.internal_token} if settings.internal_token else {}
+    servers = [McpServer(CHAT_SERVER, settings.chat_mcp_url, extra_headers=token)] if settings.chat_mcp_url else []
     if settings.backend_mcp_url:
         servers.append(backend_server(settings.backend_mcp_url, settings.internal_token))
     try:
