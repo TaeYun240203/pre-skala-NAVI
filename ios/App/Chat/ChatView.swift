@@ -125,6 +125,7 @@ struct ChatView: View {
     let canSwipeToOpenMenu: Bool
     let onClosePanel: () -> Void
     @State private var keyboardUp = false
+    @State private var keyboardShown = false
     @AppStorage private var ignoredReplies: String
 
     init(model: AppModel, onMenu: @escaping () -> Void, openPanel: ChatPanel?,
@@ -154,6 +155,7 @@ struct ChatView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .gesture(TapGesture().onEnded(onClosePanel), isEnabled: openPanel != nil)
+            .simultaneousGesture(TapGesture().onEnded(dismissKeyboard), isEnabled: keyboardShown)
             .safeAreaBar(edge: .top) {
                 VStack(spacing: 0) {
                     listenControls.statusNote.padding(.horizontal, Space.l)
@@ -200,9 +202,11 @@ struct ChatView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardShown = true
                 setKeyboard(true)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardShown = false
                 setKeyboard(false)
             }
     }
@@ -254,6 +258,10 @@ struct ChatView: View {
     private func setKeyboard(_ up: Bool) {
         guard ShotState.current == nil else { return }
         withAnimation(reduceMotion ? nil : .snappy) { keyboardUp = up }
+    }
+
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }
 
