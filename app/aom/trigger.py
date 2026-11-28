@@ -39,8 +39,21 @@ def client() -> httpx.AsyncClient:
 
 async def send(user_id: str, change: dict) -> tuple[str, str | None]:
     """(trigger_status, trigger_id). 503·무응답이면 1·2·4초 뒤 다시 보낸다. 예외를 내지 않는다."""
+    return await post(user_id, body(change), change["event_id"])
+
+
+def voice_body(utterance_id: str, text: str, at, speaker: str | None) -> dict:
+    """하네스 계약 voice 트리거. 호출어 뒤의 말을 유저의 명령으로 보낸다."""
+    return {"type": "voice", "utterance_id": utterance_id, "text": text, "at": iso(at), "speaker": speaker}
+
+
+async def send_voice(user_id: str, utterance_id: str, text: str, at, speaker: str | None) -> tuple[str, str | None]:
+    return await post(user_id, voice_body(utterance_id, text, at, speaker), utterance_id)
+
+
+async def post(user_id: str, payload: dict, label: str) -> tuple[str, str | None]:
     url = os.environ.get("HARNESS_TRIGGER_URL") or DEFAULT_URL
-    event_id = change["event_id"]
+    event_id = label
     headers = {"X-User-Id": user_id}
     if token := os.environ.get("INTERNAL_TOKEN"):
         headers["X-Internal-Token"] = token
@@ -48,7 +61,7 @@ async def send(user_id: str, change: dict) -> tuple[str, str | None]:
         async with client() as c:
             for wait in (*RETRY_S, None):
                 try:
-                    r = await c.post(url, json=body(change), headers=headers)
+                    r = await c.post(url, json=payload, headers=headers)
                 except httpx.HTTPError as e:
                     log.warning("트리거 응답 없음 (%s): %r", event_id, e)
                 else:

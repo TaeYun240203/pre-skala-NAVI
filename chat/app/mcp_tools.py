@@ -74,9 +74,9 @@ async def set_navi_state(ctx: Context, state: NaviState) -> Annotated[CallToolRe
 
 @mcp.tool(
     description=(
-        "유저의 채팅 화면에 mr.skala의 메시지 하나를 보낸다. 유저에게 보낼 본문과 버튼은 "
+        "유저의 채팅 화면에 NAVI의 메시지 하나를 보낸다. 유저에게 보낼 본문과 버튼은 "
         "이 도구로 전달한다. 버튼은 가장 최근에 보낸 "
-        "mr.skala 메시지의 것만 눌린다. 새 메시지를 보내면 앞 메시지의 버튼은 더 이상 눌리지 않으니, "
+        "NAVI 메시지의 것만 눌린다. 새 메시지를 보내면 앞 메시지의 버튼은 더 이상 눌리지 않으니, "
         "유저에게 고르게 할 물음은 한 메시지에 모은다."
     )
 )

@@ -28,7 +28,7 @@ struct CharacterBadge: View {
                     .padding(placement.diameter * 0.25)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("mr.skala")
+            .accessibilityLabel("NAVI")
             .accessibilityIdentifier("character")
     }
 }

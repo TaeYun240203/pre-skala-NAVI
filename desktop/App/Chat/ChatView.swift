@@ -13,7 +13,7 @@ struct ChatView: View {
                 ContentUnavailableView {
                     Text("아직 나눈 대화가 없어요")
                 } description: {
-                    Text("궁금한 걸 물어보세요. 필요할 때는 mr.skala가 먼저 말을 걸어요.")
+                    Text("궁금한 걸 물어보세요. 필요할 때는 NAVI가 먼저 말을 걸어요.")
                 }
             } else {
                 messages

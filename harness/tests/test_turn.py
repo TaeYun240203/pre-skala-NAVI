@@ -603,3 +603,63 @@ async def test_navi_end_of_chat_turn(pool, calls, expected):
         async with httpx2.AsyncClient(trust_env=False) as client:
             response = await client.get(base + "/_test/navi-state", params={"user_id": ctx.user_id})
         assert response.json()["state"] == expected
+
+
+VOICE = {"type": "voice", "utterance_id": "s1-2026-11-28T12:41:00.000+09:00", "text": "내일 일정 알려줘",
+         "at": "2026-11-28T12:41:00.000+09:00", "speaker": "1"}
+
+
+async def test_voice_command_is_the_users_request_and_reply(pool: asyncpg.Pool) -> None:
+    # Given a voice trigger and a model that answers once.
+    ctx = await start_turn(pool, VOICE)
+    llm = ScriptedLLM([reply(call("send_chat", text="내일은 10시 회의예요")), reply()])
+    async with chat_server() as (base, chat):
+        outcome = await asyncio.wait_for(turn(pool, llm, [chat])(ctx), BOUND)
+        messages = await chat_messages(base)
+    # Then the command text is shown as the user's request and the answer goes out as a reply.
+    first = "\n".join(texts(llm.requests[0]["messages"][0]))
+    assert "Voice command" in first and json.dumps(VOICE["text"], ensure_ascii=False) in first
+    assert outcome == "replied" and [(m["text"], m["kind"]) for m in messages] == [("내일은 10시 회의예요", "reply")]
+
+
+@pytest.mark.parametrize("server,name,runs", [
+    ("backend", "calendar_list_events", True),
+    ("backend", "gmail_create_draft", True),
+    (None, "memory_add", True),
+    ("backend", "calendar_create_event", False),
+    ("backend", "gmail_send_draft", False),
+    (None, "schedule_cancel", False),
+    ("computer", "computer_click", False),
+    ("vault", "vault_read", False),
+])
+async def test_voice_turn_runs_only_safe_tools_without_a_button(pool: asyncpg.Pool, server: str | None, name: str, runs: bool) -> None:
+    # Given a voice-command turn whose model calls one tool.
+    ctx = await start_turn(pool, VOICE)
+    seen = []
+
+    async def handler(ctx, args: dict, *, conn=None) -> ToolResult:
+        seen.append(args)
+        return ToolResult(text="ok")
+
+    registry = ToolRegistry({name: ToolSpec(name, "", {"type": "object", "properties": {}}, handler, server=server)})
+    llm = ScriptedLLM([reply(call(name)), reply()])
+    await asyncio.wait_for(turn(pool, llm, [], registry)(ctx), BOUND)
+    # Then changing tools are refused until a button press, and the model is told why.
+    result = llm.requests[1]["messages"][-1]
+    assert bool(seen) is runs
+    assert result["is_error"] is (not runs)
+    if not runs:
+        assert texts(result)[0].startswith("needs_button:")
+
+
+async def test_chat_turn_keeps_every_tool(pool: asyncpg.Pool) -> None:
+    ctx = await start_turn(pool)
+    seen = []
+
+    async def handler(ctx, args: dict, *, conn=None) -> ToolResult:
+        seen.append(args)
+        return ToolResult(text="ok")
+
+    registry = ToolRegistry({"computer_click": ToolSpec("computer_click", "", {"type": "object", "properties": {}}, handler, server="computer")})
+    await asyncio.wait_for(turn(pool, ScriptedLLM([reply(call("computer_click")), reply()]), [], registry)(ctx), BOUND)
+    assert seen == [{}]

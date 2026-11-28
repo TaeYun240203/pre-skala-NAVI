@@ -1,5 +1,5 @@
 #!/bin/sh
-# 다른 Mac에 깔 mr.skala 앱을 만든다. Release, 유니버설(arm64·x86_64), 공개 기본값(Local.example.xcconfig).
+# 다른 Mac에 깔 NAVI 앱을 만든다. Release, 유니버설(arm64·x86_64), 공개 기본값(Local.example.xcconfig).
 # 결과: desktop/dist/mr.skala-macos.zip (설치는 desktop/install.sh)
 set -eu
 cd "$(dirname "$0")/.."

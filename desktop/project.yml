@@ -45,8 +45,8 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
-        CFBundleDisplayName: mr.skala
-        CFBundleName: mr.skala
+        CFBundleDisplayName: NAVI
+        CFBundleName: NAVI
         LSApplicationCategoryType: public.app-category.productivity
         NSPrincipalClass: NSApplication
         NSAppTransportSecurity:

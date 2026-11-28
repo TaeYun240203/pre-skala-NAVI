@@ -39,11 +39,11 @@ targets:
     info:
       path: Generated/Info.plist
       properties:
-        CFBundleDisplayName: mr.skala
+        CFBundleDisplayName: NAVI
         UIBackgroundModes: [audio, location]
-        NSMicrophoneUsageDescription: 듣기를 켜면 마이크로 받은 음성을 mr.skala에 보냅니다.
-        NSLocationWhenInUseUsageDescription: 위치를 켜면 현재 위치를 mr.skala에 보냅니다.
-        NSLocalNetworkUsageDescription: 같은 네트워크에 있는 mr.skala 서버에 연결합니다.
+        NSMicrophoneUsageDescription: 듣기를 켜면 마이크로 받은 음성을 NAVI에 보냅니다.
+        NSLocationWhenInUseUsageDescription: 위치를 켜면 현재 위치를 NAVI에 보냅니다.
+        NSLocalNetworkUsageDescription: 같은 네트워크에 있는 NAVI 서버에 연결합니다.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoadsInWebContent: true
@@ -85,7 +85,7 @@ targets:
     info:
       path: Generated/LiveActivity-Info.plist
       properties:
-        CFBundleDisplayName: mr.skala
+        CFBundleDisplayName: NAVI
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   MrSkalaUITests:

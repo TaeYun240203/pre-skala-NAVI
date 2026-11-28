@@ -58,7 +58,7 @@ struct IntegrationsView: View {
                 } header: {
                     Text("컴퓨터")
                 } footer: {
-                    Text("끊으면 mr.skala가 이 Mac에서 명령을 실행하지 않아요. 클라우드 컴퓨터는 mr.skala가 브라우저와 명령을 쓰는 자리이고, 화면·터미널 패널에서 볼 수 있어요.")
+                    Text("끊으면 NAVI가 이 Mac에서 명령을 실행하지 않아요. 클라우드 컴퓨터는 NAVI가 브라우저와 명령을 쓰는 자리이고, 화면·터미널 패널에서 볼 수 있어요.")
                 }
             }
         }
@@ -74,7 +74,7 @@ struct IntegrationsView: View {
             Button("끊기", role: .destructive) { Task { await disconnectSlack() } }
             Button("취소", role: .cancel) {}
         } message: {
-            Text("mr.skala가 슬랙 공개 채널을 더 읽지 않아요.")
+            Text("NAVI가 슬랙 공개 채널을 더 읽지 않아요.")
         }
     }
 

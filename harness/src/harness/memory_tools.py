@@ -10,7 +10,7 @@ import asyncpg
 from harness.adapters.mcp import ToolResult
 from harness.adapters.memory import Embedder, MemoryUnavailable, OpenAIEmbedder, PgvectorMemory
 from harness.config import Settings
-from harness.domain import AomTrigger, ChatTrigger, ScheduleTrigger
+from harness.domain import AomTrigger, ChatTrigger, ScheduleTrigger, VoiceTrigger
 from harness.tools import ToolRegistry, ToolSpec, TurnContextLike
 
 MAX_TEXT = 2000
@@ -31,7 +31,7 @@ def anchor_when(ctx: TurnContextLike) -> tuple[datetime, datetime]:
     match body:
         case AomTrigger():
             return body.when.start, body.when.end
-        case ChatTrigger():
+        case ChatTrigger() | VoiceTrigger():
             return body.at, body.at
         case ScheduleTrigger():
             return body.fired_at, body.fired_at

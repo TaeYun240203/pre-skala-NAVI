@@ -18,7 +18,7 @@ def _summary(tool, args):
     if tool == "shell":
         return "shell", args["command"]
     if tool == "screenshot":
-        return "computer", "현재 화면을 찍어 mr.skala에 공유합니다."
+        return "computer", "현재 화면을 찍어 NAVI에 공유합니다."
     action = args["action"]
     if action in ("type", "key"):
         detail = args["text"]

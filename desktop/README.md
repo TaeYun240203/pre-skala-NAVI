@@ -1,4 +1,4 @@
-# mr.skala desktop
+# NAVI desktop
 
 The macOS app brings the same chat to a Mac. It also displays a view-only workspace and terminal, and lets the user respond to approval requests from a local executor.
 
@@ -10,7 +10,7 @@ Needs macOS 26 or newer and `gh` signed in with access to this repository. Run:
 gh release download desktop-app -R pre-skala-hack2026/team14 -p install.sh -O - | sh
 ```
 
-The script installs `mr.skala.app` into `/Applications` (or `~/Applications`), installs uv when it is missing, prepares the executor, and opens the app. The app carries `computer/executor` in its resources and uses it when `EXECUTOR_PATH` is empty, so "내 컴퓨터" connects without a checkout. Grant Screen Recording and Accessibility to mr.skala when macOS asks.
+The script installs `mr.skala.app` into `/Applications` (or `~/Applications`), installs uv when it is missing, prepares the executor, and opens the app. The app carries `computer/executor` in its resources and uses it when `EXECUTOR_PATH` is empty, so "내 컴퓨터" connects without a checkout. Grant Screen Recording and Accessibility to NAVI when macOS asks.
 
 A push to `main` that touches `desktop/`, `ios/Core/`, or `computer/executor/` rebuilds the package on GitHub Actions (`.github/workflows/desktop-package.yaml`) and replaces the release assets. To publish by hand, run `tools/package.sh`, then `gh release upload desktop-app dist/mr.skala-macos.zip install.sh --clobber -R pre-skala-hack2026/team14`. The package uses the public defaults in `Local.example.xcconfig`. `tools/make_icon.swift` regenerates the app icon.
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# mr.skala Mac 앱을 설치한다. team14 권한으로 gh에 로그인한 Mac에서 한 줄로:
+# NAVI Mac 앱을 설치한다. team14 권한으로 gh에 로그인한 Mac에서 한 줄로:
 #   gh release download desktop-app -R pre-skala-hack2026/team14 -p install.sh -O - | sh
 # 묶음은 같은 Release에서 gh로 받는다. MRSKALA_ZIP_URL을 주면 그 주소에서 curl로 받는다.
 # 설치 자리는 /Applications(쓸 수 없으면 ~/Applications).
@@ -20,7 +20,7 @@ mkdir -p "$dest"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-echo "mr.skala를 내려받습니다..."
+echo "NAVI를 내려받습니다..."
 if [ -n "${MRSKALA_ZIP_URL:-}" ]; then
   curl -fL --progress-bar "$MRSKALA_ZIP_URL" -o "$tmp/app.zip"
 else
@@ -50,10 +50,10 @@ echo "실행기를 준비합니다..."
 PYTHONDONTWRITEBYTECODE=1 "$uv" run --quiet --script "$dest/mr.skala.app/Contents/Resources/executor/executor.py" >/dev/null 2>&1 || true
 
 echo "설치했습니다: $dest/mr.skala.app"
-echo "처음 실행하면 '내 컴퓨터'에 쓸 화면 기록·손쉬운 사용 권한을 물을 수 있습니다. 시스템 설정에서 mr.skala를 허용해 주세요."
+echo "처음 실행하면 '내 컴퓨터'에 쓸 화면 기록·손쉬운 사용 권한을 물을 수 있습니다. 시스템 설정에서 NAVI를 허용해 주세요."
 if pgrep -x MrSkalaDesktop >/dev/null; then
   # 열린 창(확인 창 등)이 있으면 앱이 종료를 거절한다. 그때는 예전 앱이 계속 돈다
-  echo "떠 있던 mr.skala가 종료되지 않았습니다. 앱을 ⌘Q로 닫고 다시 열면 새 판이 뜹니다."
+  echo "떠 있던 NAVI가 종료되지 않았습니다. 앱을 ⌘Q로 닫고 다시 열면 새 판이 뜹니다."
 else
   open "$dest/mr.skala.app"
 fi
