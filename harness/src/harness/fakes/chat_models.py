@@ -18,6 +18,11 @@ class SendChat(BaseModel):
     trigger_id: str | None = None
 
 
+class SetNaviState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: Literal["idle", "listening", "thinking", "weighing", "working", "waiting", "success", "needs_input", "error"]
+
+
 class ReadChat(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
 

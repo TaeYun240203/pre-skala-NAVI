@@ -71,6 +71,7 @@ public struct LoginResponse: Codable {
     public let accessToken: String
     public let expiresAt: String
     public let user: User
+    public let isNewUser: Bool?
 }
 
 public struct User: Codable {

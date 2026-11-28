@@ -393,7 +393,7 @@ async def test_unreachable_other_server_tools_are_absent(pool: asyncpg.Pool, cap
         async with chat_server() as (_, chat):
             outcome = await asyncio.wait_for(turn(pool, llm, [chat, backend])(ctx), BOUND)
     assert outcome == "silent"
-    assert sorted(tool["name"] for tool in llm.requests[0]["tools"]) == ["read_chat", "send_chat"]
+    assert sorted(tool["name"] for tool in llm.requests[0]["tools"]) == ["read_chat", "send_chat", "set_navi_state"]
     assert len([r for r in caplog.records if r.name == "harness.turn" and r.levelno == logging.WARNING]) == 1
 
 
@@ -598,6 +598,24 @@ async def test_write_wrapper_omits_undeclared_hidden_arguments(pool: asyncpg.Poo
     await asyncio.wait_for(turn(pool, llm, [], ToolRegistry({spec.name: spec}))(ctx), BOUND)
     # Then they are dropped and no undeclared harness keys are injected.
     assert seen == [{"draft_id": "d1"}]
+
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        ([], "idle"),
+        ([call("set_navi_state", state="weighing")], "idle"),
+        ([call("send_chat", text="어떤 일정인가요?", buttons=["오늘"])], "needs_input"),
+        ([call("set_navi_state", state="error"), call("send_chat", text="연결할 수 없어요")], "error"),
+    ],
+)
+async def test_navi_end_of_chat_turn(pool, calls, expected):
+    ctx = await start_turn(pool)
+    llm = ScriptedLLM([reply(*calls), reply()])
+    async with chat_server() as (base, chat):
+        await asyncio.wait_for(turn(pool, llm, [chat])(ctx), BOUND)
+        async with httpx2.AsyncClient(trust_env=False) as client:
+            response = await client.get(base + "/_test/navi-state", params={"user_id": ctx.user_id})
+        assert response.json()["state"] == expected
 
 
 VOICE = {"type": "voice", "utterance_id": "s1-2026-11-28T12:41:00.000+09:00", "text": "내일 일정 알려줘",

@@ -16,6 +16,12 @@ struct ChatAPI {
         return try client.decode(MessagesResponse.self, from: response).messages
     }
 
+    func naviState() async throws -> NaviStateSnapshot {
+        let url = config.chatBase.appending(path: "chat/v1/navi-state")
+        let response = try await client.send("GET", url, headers: .module)
+        return try client.decode(NaviStateSnapshot.self, from: response)
+    }
+
     func send(_ message: SendMessageBody) async throws -> ChatMessage {
         let body = try SkalaJSON.encoder().encode(message)
         let response = try await client.send("POST", messagesURL, body: body, headers: .module)

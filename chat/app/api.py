@@ -40,6 +40,11 @@ def _query_int(request: Request, name: str) -> int | None:
         raise HTTPException(422, f"{name}에는 정수를 넣는다") from None
 
 
+@router.get("/v1/navi-state")
+async def current_navi_state(user_id: str = Depends(current_user_id)):
+    return state.hub.navi(user_id)
+
+
 @router.get("/v1/messages")
 async def read_messages(request: Request, user_id: str = Depends(current_user_id)):
     limit = _query_int(request, "limit")
@@ -88,6 +93,7 @@ async def reset(body: dict, user_id: str = Depends(current_user_id)):
     if body.get("confirm") != user_id:
         raise HTTPException(422, "confirm에 자기 user_id를 넣어야 한다")
     deleted, row = await messages.reset_user(state.pool, user_id)
+    await state.hub.set_navi(user_id, "idle")
     if row is not None:
         await deliver(user_id, row)
     return {"deleted": deleted, "message": None if row is None else messages.to_app_json(row)}
@@ -104,7 +110,7 @@ async def stream(websocket: WebSocket):
     state.hub.add(user_id, websocket)
     try:
         last = await messages.last_id(state.pool, user_id)
-        await websocket.send_json({"type": "ready", "last_id": last})
+        await websocket.send_json({"type": "ready", "last_id": last, "navi_state": state.hub.navi(user_id).model_dump()})
         while True:
             event = await websocket.receive()
             if event["type"] == "websocket.disconnect":

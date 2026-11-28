@@ -126,7 +126,7 @@ async def test_tools_absent_without_urls(pool: asyncpg.Pool, monkeypatch: pytest
         chat_only = running.settings.model_copy(update={"computer_mcp_url": None, "vault_mcp_url": None})
         await asyncio.wait_for(turn(pool, llm, mcp_servers(chat_only) + optional_servers(chat_only))(await start_turn(pool)), BOUND)
     # Then the model sees only the chat tools.
-    assert sorted(tool["name"] for tool in llm.requests[0]["tools"]) == ["read_chat", "send_chat"]
+    assert sorted(tool["name"] for tool in llm.requests[0]["tools"]) == ["read_chat", "send_chat", "set_navi_state"]
 
 
 async def test_computer_tools_listed_with_server_descriptions(pool: asyncpg.Pool) -> None:

@@ -13,6 +13,7 @@ struct PendingSend {
 @Observable
 final class ChatStore {
     var timeline = ChatTimeline()
+    private(set) var navi = NaviStateSnapshot.idle
     var isSending = false
     var errorText: String?
     var hasOlder = true
@@ -75,21 +76,27 @@ final class ChatStore {
         if let seconds = config.chatPollSeconds {
             pollTimer = Task { [weak self] in
                 while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                     await self?.poll()
+                    do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 }
             }
         } else {
             let socket = ChatSocket(url: config.chatSocketURL, http: http)
             self.socket = socket
             socket.onEvent = { [weak self, weak socket] event in
+                guard let self, let socket, self.socket === socket else { return }
+                if case let .naviState(snapshot) = event {
+                    if snapshot.revision > self.navi.revision { self.navi = snapshot }
+                    return
+                }
+                if case let .ready(_, snapshot) = event { self.navi = snapshot ?? .idle }
                 Task { @MainActor in
-                    guard let self, let socket, self.socket === socket else { return }
+                    guard self.socket === socket else { return }
                     await self.recoverGap()
                     switch event {
-                    case let .ready(lastId): await self.catchUp(lastId)
+                    case let .ready(lastId, _): await self.catchUp(lastId)
                     case let .message(message): await self.receive(message)
-                    case .other: break
+                    case .naviState, .other: break
                     }
                 }
             }
@@ -99,6 +106,7 @@ final class ChatStore {
 
     func disconnect() {
         disconnected = true
+        navi = .idle
         socket?.disconnect()
         socket = nil
         pollTimer?.cancel()
@@ -118,12 +126,19 @@ final class ChatStore {
         guard !polling else { return }
         polling = true
         defer { polling = false }
+        async let stateRefresh: Void = refreshNaviState()
         await recoverGap()
         if loadedLatest {
             _ = await readAfter(timeline.maxID, isPoll: true)
         } else {
             await loadLatest()
         }
+        await stateRefresh
+    }
+
+    private func refreshNaviState() async {
+        guard canUseNetwork, let snapshot = try? await api.naviState(), canUseNetwork else { return }
+        navi = snapshot
     }
 
     private func catchUp(_ lastId: Int) async {
@@ -215,6 +230,13 @@ final class ChatStore {
         guard canUseNetwork, !isSending, timeline.openButtonsMessageIDs.contains(id),
               timeline.messages.contains(where: { $0.id == id && $0.buttons.contains(text) }) else { return }
         beginSend(PendingSend(text: text, clientId: UUID().uuidString.lowercased(), replyTo: id))
+    }
+
+    func sendSignupAnswer(_ body: SendMessageBody) async throws {
+        guard canUseNetwork else { throw CancellationError() }
+        let sent = try await api.send(body)
+        guard canUseNetwork else { throw CancellationError() }
+        timeline.merge([sent])
     }
 
     func retrySend() {

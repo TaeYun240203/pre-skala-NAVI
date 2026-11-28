@@ -14,13 +14,19 @@ def test_s1_user_header_required(client):
         pass
 
 
+def current_idle(client):
+    snapshot = client.get("/chat/v1/navi-state", headers={"X-User-Id": "u_1"}).json()
+    assert snapshot["state"] == "idle" and snapshot["revision"] > 0
+    return snapshot
+
+
 def test_s2_ready_last_id(client):
     with open_stream(client, "u_9") as ws:
-        assert ws.receive_json() == {"type": "ready", "last_id": 0}
+        assert ws.receive_json() == {"type": "ready", "last_id": 0, "navi_state": current_idle(client)}
     for n in range(3):
         send(client, "u_1", f"글 {n}", f"c{n}")
     with open_stream(client, "u_1") as ws:
-        assert ws.receive_json() == {"type": "ready", "last_id": 3}
+        assert ws.receive_json() == {"type": "ready", "last_id": 3, "navi_state": current_idle(client)}
 
 
 def test_s3_message_frame(client):

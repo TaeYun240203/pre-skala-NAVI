@@ -24,10 +24,19 @@ struct MrSkalaApp: App {
                 }
             }
             .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
-            .task(id: model.login.isSignedIn) {
+            .sheet(isPresented: Binding(
+                get: { ShotState.current == nil && model.login.signupProfileField != nil },
+                set: { _ in }
+            )) {
+                if let userId = model.login.userId, let field = model.login.signupProfileField {
+                    SignupProfilePrompt(model: model, userId: userId, field: field)
+                        .id(field)
+                }
+            }
+            .task(id: model.login.isSignedIn && model.login.signupProfileField == nil) {
                 if ShotState.current == .liveIsland {
                     model.live.start()
-                } else if ShotState.current == nil, model.login.isSignedIn {
+                } else if ShotState.current == nil, model.login.isSignedIn, model.login.signupProfileField == nil {
                     await model.start()
                 }
             }

@@ -21,6 +21,7 @@ on:
       - ".github/workflows/deploy-computer.yaml"
       - "ios/**"
       - "desktop/**"
+      - "shared/NaviAvatar/**"
       - ".github/workflows/desktop-package.yaml"
   workflow_dispatch:
 

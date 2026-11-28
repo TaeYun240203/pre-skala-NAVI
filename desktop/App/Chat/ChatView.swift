@@ -11,10 +11,7 @@ struct ChatView: View {
         Group {
             if store.timeline.messages.isEmpty && executor.ledger.cards.isEmpty {
                 ContentUnavailableView {
-                    VStack(spacing: Space.s) {
-                        CharacterBadge(placement: .hero)
-                        Text("아직 나눈 대화가 없어요")
-                    }
+                    Text("아직 나눈 대화가 없어요")
                 } description: {
                     Text("궁금한 걸 물어보세요. 필요할 때는 NAVI가 먼저 말을 걸어요.")
                 }
@@ -23,6 +20,11 @@ struct ChatView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            NaviAvatar(state: store.navi.state.rawValue)
+                .frame(width: 100, height: 84)
+                .frame(maxWidth: .infinity)
+        }
         .safeAreaBar(edge: .bottom) { ComposerBar(store: store) }
     }
 

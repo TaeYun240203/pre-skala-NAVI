@@ -11,6 +11,7 @@ final class LoginStore {
     private(set) var userId: String?
     private(set) var accessToken: String?
     private(set) var name: String?
+    private(set) var signupProfileField: SignupProfileField?
     let deviceId: String
     var backend: BackendAPI!
     var onSignedIn: (() -> Void)?
@@ -30,6 +31,9 @@ final class LoginStore {
             deviceId = id
             if ShotState.current == nil { defaults.set(id, forKey: "deviceId") }
         }
+        if let userId, isSignedIn {
+            signupProfileField = pendingProfileField(for: userId)
+        }
     }
 
     func signInDev(_ name: String) async throws {
@@ -47,6 +51,8 @@ final class LoginStore {
 
     private func finish(_ response: LoginResponse) throws {
         try Task.checkCancellation()
+        if response.isNewUser == true { saveProfileField(.nationality, for: response.user.userId) }
+        signupProfileField = pendingProfileField(for: response.user.userId)
         userId = response.user.userId
         accessToken = response.accessToken
         self.name = response.user.name
@@ -56,11 +62,30 @@ final class LoginStore {
         onSignedIn?()
     }
 
+    func advanceSignupProfile(_ field: SignupProfileField, for account: String) {
+        guard userId == account, signupProfileField == field else { return }
+        saveProfileField(field.next, for: account)
+        signupProfileField = field.next
+    }
+
+    private func pendingProfileField(for account: String) -> SignupProfileField? {
+        if let field = defaults.string(forKey: "signupProfileField.\(account)") {
+            return SignupProfileField(rawValue: field)
+        }
+        return defaults.bool(forKey: "signupNationalityPending.\(account)") ? .nationality : nil
+    }
+
+    private func saveProfileField(_ field: SignupProfileField?, for account: String) {
+        defaults.set(field?.rawValue, forKey: "signupProfileField.\(account)")
+        defaults.removeObject(forKey: "signupNationalityPending.\(account)")
+    }
+
     func clear() {
         GIDSignIn.sharedInstance.signOut()
         userId = nil
         accessToken = nil
         name = nil
+        signupProfileField = nil
         for key in ["userId", "accessToken", "name"] {
             defaults.removeObject(forKey: key)
         }

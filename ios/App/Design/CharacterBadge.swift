@@ -17,18 +17,12 @@ struct CharacterBadge: View {
     let placement: Placement
 
     var body: some View {
-        Circle()
-            .fill(Color("AccentColor"))
+        Image("Character")
+            .resizable()
+            .scaledToFit()
             .frame(width: placement.diameter, height: placement.diameter)
-            .overlay {
-                Image(systemName: "sparkle")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(.white)
-                    .padding(placement.diameter * 0.25)
-            }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("NAVI")
+            .accessibilityLabel("나비")
             .accessibilityIdentifier("character")
     }
 }

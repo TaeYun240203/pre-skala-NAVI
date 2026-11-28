@@ -1,7 +1,11 @@
-// 앱 아이콘을 만든다: 캐릭터 배지(주황 바탕에 흰 sparkle)를 macOS 아이콘 틀에 그린다.
+// iOS의 NAVI 원본을 macOS 규격의 여백과 마스크에 맞춘다.
 // 실행: swift desktop/tools/make_icon.swift desktop/App/Resources/Assets.xcassets/AppIcon.appiconset
 import AppKit
 
+let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+let artwork = try Data(contentsOf: repo.appendingPathComponent("ios/App/Assets.xcassets/AppIcon.appiconset/navi.png"))
+guard let image = NSImage(data: artwork) else { fatalError("NAVI 아이콘 PNG를 읽을 수 없습니다.") }
 let out = URL(fileURLWithPath: CommandLine.arguments[1])
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
@@ -14,15 +18,9 @@ func render(_ pixels: Int) -> Data {
     let s = CGFloat(pixels) / 1024
     let body = NSRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
     let shape = NSBezierPath(roundedRect: body, xRadius: 185 * s, yRadius: 185 * s)
-    NSGradient(starting: NSColor(srgbRed: 0xF0 / 255, green: 0x74 / 255, blue: 0x42 / 255, alpha: 1),
-               ending: NSColor(srgbRed: 0xC8 / 255, green: 0x46 / 255, blue: 0x1F / 255, alpha: 1))!
-        .draw(in: shape, angle: -90)
-    let config = NSImage.SymbolConfiguration(pointSize: 420 * s, weight: .semibold)
-        .applying(.init(paletteColors: [.white]))
-    let symbol = NSImage(systemSymbolName: "sparkle", accessibilityDescription: nil)!.withSymbolConfiguration(config)!
-    let size = symbol.size
-    symbol.draw(in: NSRect(x: (CGFloat(pixels) - size.width) / 2, y: (CGFloat(pixels) - size.height) / 2,
-                           width: size.width, height: size.height))
+    shape.addClip()
+    NSGraphicsContext.current?.imageInterpolation = .high
+    image.draw(in: body, from: .zero, operation: .sourceOver, fraction: 1)
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!
 }

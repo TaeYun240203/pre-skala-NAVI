@@ -176,7 +176,8 @@ def test_a16_access_token_names_user(client, account):
     assert mcp_call(client, "u_7", "read_chat", {})["structuredContent"]["messages"][0]["text"] == "안녕"
     assert mcp_call(client, "u_1", "read_chat", {})["structuredContent"]["messages"] == []
     with client.websocket_connect("/chat/v1/stream", headers=headers) as ws:
-        assert ws.receive_json() == {"type": "ready", "last_id": 1}
+        snapshot = client.get("/chat/v1/navi-state", headers=headers).json()
+        assert ws.receive_json() == {"type": "ready", "last_id": 1, "navi_state": snapshot}
 
 
 def test_a17_access_token_refused(client, account):

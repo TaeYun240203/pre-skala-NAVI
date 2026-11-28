@@ -5,24 +5,32 @@ import UIKit
 struct ChatShell: View {
     let model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("firstRunGuideShown") private var firstRunGuideShown = false
+    @AppStorage private var firstRunGuideShown: Bool
     @State private var shotGuideDismissed = false
     @State private var drawerOpen: Bool
+    @State private var openPanel: ChatPanel?
     @State private var path: [SidebarPage] = []
 
     init(model: AppModel) {
         self.model = model
+        _firstRunGuideShown = AppStorage(wrappedValue: false, "introGuideShown.\(model.login.userId ?? "")")
+        _openPanel = State(initialValue: ShotState.current?.panel)
         _drawerOpen = State(initialValue: ShotState.current == .drawer)
         _path = State(initialValue: ShotState.current?.sidebarPath ?? [])
     }
 
     private var showsGuide: Bool {
         if let shot = ShotState.current { return shot == .chatFirstrun && !shotGuideDismissed }
-        return !firstRunGuideShown
+        return !firstRunGuideShown && !hasUserMessage
+    }
+
+    private var hasUserMessage: Bool {
+        model.chatStore.timeline.messages.contains { $0.role == "user" }
     }
 
     private var chat: ChatView {
-        var chat = ChatView(model: model, onMenu: openDrawer)
+        var chat = ChatView(model: model, onMenu: openDrawer, openPanel: openPanel,
+                            canSwipeToOpenMenu: path.isEmpty && !drawerOpen)
         if showsGuide { chat.dismissGuide = { closeGuide() } }
         return chat
     }
@@ -32,29 +40,47 @@ struct ChatShell: View {
             NavigationStack(path: $path) {
                 chat.navigationDestination(for: SidebarPage.self, destination: sidebar)
             }
-            if drawerOpen {
-                SideDrawer(onSelect: { page in
-                    withAnimation(.snappy) {
-                        drawerOpen = false
-                        path.append(page)
+            .overlay(alignment: .top) {
+                if path.isEmpty && !drawerOpen {
+                    GeometryReader { area in
+                        let origin = area.frame(in: .global).minY
+                        let top = max(origin, area.safeAreaInsets.top)
+                        // The orthographic canvas has 30 pt of transparent space above the resting antennae.
+                        let trim: CGFloat = top >= 54 ? 38 : (top > 0 ? 24 : 0)
+                        NaviAvatar(state: model.chatStore.navi.state.rawValue)
+                            .frame(width: 216, height: 132)
+                            .frame(maxWidth: .infinity)
+                            .offset(y: top - origin - trim)
                     }
-                }, onClose: { withAnimation(.snappy) { drawerOpen = false } })
+                    .allowsHitTesting(false)
+                }
             }
-            if showsGuide {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .ignoresSafeArea()
-                    .onTapGesture(perform: closeGuide)
-                    .accessibilityHidden(true)
-            }
+            if drawerOpen { drawer }
         }
         .overlay(alignment: .topTrailing) {
-            if path.isEmpty && !drawerOpen && !showsGuide {
+            if path.isEmpty && !drawerOpen {
                 ListenControls(listening: model.listening)
                     .padding(.top, Space.xs)
                     .padding(.trailing, Space.l)
             }
         }
+        .onChange(of: hasUserMessage, initial: true) { _, hasMessage in
+            if hasMessage && ShotState.current == nil && !firstRunGuideShown { closeGuide() }
+        }
+    }
+
+    private var drawer: SideDrawer {
+        SideDrawer(activePanel: openPanel, onSelect: { page in
+            withAnimation(.snappy) {
+                drawerOpen = false
+                path.append(page)
+            }
+        }, onPanel: { panel in
+            withAnimation(.snappy) {
+                drawerOpen = false
+                openPanel = openPanel == panel ? nil : panel
+            }
+        }, onClose: { withAnimation(.snappy) { drawerOpen = false } })
     }
 
     private func openDrawer() {
@@ -87,13 +113,16 @@ struct ChatView: View {
     let onMenu: () -> Void
     var dismissGuide: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var openPanel: ChatPanel?
+    let openPanel: ChatPanel?
+    let canSwipeToOpenMenu: Bool
     @State private var keyboardUp = false
 
-    init(model: AppModel, onMenu: @escaping () -> Void) {
+    init(model: AppModel, onMenu: @escaping () -> Void, openPanel: ChatPanel?,
+         canSwipeToOpenMenu: Bool) {
         self.model = model
         self.onMenu = onMenu
-        _openPanel = State(initialValue: ShotState.current?.panel)
+        self.openPanel = openPanel
+        self.canSwipeToOpenMenu = canSwipeToOpenMenu
         _keyboardUp = State(initialValue: ShotState.current?.panelCollapsed ?? false)
     }
 
@@ -126,26 +155,10 @@ struct ChatView: View {
                     if let dismissGuide { FirstRunGuide(onDismiss: dismissGuide) }
                 }
             }
+            .gesture(DrawerEdgeSwipe(isEnabled: canSwipeToOpenMenu, openMenu: onMenu))
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onMenu) { Label("메뉴", systemImage: "line.3.horizontal") }
-                        .accessibilityIdentifier("chat.menu")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    panelToggle(.terminal, id: "chat.terminal")
-                }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
-                    panelToggle(.monitor, id: "chat.monitor")
-                }
-                ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                ToolbarItem(placement: .topBarTrailing) {
-                    panelToggle(.location, id: "chat.location")
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Color.clear.frame(width: 84, height: 1)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    ChatMenuMeter(listening: model.listening, capture: model.capture, openMenu: onMenu)
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -161,10 +174,7 @@ struct ChatView: View {
     @ViewBuilder private var history: some View {
         if store.timeline.messages.isEmpty {
             ContentUnavailableView {
-                VStack {
-                    CharacterBadge(placement: .hero)
-                    Text("아직 나눈 대화가 없어요")
-                }
+                Text("아직 나눈 대화가 없어요")
             } description: {
                 Text("궁금한 걸 물어보세요. 필요할 때는 NAVI가 먼저 말을 걸어요.")
             }
@@ -199,24 +209,42 @@ struct ChatView: View {
         }
     }
 
-    private func panelToggle(_ panel: ChatPanel, id: String) -> some View {
-        Toggle(isOn: Binding {
-            openPanel == panel
-        } set: { on in
-            if on && openPanel != nil {
-                openPanel = panel
-            } else {
-                withAnimation(.snappy) { openPanel = on ? panel : nil }
-            }
-        }) {
-            Label(panel.title, systemImage: panel.symbol)
-        }
-        .toggleStyle(.button)
-        .accessibilityIdentifier(id)
-    }
-
     private func setKeyboard(_ up: Bool) {
         guard ShotState.current == nil else { return }
         withAnimation(reduceMotion ? nil : .snappy) { keyboardUp = up }
+    }
+}
+
+private struct DrawerEdgeSwipe: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let openMenu: () -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
+        let recognizer = UIScreenEdgePanGestureRecognizer()
+        recognizer.edges = .left
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        recognizer.isEnabled = isEnabled
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIScreenEdgePanGestureRecognizer, context: Context) {
+        guard isEnabled, recognizer.state == .ended else { return }
+        let translation = recognizer.translation(in: recognizer.view)
+        guard translation.x >= Size.hit, translation.x > abs(translation.y) else { return }
+        openMenu()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView
+        }
     }
 }

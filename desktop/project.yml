@@ -12,6 +12,10 @@ targets:
     platform: macOS
     deploymentTarget: '26.0'
     sources:
+      - path: ../shared/NaviAvatar/NaviAvatar.swift
+      - path: ../shared/NaviAvatar/NaviAvatarAssets
+        type: folder
+        buildPhase: resources
       - path: App
         excludes:
           - Resources/web

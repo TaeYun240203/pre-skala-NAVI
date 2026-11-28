@@ -37,7 +37,7 @@ def history(client, user_id):
 
 
 def test_t1_tool_list(client):
-    assert sorted(mcp_list(client)) == ["read_chat", "send_chat"]
+    assert sorted(mcp_list(client)) == ["read_chat", "send_chat", "set_navi_state"]
 
 
 def test_t2_send_chat(client):
@@ -145,7 +145,7 @@ def _without_token(headers):
 
 
 def test_mcp_accepts_internal_token(client):
-    assert sorted(mcp_list(client)) == ["read_chat", "send_chat"]
+    assert sorted(mcp_list(client)) == ["read_chat", "send_chat", "set_navi_state"]
 
 
 def test_mcp_rejects_missing_token(client):
@@ -187,3 +187,39 @@ def test_mcp_rejects_when_unconfigured(client, monkeypatch):
 
 def test_health_needs_no_token(client):
     assert client.get("/chat/health").status_code == 200
+
+
+def test_navi_state_is_user_scoped_and_ephemeral(client):
+    headers = {"X-User-Id": "u_1"}
+
+    def set_state(name, user="u_1"):
+        return mcp_call(client, user, "set_navi_state", {"state": name})
+
+    with client.websocket_connect("/chat/v1/stream", headers=headers) as ws:
+        initial = ws.receive_json()["navi_state"]
+        assert set_state("working", "u_2")["isError"] is False
+        assert client.get("/chat/v1/navi-state", headers=headers).json() == initial
+        assert set_state("invalid")["isError"] is True
+        assert set_state("idle", None)["isError"] is True
+        latest = set_state("thinking")["structuredContent"]
+        assert latest["state"] == "thinking" and latest["revision"] > initial["revision"]
+        assert ws.receive_json() == {"type": "navi_state", **latest}
+        assert set_state("thinking")["structuredContent"] == latest
+        final = set_state("needs_input")["structuredContent"]
+        assert ws.receive_json() == {"type": "navi_state", **final}
+    with client.websocket_connect("/chat/v1/stream", headers=headers) as reconnected:
+        assert reconnected.receive_json()["navi_state"] == final
+    assert history(client, "u_1") == []
+    assert client.post("/chat/v1/reset", headers=headers, json={"confirm": "u_1"}).status_code == 200
+    restored = client.get("/chat/v1/navi-state", headers=headers).json()
+    assert restored["state"] == "idle" and restored["revision"] > final["revision"]
+
+
+def test_success_returns_to_idle(client, monkeypatch):
+    monkeypatch.setattr("app.realtime.SUCCESS_SECONDS", 0.02)
+    with client.websocket_connect("/chat/v1/stream", headers={"X-User-Id": "u_1"}) as ws:
+        ws.receive_json()
+        win = mcp_call(client, "u_1", "set_navi_state", {"state": "success"})["structuredContent"]
+        assert ws.receive_json() == {"type": "navi_state", **win}
+        idle = ws.receive_json()
+        assert idle["state"] == "idle" and idle["revision"] > win["revision"]

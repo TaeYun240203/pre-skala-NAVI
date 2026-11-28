@@ -33,7 +33,9 @@ enum SidebarPage: String, Hashable {
 
 @MainActor
 struct SideDrawer: View {
+    let activePanel: ChatPanel?
     let onSelect: (SidebarPage) -> Void
+    let onPanel: (ChatPanel) -> Void
     let onClose: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -60,18 +62,25 @@ struct SideDrawer: View {
                 .padding(.vertical, Space.m)
                 .accessibilityElement(children: .combine)
 
-                List(SidebarPage.drawerPages, id: \.self) { page in
-                    Button {
-                        onSelect(page)
-                    } label: {
-                        Label {
-                            Text(page.title).foregroundStyle(.primary)
-                        } icon: {
-                            Image(systemName: page.symbol).foregroundStyle(.tint)
+                List {
+                    ForEach(SidebarPage.drawerPages, id: \.self) { page in
+                        Button {
+                            onSelect(page)
+                        } label: {
+                            Label {
+                                Text(page.title).foregroundStyle(.primary)
+                            } icon: {
+                                Image(systemName: page.symbol).foregroundStyle(.tint)
+                            }
                         }
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("drawer.\(page.rawValue)")
                     }
-                    .listRowBackground(Color.clear)
-                    .accessibilityIdentifier("drawer.\(page.rawValue)")
+                    Section {
+                        panelButton(.terminal, id: "chat.terminal")
+                        panelButton(.monitor, id: "chat.monitor")
+                        panelButton(.location, id: "chat.location")
+                    }
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -83,5 +92,24 @@ struct SideDrawer: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("drawer")
         }
+    }
+
+    private func panelButton(_ panel: ChatPanel, id: String) -> some View {
+        Button {
+            onPanel(panel)
+        } label: {
+            Label {
+                HStack {
+                    Text(panel.title).foregroundStyle(.primary)
+                    Spacer()
+                    if activePanel == panel { Image(systemName: "checkmark").accessibilityHidden(true) }
+                }
+            } icon: {
+                Image(systemName: panel.symbol).foregroundStyle(.tint)
+            }
+        }
+        .listRowBackground(Color.clear)
+        .accessibilityAddTraits(activePanel == panel ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 }
