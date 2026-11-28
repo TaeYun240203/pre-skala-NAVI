@@ -4,7 +4,7 @@
 
 ## 개발용 중계
 
-Python 3.14, uv 0.12.5 이상, Docker가 필요합니다. 아래 명령은 `computer/`에서 실행합니다. 8002번의 가짜 백엔드는 iPhone 앱 쪽에서 관리합니다.
+Python 3.14, uv 0.12.5 이상, Docker가 필요합니다. 아래 명령은 `computer/`에서 실행합니다. 백엔드는 이 저장소의 `account/` 계정 서비스입니다. 로컬에서는 `account/`에서 `DEV_LOGIN_ENABLED=true`로 8002번에 띄웁니다. `BACKEND_URL`을 비우면 클러스터 안의 `http://account`를 씁니다.
 
 ```bash
 uv sync
@@ -19,7 +19,7 @@ curl -fsS http://localhost:8020/computer/health
 uv run python tools/call.py tool computer_status '{}'
 ```
 
-`APP_TOKEN`을 설정하면 `/workspace/v1/tickets`에서 같은 값의 `X-App-Token`을 확인합니다. 개발 환경에서는 이 값을 비워도 중계가 시작됩니다.
+`APP_TOKEN`을 설정하면 `/workspace/v1/tickets`에서 같은 값의 `X-App-Token`을 확인합니다. `INTERNAL_TOKEN`을 설정하면 내부 경로인 `/computer/mcp`와 `/computer/browse`에서 계정 서비스와 같은 방식으로 `X-Internal-Token`을 확인합니다. 두 값을 비워도 중계가 시작됩니다. 개발 CLI는 `INTERNAL_TOKEN`이 있으면 같은 헤더를 붙입니다.
 
 컨테이너로 확인할 때는 호스트 중계를 먼저 종료하고 8020번을 사용합니다.
 
@@ -31,7 +31,7 @@ docker run -d --rm --name computer-local --platform linux/amd64 -p 8020:8000 \
 
 ## 실행기와 워크스페이스
 
-개발용 토큰은 8002번의 `POST /api/auth/dev`에 이름을 보내 받은 응답에서 꺼냅니다. 예시는 토큰을 출력하지 않고 환경변수에 담습니다.
+개발용 토큰은 계정 서비스의 `POST /api/auth/dev`에 이름을 보내 받은 응답에서 꺼냅니다. 예시는 토큰을 출력하지 않고 환경변수에 담습니다.
 
 ```bash
 export ACCESS_TOKEN="$(curl -fsS -H 'Content-Type: application/json' \
@@ -96,7 +96,7 @@ docker run -d --name skala-workspace --hostname skala-workspace --init --shm-siz
 | 포트와 상태 확인 | 8000, `GET /computer/health` |
 | 공개 경로 | `/computer/v1/connect`, `/computer/v1/stream`, `/workspace/v1/tickets`, `/workspace/v1/screen`, `/workspace/v1/terminal` |
 | 내부 경로 | `/computer/mcp`, `/computer/browse`, `/computer/health` |
-| 환경변수 | `BACKEND_URL`, `APP_TOKEN` |
+| 환경변수 | `BACKEND_URL`(기본값 `http://account`), `APP_TOKEN`, `INTERNAL_TOKEN`. 배포 틀은 `deploy/deployment.yaml`이며 이미지 자리는 `COMPUTER_IMAGE`입니다 |
 | DB 스키마 | 없음 |
 | 웹소켓 유지 | 서버에서 20초 간격으로 ping을 보냅니다 |
 | 프로세스와 Pod | 워커와 Pod를 각각 하나로 유지합니다. 교체 시 기존 Pod를 내린 뒤 새 Pod를 올립니다 |
@@ -107,7 +107,7 @@ docker run -d --name skala-workspace --hostname skala-workspace --init --shm-siz
 
 ## 하네스 연결
 
-1. 내부 `/computer/mcp`를 등록하고 호출마다 해당 턴의 `X-User-Id`를 보냅니다.
+1. 내부 `/computer/mcp`를 등록하고 호출마다 해당 턴의 `X-User-Id`를 보냅니다. 중계에 `INTERNAL_TOKEN`을 설정했다면 `X-Internal-Token`도 보냅니다.
 2. 화면 결과의 PNG 이미지 블록을 모델에 전달합니다.
 3. 호출 제한을 740초보다 길게 설정합니다. 중계는 결과를 최대 735초 기다리고 취소 송신에 최대 1초를 씁니다.
 4. 화면과 셸 출력은 외부에서 들어온 데이터로 다룹니다.
@@ -142,7 +142,7 @@ docker run -d --name skala-workspace --hostname skala-workspace --init --shm-siz
 ### 현장 결과
 
 - 가짜 데스크톱을 사용한 붙여 보기 1은 10개 항목을 모두 확인했습니다. 허용·거절·시간 초과·통로 종료와 중계 재연결을 재현했습니다.
-- 워크스페이스 붙여 보기 2는 12개 항목을 모두 확인했습니다. `skala-workspace:local` 이미지는 이 Mac의 ARM64로 빌드하고 `skala-workspace` 컨테이너와 `skala-home` 볼륨으로 실행했습니다. 백엔드는 iPhone 모듈의 8002번 가짜 서버를 사용했습니다.
+- 워크스페이스 붙여 보기 2는 12개 항목을 모두 확인했습니다. `skala-workspace:local` 이미지는 이 Mac의 ARM64로 빌드하고 `skala-workspace` 컨테이너와 `skala-home` 볼륨으로 실행했습니다. 이때 백엔드는 iPhone 모듈의 8002번 가짜 서버였습니다.
 - Mac 붙여 보기 3에서 두 권한, PNG, 두벌식과 ABC 입력, `cmd+a`, 상하좌우 스크롤을 확인했습니다. 주 화면 1512×982포인트를 모델과 PNG에서 1232×800으로 맞췄습니다. 모델 화면 밖의 보조 화면 좌표에는 `bad_argument`가 반환됩니다.
 - Mac 입력 전에 대상 앱을 맨 앞에 둡니다. 실행기가 보낸 키로 입력 소스가 바뀌지 않아 확인 중에는 사람이 전환했습니다. 두 입력 소스 모두 Quartz 유니코드 이벤트로 입력했으며 클립보드 대비책은 사용하지 않았습니다. 권한을 부여하지 않은 별도 터미널의 캡처 실패 확인은 남아 있습니다.
 - 실제 데스크톱 앱과의 붙여 보기 4는 앱 작업이 끝난 뒤 사람이 진행합니다.
