@@ -394,7 +394,7 @@ def test_location_move_detects(client, fake_stt, fake_ask):
 
 def test_stream_saves_event(client, fake_stt, fake_ask, query):
     fake_stt.emit = [(FRAME, Sentence("다음 주 목요일은 휴강입니다", 0, 90, "1"))]
-    fake_ask.replies = [no_change(call=True, kind="event", category="person", what="교수 소개", prompt="메모",
+    fake_ask.replies = [no_change(call=True, kind="event", category="other", what="교수 소개", prompt="메모",
                                   evidence=[1])]
     with client.websocket_connect(URL) as ws:
         sid = open_session(ws)

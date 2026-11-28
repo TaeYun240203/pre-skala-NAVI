@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from harness import store
+from harness import scheduler, store
 from harness.domain import TRIGGER_BODY, source_key, storable_json
 
 log = logging.getLogger("harness.triggers")
@@ -66,6 +66,7 @@ async def post_trigger(request: Request, user_id: Annotated[str, Depends(interna
                 "SELECT outcome IS NOT NULL FROM harness.triggers WHERE user_id=$1 AND trigger_id=$2",
                 user_id, trigger_id,
             )
+            seeded = state.settings.briefings and await scheduler.seed_briefings(connection, user_id, state.clock())
     except asyncpg.DataError as error:
         log.warning("trigger rejected by storage user_id=%s: %s", user_id, type(error).__name__)
         raise HTTPException(422, "Body cannot be stored") from error
@@ -73,6 +74,8 @@ async def post_trigger(request: Request, user_id: Annotated[str, Depends(interna
         log.warning("trigger admission failed user_id=%s: %s", user_id, type(error).__name__)
         raise HTTPException(503, "Database unavailable") from error
     log.info("trigger user_id=%s trigger_id=%s type=%s duplicate=%s", user_id, trigger_id, trigger.type, duplicate)
+    if seeded:
+        state.wake_scheduler()
     if not finished:
         await state.enqueue(user_id, trigger_id)
     return JSONResponse(

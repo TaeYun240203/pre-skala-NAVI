@@ -62,6 +62,10 @@ spec:
               value: http://vault/vault/mcp
             - name: HARNESS_PORT
               value: "8000"
+            - name: HARNESS_BRIEFINGS
+              value: "true"
+            - name: HARNESS_WATCH_EVERY_S
+              value: "300"
           readinessProbe:
             httpGet:
               path: /harness/health

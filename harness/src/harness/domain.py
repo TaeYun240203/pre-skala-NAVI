@@ -73,8 +73,20 @@ class VoiceTrigger(_Body):
     speaker: str | None = None
 
 
-TriggerBody = Annotated[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger, Field(discriminator="type")]
-TRIGGER_BODY: TypeAdapter[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger] = TypeAdapter(TriggerBody)
+class WatchTrigger(_Body):
+    """The harness's own check: a calendar event with a place starts soon; `stage` is early (~1 h) or soon (~20 min)."""
+
+    type: Literal["watch"]
+    event_id: str
+    title: str
+    start: AwareDatetime
+    place: str
+    stage: Literal["early", "soon"]
+    checked_at: AwareDatetime
+
+
+TriggerBody = Annotated[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger | WatchTrigger, Field(discriminator="type")]
+TRIGGER_BODY: TypeAdapter[ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger | WatchTrigger] = TypeAdapter(TriggerBody)
 
 
 def _finite(text: str) -> float:
@@ -109,7 +121,7 @@ def format_time(value: AwareDatetime) -> str:
     return value.astimezone(KST).isoformat(timespec="milliseconds")
 
 
-def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger) -> str:
+def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger | MailTrigger | WatchTrigger) -> str:
     """Dedupe key within (user_id, type), C §5.2."""
     match body:
         case ChatTrigger():
@@ -122,6 +134,8 @@ def source_key(body: ChatTrigger | AomTrigger | ScheduleTrigger | VoiceTrigger |
             return body.utterance_id
         case MailTrigger():
             return body.message_id
+        case WatchTrigger():
+            return f"{body.event_id}|{format_time(body.start)}|{body.stage}"
         case unreachable:
             assert_never(unreachable)
 

@@ -26,6 +26,8 @@ def body(change: dict) -> dict:
         "context": {k: change[k] for k in CONTEXT_KEYS},
         "current_state": change["current_state"], "reason": change["reason"], "prompt": change["prompt"],
     }
+    if change.get("moment") not in (None, "", "none"):
+        out["moment"] = change["moment"]
     if change.get("location"):
         at, lat, lng = change["location"]
         out["location"] = {"lat": lat, "lng": lng, "at": iso(at)}

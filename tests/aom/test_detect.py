@@ -14,7 +14,7 @@ T0 = datetime(2026, 11, 28, 12, 40, tzinfo=KST)  # 토요일
 
 def change(**over):
     out = {
-        "call": False, "kind": "none", "category": "other", "question": False, "reason": "", "who": "", "where": "",
+        "call": False, "kind": "none", "category": "other", "question": False, "moment": "none", "reason": "", "who": "", "where": "",
         "what": "", "how": "", "why": "", "detail": "", "current_state": "", "evidence": [], "prompt": "",
     }
     out.update(over)
@@ -269,7 +269,7 @@ def test_warm_without_key(monkeypatch):
     ("event", "care", True, False, True),
     ("event", "interest", False, False, False),
     ("event", "care", False, False, False),
-    ("event", "person", True, False, False),
+    ("event", "person", True, False, True),
     ("event", "other", True, False, False),
     ("state", "other", True, False, False),
     ("event", "todo", False, False, False),
@@ -281,7 +281,7 @@ def test_gate(kind, category, call, question, called):
     out = detect.gate(change(call=call, kind=kind, category=category, question=question, reason="모델 까닭", prompt="메모"))
     assert out["called"] is called
     assert out["prompt"] == ("메모" if called else "")
-    passed = kind == "event" and (category in detect.MVP_CATEGORIES or question)
+    passed = kind == "event" and (category in detect.MVP_CATEGORIES or category == "person" or question)
     assert out["reason"] == ("모델 까닭" if passed else "MVP 기준 밖")
 
 
@@ -399,3 +399,26 @@ def test_round_address_for_event_location(asked, lat, expected):
     d.moved(T0 + timedelta(seconds=2), 38.0, 127.0)
     asked.replies = [change(kind="event", category="promise", evidence=[1])]
     assert run(d.round())["address"] == expected
+
+
+@pytest.mark.parametrize("moment,call,called", [
+    ("leave", True, True), ("board", True, True), ("start", True, True), ("end", True, True),
+    ("arrive", True, False), ("none", True, False), ("leave", False, False),
+])
+def test_gate_state_moments(moment, call, called):
+    out = detect.gate(change(call=call, kind="state", moment=moment, prompt="메모"))
+    assert out["called"] is called
+    assert out["reason"] == ("" if moment in detect.CALLED_MOMENTS else "MVP 기준 밖")
+
+
+def test_same_moment_not_repeated(asked):
+    """같은 순간(예: 출발)을 10분 안에 다시 내면 막고, 다른 순간은 부른다."""
+    d = Detector(None)
+    d.add(T0, T0 + timedelta(seconds=1), "1", "다녀오겠습니다")
+    leave = dict(call=True, kind="state", moment="leave", current_state="집을 나섬", prompt="메모", evidence=[1])
+    asked.replies = [change(**leave), change(**leave | {"current_state": "집 앞"}),
+                     change(call=True, kind="state", moment="board", current_state="버스 탑승", prompt="메모", evidence=[1])]
+    assert run(d.round())["called"] is True
+    again = run(d.round())
+    assert (again["called"], again["reason"]) == (False, detect.ALREADY_MOMENT)
+    assert run(d.round())["called"] is True
