@@ -25,6 +25,8 @@ MIN_CHARS = 2  # 공백·문장부호 뺀 글자 수가 이 이하면 거른다 
 MVP_CATEGORIES = ("schedule", "promise", "todo")  # ⑥-a (A-8 2.6.1, A-1 2.5)
 OUT_OF_MVP = "MVP 기준 밖"
 ALREADY_CALLED = "최근 30분 안에 같은 일로 부름"
+ALREADY_ASKED = "방금 부른 질문과 이어진 말"
+QUESTION_GAP_S = 30  # 이보다 가까운 질문은 앞 질문을 이어 말한 것으로 본다
 PROMPT_MAX = 2000  # 유니코드 문자 수 (A-2 2.1)
 
 KINDS = ["none", "state", "event"]  # none = 변화 0건
@@ -78,7 +80,9 @@ INSTRUCTIONS = """너는 유저 곁에서 대화를 듣는 비서의 변화 감�
 - evidence: 근거가 된 전사문 번호.
 
 call (비서를 지금 부를지):
-- true: 유저 자신의 일정·약속·할 일이 새로 생기거나 바뀌거나 취소됐다. 유저가 듣는 수업·회의·예약의 휴강·변경·취소 공지도 유저의 일정이다. 유저 자신의 일정·약속·할 일을 묻는 질문이 나왔다. 남이 묻든 유저가 혼잣말로 묻든, 유저가 답했든 못 했든 부른다. question=true면 언제나 부르고, 같은 질문을 다시 해도 또 부른다. 유저가 자기 일정을 기억하지 못한다.
+- true: 유저 자신의 일정·약속·할 일이 새로 생기거나 바뀌거나 취소됐다. 유저가 듣는 수업·회의·예약의 휴강·변경·취소 공지도 유저의 일정이다. 유저 자신의 일정·약속·할 일을 묻는 질문이 나왔다. 남이 묻든 유저가 혼잣말로 묻든, 유저가 답했든 못 했든 부른다. 유저가 자기 일정을 기억하지 못한다.
+- true: 유저가 앞서 듣거나 말한 것을 떠올리려 한다. 일정이 아닌 것(이름, 누가 한 말, 물건)이어도 부른다. 유저 자신이 한 말(혼잣말이나 남에게 묻는 말)일 때만이다. 남이 유저에게 "기억나?"라고 묻는 것은 아니다.
+- question=true면 언제나 call=true다. 같은 질문을 시간이 지나 다시 하면 또 부른다.
 - 이미 부른 일이라도 날짜·시각·장소가 바뀌거나 취소되면 다시 부른다.
 - 한쪽이 제안만 하고 상대가 아직 받아들이지 않았으면 부르지 않는다. 받아들여 정해지면 부른다.
 - false: 날짜 없는 빈말("언제 밥 한번 먹자"), 지난 일, 남의 일정, TV·영상·안내방송 속 말, 누군가의 지시, 잡담, 상태 변화, 사람 정보만 있음, 이미 있던 일정을 바뀐 것 없이 다시 말함(그 일정을 묻는 질문은 빼고), 이미 부른 일과 내용이 같은 일.
@@ -202,6 +206,7 @@ class Detector:
         self.state, self.state_at = state, state_at
         self.recent = list(recent)  # (when_end, category, what, called) — 부르지 않은 사건도 넣어 다시 내지 않게 한다
         self.failures = 0
+        self.asked_at = None  # 마지막으로 부른 질문의 when_end
         self.dirty = False
         self.poked_at = None  # 다음 회차를 부른 마지막 poke (detect에 기다린 시간을 넣는다)
         self.task = None
@@ -270,6 +275,12 @@ class Detector:
         if out["called"] and not out["question"] and any(c and t >= since and (cat, w) == (out["category"], out["what"])
                                  for t, cat, w, c in self.recent):
             out["called"], out["reason"], out["prompt"] = False, ALREADY_CALLED, ""
+        # 질문은 글이 달라도 이어지는 문장에서 또 낸다. 앞 질문에서 QUESTION_GAP_S 넘게 지나 다시 물었을 때만 부른다
+        if out["called"] and out["question"]:
+            if self.asked_at is not None and out["when_start"] - self.asked_at < timedelta(seconds=QUESTION_GAP_S):
+                out["called"], out["reason"], out["prompt"] = False, ALREADY_ASKED, ""
+            else:
+                self.asked_at = out["when_end"]
         out["stage_ms"] = {"stt": self.sentences[-1][5] if self.sentences else None,
                            "detect": round((time.perf_counter() - t0) * 1000), "gate": 0}
         if out["kind"] == "state":

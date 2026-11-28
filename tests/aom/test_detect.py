@@ -352,12 +352,16 @@ def test_same_call_not_repeated(asked):
 
 
 def test_same_question_called_again(asked):
-    """같은 질문을 다시 하면 30분 안이어도 또 부른다."""
+    """앞 질문과 30초 안에 이어진 질문은 막고, 그보다 지나 다시 물으면 30분 안이어도 또 부른다."""
     d = Detector(None)
     d.add(T0, T0 + timedelta(seconds=1), "1", "아 내일 몇 시였더라")
     same = dict(call=True, kind="event", category="schedule", question=True, what="유저가 내일 일정 시각을 물었다", prompt="메모")
-    asked.replies = [change(**same), change(**same)]
+    asked.replies = [change(**same, evidence=[1]), change(**same, evidence=[2]), change(**same, evidence=[3])]
     assert run(d.round())["called"] is True
+    d.add(T0 + timedelta(seconds=5), T0 + timedelta(seconds=6), "1", "아침이었나 오후였나")
+    again = run(d.round())
+    assert (again["called"], again["reason"], again["prompt"]) == (False, detect.ALREADY_ASKED, "")
+    d.add(T0 + timedelta(seconds=60), T0 + timedelta(seconds=61), "1", "내일 몇 시였지")
     assert run(d.round())["called"] is True
 
 
