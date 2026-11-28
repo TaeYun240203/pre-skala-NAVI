@@ -384,7 +384,7 @@ def test_location_move_detects(client, fake_ask):
         for i in range(31):  # 5초마다 7m씩 150초
             ws.send_json({"type": "location", "at": f"2026-11-28T12:{40 + i * 5 // 60}:{i * 5 % 60:02}.000+09:00",
                           "lat": round(37.5665 + i * 7 / 111195, 6), "lng": 126.978, "accuracy_m": 10.0, "speed_mps": 1.4})
-        assert ws.receive_json() == {"type": "state", "at": "2026-11-28T12:41:20.000+09:00", "summary": "걸어서 이동 중"}
+        assert ws.receive_json() == {"type": "state", "at": "2026-11-28T12:41:35.000+09:00", "summary": "걸어서 이동 중"}
         ws.send_json({"type": "stop"})
         expect_close(ws, 1000)
     assert len(fake_ask.inputs) == 1

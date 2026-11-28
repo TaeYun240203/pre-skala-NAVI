@@ -180,9 +180,9 @@ def test_moved_walk_once_then_stay_once():
     d = Detector(None)
     d.moved(T0, 37.5, 126.9780)
     t, lat, hits = go(d, T0 + timedelta(seconds=20), 37.5, 200 / 30, 30)
-    assert hits == [T0 + timedelta(seconds=20 + 85)] and d.mode == "walk"  # 100m를 넘고 한 점 더
-    assert d.stayed_s == 105
-    assert "걷는 속도" in d.movement() and "105초" in d.movement()
+    assert hits == [T0 + timedelta(seconds=20 + 100)] and d.mode == "walk"  # 100m를 넘고 20초 지켜본 뒤
+    assert d.stayed_s == 120
+    assert "걷는 속도" in d.movement() and "120초" in d.movement()
     t, _, hits = go(d, t, lat, 0, 8, every=30)
     assert len(hits) == 1 and d.mode == "stay"
     assert "머무는 중" in d.movement()
@@ -201,6 +201,25 @@ def test_moved_ride_once_through_station_stop():
     assert "탈것 속도" in text and "시속 33km" in text
     _, _, hits = go(d, t, lat, 0, 4, every=30)
     assert len(hits) == 1 and d.mode == "stay"
+
+
+def test_moved_ride_after_stay_is_one_change():
+    """머물다가 탈것으로 떠나면 걸음을 거치지 않고 한 번만 바뀐다."""
+    d = Detector(None)
+    d.moved(T0, 37.5, 126.9780)
+    t, lat, hits = go(d, T0, 37.5, 0, 3, every=30)
+    t, lat, more = go(d, t, lat, 46, 18)
+    assert hits == [] and more == [t - timedelta(seconds=60)] and d.mode == "ride"
+
+
+def test_moved_retries_failed_round_once():
+    d = Detector(None)
+    d.moved(T0, 37.5, 126.9780)
+    t, lat, hits = go(d, T0, 37.5, 46, 6)
+    assert len(hits) == 1
+    d.failures += 1  # 그 회차가 실패했다
+    t, lat, hits = go(d, t, lat, 46, 6)
+    assert hits == [t - timedelta(seconds=25)]
 
 
 def test_moved_ignores_one_bad_point():
