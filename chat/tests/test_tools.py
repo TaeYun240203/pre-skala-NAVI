@@ -1,10 +1,11 @@
+import dataclasses
 import json
 import re
 from datetime import timedelta
 
-from conftest import mcp_call, mcp_list, mcp_request, send
+from conftest import INTERNAL_TOKEN, mcp_call, mcp_list, mcp_request, send
 
-from app import messages
+from app import messages, state
 from app.timeutil import now
 
 AT_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+09:00$")
@@ -137,3 +138,52 @@ def test_t12_get_rejected(client):
     response = client.get("/chat/mcp")
     assert response.status_code == 405
     assert response.content == b""
+
+
+def _without_token(headers):
+    return {k: v for k, v in headers.items() if k != "X-Internal-Token"}
+
+
+def test_mcp_accepts_internal_token(client):
+    assert sorted(mcp_list(client)) == ["read_chat", "send_chat"]
+
+
+def test_mcp_rejects_missing_token(client):
+    headers, body = mcp_request("send_chat", {"text": "안녕"}, "u_1")
+    response = client.post("/chat/mcp", headers=_without_token(headers), json=body)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "internal_token_required"}
+    assert history(client, "u_1") == []
+
+
+def test_mcp_rejects_wrong_token(client):
+    headers, body = mcp_request("send_chat", {"text": "안녕"}, "u_1")
+    for wrong in ("nope", INTERNAL_TOKEN + "x", ""):
+        response = client.post(
+            "/chat/mcp", headers={**headers, "X-Internal-Token": wrong}, json=body
+        )
+        assert response.status_code == 401
+    assert history(client, "u_1") == []
+
+
+def test_mcp_rejects_duplicate_token(client):
+    headers, body = mcp_request("send_chat", {"text": "안녕"}, "u_1")
+    pairs = list(_without_token(headers).items())
+    pairs += [("X-Internal-Token", INTERNAL_TOKEN), ("X-Internal-Token", INTERNAL_TOKEN)]
+    response = client.post("/chat/mcp", headers=pairs, json=body)
+    assert response.status_code == 401
+    assert history(client, "u_1") == []
+
+
+def test_mcp_rejects_when_unconfigured(client, monkeypatch):
+    monkeypatch.setattr(
+        state, "settings", dataclasses.replace(state.settings, internal_token=None)
+    )
+    headers, body = mcp_request("send_chat", {"text": "안녕"}, "u_1")
+    for sent in (headers, _without_token(headers)):
+        assert client.post("/chat/mcp", headers=sent, json=body).status_code == 401
+    assert history(client, "u_1") == []
+
+
+def test_health_needs_no_token(client):
+    assert client.get("/chat/health").status_code == 200

@@ -21,7 +21,7 @@ iPhone 앱과 하네스(mr.skala) 사이의 채팅 메시지를 저장하고 실
 3. 서버를 띄웁니다. 폰에서 붙으려면 호스트를 `0.0.0.0`으로 둡니다. 로컬에는 하네스와 계정 서비스가 없으므로 두 주소를 빈 값으로 꺼 둡니다(아래 환경변수 표).
 
    ```sh
-   HARNESS_TRIGGER_URL= BACKEND_URL= \
+   HARNESS_TRIGGER_URL= BACKEND_URL= INTERNAL_TOKEN=local \
      DATABASE_URL=postgresql://postgres:postgres@localhost:5433/postgres \
      uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
    ```
@@ -33,7 +33,7 @@ DB를 볼륨까지 지우려면 `docker compose down -v`를 씁니다.
 ## 시험과 린트
 
 ```sh
-uv run pytest        # 시험 59개. 시작할 때 chat.messages를 비우니 공유 서버를 쓰는 중에는 돌리지 않습니다
+uv run pytest        # 시험 66개. 시작할 때 chat.messages를 비우니 공유 서버를 쓰는 중에는 돌리지 않습니다
 uv run ruff check
 ```
 
@@ -43,7 +43,7 @@ uv run ruff check
 
 ```sh
 uv run python tools/fake_harness.py
-HARNESS_TRIGGER_URL=http://localhost:8001/harness/v1/triggers BACKEND_URL= \
+HARNESS_TRIGGER_URL=http://localhost:8001/harness/v1/triggers BACKEND_URL= INTERNAL_TOKEN=local \
   DATABASE_URL=postgresql://postgres:postgres@localhost:5433/postgres \
   uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
@@ -56,10 +56,11 @@ HARNESS_TRIGGER_URL=http://localhost:8001/harness/v1/triggers BACKEND_URL= \
 
 ```sh
 uv run python tools/say.py [서버 주소] <유저 아이디> <글> [--buttons 글1 글2 ...] [--kind reply|proactive] [--notify alert|silent]
-uv run python tools/say.py u_1 "내일 아침 알람을 끌까요?" --buttons 꺼줘 "그대로 둬" --kind proactive
+INTERNAL_TOKEN=local uv run python tools/say.py u_1 "내일 아침 알람을 끌까요?" --buttons 꺼줘 "그대로 둬" --kind proactive
 ```
 
 - 서버 주소를 빼면 `http://localhost:8000`을 씁니다.
+- 서버를 띄울 때와 같은 `INTERNAL_TOKEN`을 주면 `X-Internal-Token`으로 붙입니다. 빼면 서버가 `401`로 거절합니다.
 - **옵션은 반드시 글 뒤에** 씁니다. `--buttons`를 글보다 앞에 두면 뒤따르는 인자까지 버튼으로 읽혀 실패합니다.
 - 성공하면 메시지 번호와 시각을 한 줄로 찍습니다. 도구 오류면 그 글을 찍고 종료 코드 1로 끝납니다.
 
@@ -71,6 +72,7 @@ uv run python tools/say.py u_1 "내일 아침 알람을 끌까요?" --buttons �
 | `HARNESS_TRIGGER_URL` | 하네스 트리거 주소 전체 | `http://harness/harness/v1/triggers` | 트리거를 보내지 않고 로그만 남깁니다 |
 | `BACKEND_URL` | 계정 서비스 주소. 앱의 `Authorization: Bearer {access_token}`을 `GET {BACKEND_URL}/api/me`로 확인해 유저를 정합니다. 이때 앱이 보낸 `X-User-Id`는 읽지 않습니다 | `http://account` | `access_token`을 확인하지 않고 `X-User-Id`(`u_1` 꼴)를 믿습니다. 로컬과 가짜 상대용입니다 |
 | `APP_TOKEN` | 앱과 같이 쓰는 고정 문자열(비밀값, ASCII만) | `X-App-Token`을 확인하지 않고, 시작할 때 경고를 남깁니다 | 같음 |
+| `INTERNAL_TOKEN` | 클러스터 안 서비스끼리 쓰는 고정 문자열(비밀값). `/chat/mcp`는 이 값과 똑같은 `X-Internal-Token` 헤더가 꼭 하나 있어야 받고, 하네스 트리거에도 이 헤더를 붙입니다. 클러스터에서는 Secret `account-env`의 `INTERNAL_TOKEN`을 씁니다 | `/chat/mcp`가 모든 요청을 `401`로 거절하고, 트리거에 헤더를 붙이지 않습니다 | 같음 |
 
 - 유저 아이디는 하네스와 같은 `u_<번호>` 꼴만 받습니다. 다른 꼴이면 앱 API는 `400`, MCP는 `missing_user`입니다. 하네스가 그런 아이디의 트리거를 `400`으로 거절하기 때문입니다.
 - 계정 서비스가 `401`이면 `401`, 닿지 않거나 다른 답이면 `503`입니다. 웹소켓은 각각 1008, 1011로 닫습니다.
@@ -85,7 +87,7 @@ uv run python tools/say.py u_1 "내일 아침 알람을 끌까요?" --buttons �
 | 상태 확인 | GET `/chat/health` |
 | 공개할 경로 | `/chat/v1/*` |
 | 클러스터 안에서만 쓸 경로 | `/chat/mcp`, `/chat/health` |
-| 환경변수 | `DATABASE_URL`, `HARNESS_TRIGGER_URL`, `BACKEND_URL`, `APP_TOKEN` (매니페스트 원본은 `deploy/deployment.yaml`, 이미지 자리는 `CHAT_IMAGE`) |
+| 환경변수 | `DATABASE_URL`, `HARNESS_TRIGGER_URL`, `BACKEND_URL`, `APP_TOKEN`, `INTERNAL_TOKEN` (매니페스트 원본은 `deploy/deployment.yaml`, 이미지 자리는 `CHAT_IMAGE`) |
 | 쓰는 스키마 | `chat` (없으면 서버가 만들고, 미리 만들어 두면 그대로 씁니다) |
 | 읽는 다른 스키마 | 없음 |
 | 웹소켓 | `/chat/v1/stream`. 서버가 20초마다 ping을 보냅니다 |

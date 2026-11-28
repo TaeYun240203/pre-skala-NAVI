@@ -4,7 +4,7 @@ import json
 
 import httpx
 import pytest
-from conftest import send
+from conftest import INTERNAL_TOKEN, send
 
 from app import state, trigger
 from app.timeutil import format_at, now
@@ -23,7 +23,7 @@ def slept(monkeypatch):
     return seconds
 
 
-def run(handler, row):
+def run(handler, row, internal_token=None):
     requests = []
 
     def record(request):
@@ -32,7 +32,7 @@ def run(handler, row):
 
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(record)) as client:
-            return await trigger.send_chat_trigger(URL, "u_1", row, client)
+            return await trigger.send_chat_trigger(URL, "u_1", row, client, internal_token)
 
     return asyncio.run(go()), requests
 
@@ -60,6 +60,14 @@ def test_tr1_bodies_and_headers(slept):
             **expected_extra,
         }
     assert slept == []
+
+
+def test_tr_internal_token_header(slept):
+    ok, requests = run(lambda n: httpx.Response(202), row(), "secret-for-test")
+    assert ok is True
+    assert requests[0].headers.get_list("x-internal-token") == ["secret-for-test"]
+    _, without = run(lambda n: httpx.Response(202), row())
+    assert "x-internal-token" not in without[0].headers
 
 
 def test_tr2_retry_then_success(slept):
@@ -96,8 +104,8 @@ def test_tr5_other_status_not_retried(slept):
 def calls(monkeypatch):
     received = []
 
-    async def fake_send(url, user_id, message):
-        received.append((url, user_id, message["id"]))
+    async def fake_send(url, user_id, message, internal_token=None):
+        received.append((url, user_id, message["id"], internal_token))
         return True
 
     monkeypatch.setattr(trigger, "send_chat_trigger", fake_send)
@@ -118,4 +126,4 @@ def test_tr7_trigger_once(client, calls, monkeypatch):
     assert first.status_code == 201
     assert send(client, "u_1", "안녕", "c1").status_code == 200
     client.get("/chat/health")
-    assert calls == [(URL, "u_1", first.json()["message"]["id"])]
+    assert calls == [(URL, "u_1", first.json()["message"]["id"], INTERNAL_TOKEN)]

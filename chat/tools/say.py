@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sys
 
 import httpx
@@ -30,6 +31,8 @@ def main() -> None:
         "Mcp-Name": "send_chat",
         "X-User-Id": args.user_id,
     }
+    if os.environ.get("INTERNAL_TOKEN"):
+        headers["X-Internal-Token"] = os.environ["INTERNAL_TOKEN"]
     body = {
         "jsonrpc": "2.0",
         "id": 1,
@@ -43,7 +46,11 @@ def main() -> None:
             },
         },
     }
-    reply = httpx.post(args.server.rstrip("/") + "/chat/mcp", headers=headers, json=body).json()
+    response = httpx.post(args.server.rstrip("/") + "/chat/mcp", headers=headers, json=body)
+    if response.status_code == 401:
+        print(response.text)
+        sys.exit(1)
+    reply = response.json()
     if "error" in reply:
         print(json.dumps(reply["error"], ensure_ascii=False))
         sys.exit(1)

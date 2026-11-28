@@ -26,9 +26,13 @@ def _body(row: dict) -> dict:
     return body
 
 
-async def _post(client: httpx.AsyncClient, url: str, user_id: str, row: dict) -> bool:
+async def _post(
+    client: httpx.AsyncClient, url: str, user_id: str, row: dict, internal_token: str | None
+) -> bool:
     body = _body(row)
     headers = {"X-User-Id": user_id}
+    if internal_token:
+        headers["X-Internal-Token"] = internal_token
     last_error = None
     for attempt in range(len(RETRY_DELAYS) + 1):
         if attempt:
@@ -56,12 +60,16 @@ async def _post(client: httpx.AsyncClient, url: str, user_id: str, row: dict) ->
 
 
 async def send_chat_trigger(
-    url: str, user_id: str, row: dict, client: httpx.AsyncClient | None = None
+    url: str,
+    user_id: str,
+    row: dict,
+    client: httpx.AsyncClient | None = None,
+    internal_token: str | None = None,
 ) -> bool:
     if client is not None:
-        return await _post(client, url, user_id, row)
+        return await _post(client, url, user_id, row, internal_token)
     async with httpx.AsyncClient() as own_client:
-        return await _post(own_client, url, user_id, row)
+        return await _post(own_client, url, user_id, row, internal_token)
 
 
 def schedule_trigger(user_id: str, row: dict) -> None:
@@ -69,6 +77,8 @@ def schedule_trigger(user_id: str, row: dict) -> None:
     if not url:
         logger.info("트리거 주소가 없어 건너뜀: user=%s message=%s", user_id, row["id"])
         return
-    task = asyncio.create_task(send_chat_trigger(url, user_id, row))
+    task = asyncio.create_task(
+        send_chat_trigger(url, user_id, row, internal_token=state.settings.internal_token)
+    )
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
