@@ -20,6 +20,7 @@ from harness.fakes.runtime import serve_app
 from harness.fakes.scripted_llm import ScriptedLLM
 from harness.tools import ToolNameClash, ToolRegistry, ToolSpec
 from harness.turn import ChatDeliveryError, TurnLimitError, make_run_turn
+from test_aom_tools import add_transcript, aom_schema, no_aom  # noqa: F401  (fixtures)
 
 BOUND = 10
 NOW = datetime(2026, 11, 28, 12, 41, 30, tzinfo=KST)
@@ -479,3 +480,44 @@ async def test_partial_delivery_stays_replied(pool: asyncpg.Pool) -> None:
     calls = json.loads((await run_row(pool, ctx))["tool_calls"])
     assert [(c["name"], c["ok"]) for c in calls] == [("send_chat", True), ("probe", True), ("send_chat", False)]
     assert calls[2]["summary"].startswith("internal:")
+
+
+SLIM_AOM = AOM | {"context": {"who": "", "what": "12월 3일(목) 휴강"}, "prompt": ""}
+WHEN_START = datetime(2026, 11, 28, 12, 41, 3, tzinfo=KST)
+
+
+async def test_aom_turn_gets_transcript_around_when(pool: asyncpg.Pool, aom_schema) -> None:
+    # Given an AOM trigger with only `what` and transcript lines before, inside and after its `when`.
+    await add_transcript(pool, "u_1", WHEN_START - timedelta(seconds=90), 2, "1", "too-early-line")
+    await add_transcript(pool, "u_1", WHEN_START - timedelta(seconds=30), 2, "2", "lead-line")
+    await add_transcript(pool, "u_1", WHEN_START + timedelta(seconds=1), 3, "1", "다음 주 목요일은 휴강입니다")
+    await add_transcript(pool, "u_1", WHEN_START + timedelta(seconds=30), 2, "1", "after-when-line")
+    await add_transcript(pool, "u_2", WHEN_START + timedelta(seconds=2), 2, "1", "other-user-line")
+    llm = ScriptedLLM([reply()])
+    # When the turn runs.
+    await asyncio.wait_for(turn(pool, llm, [])(await start_turn(pool, SLIM_AOM)), BOUND)
+    # Then the first message carries that user's lines from 60 s before `when` to its end, as data.
+    [user] = llm.requests[0]["messages"]
+    [block] = [text for text in texts(user) if text.startswith("Overheard transcript")]
+    lines = json.loads(block.split("```json\n", 1)[1].removesuffix("\n```"))
+    assert lines == ["[12:40:33 2] lead-line", "[12:41:04 1] 다음 주 목요일은 휴강입니다"]
+    assert "다음 주 목요일은 휴강입니다" not in llm.requests[0]["system"]
+
+
+async def test_aom_turn_runs_without_aom_tables(pool: asyncpg.Pool, no_aom, caplog: pytest.LogCaptureFixture) -> None:
+    # Given no `aom` schema at all.
+    llm = ScriptedLLM([reply()])
+    # When an AOM turn runs, it still reaches the model, without a transcript block.
+    with caplog.at_level(logging.WARNING, logger="harness.turn"):
+        outcome = await asyncio.wait_for(turn(pool, llm, [])(await start_turn(pool, SLIM_AOM)), BOUND)
+    assert outcome == "silent"
+    [user] = llm.requests[0]["messages"]
+    assert not any(text.startswith("Overheard transcript") for text in texts(user))
+    assert "AOM transcript unavailable for e_5521" in caplog.text
+
+
+async def test_chat_turn_reads_no_transcript(pool: asyncpg.Pool, aom_schema) -> None:
+    await add_transcript(pool, "u_1", NOW - timedelta(seconds=20), 2, "1", "chat-time-line")
+    llm = ScriptedLLM([reply()])
+    await asyncio.wait_for(turn(pool, llm, [])(await start_turn(pool, CHAT)), BOUND)
+    assert "chat-time-line" not in json.dumps(llm.requests[0], ensure_ascii=False)

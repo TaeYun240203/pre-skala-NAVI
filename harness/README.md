@@ -80,6 +80,7 @@ Service `harness`는 80번 포트를 받아 컨테이너의 8000번(`http`)으�
 
 - 하네스 계약은 MVP에서 MCP 호출에 인증이 없다고 했지만, 실제 계정 모듈은 MCP 요청마다 `X-Internal-Token`을 요구한다. 그래서 하네스는 `account-env`의 같은 토큰을 읽어 모든 백엔드 MCP 호출에 `X-User-Id`와 함께 붙인다. 토큰이 없거나 틀리면 백엔드 도구 호출은 `internal:` 오류로 끝나고 턴은 계속된다.
 - 유저 ID는 계정 모듈이 쓰는 `u_` 뒤에 숫자가 붙는 형식(`u_1` 같은)만 받는다. 형식이 맞지 않는 `X-User-Id`는 `400`이다.
+- AOM 트리거는 `context`에 `what`만, `prompt`·`current_state`·`reason`은 빈 값으로 올 수 있다(AOM이 지연을 줄이려고 판단 칸만 먼저 보낸다, Issue #2). 그래서 하네스는 AOM 트리거마다 그 유저의 `aom.transcripts`를 `when.start` 60초 전부터 `when.end`까지(최대 10분, 끝 쪽 6,000자) 읽어 첫 메시지에 "Overheard transcript" 데이터 블록으로 넣는다. `aom` 표가 없거나 읽지 못하면 경고만 남기고 블록 없이 턴을 돈다.
 - 트리거 입구를 공개 주소에서 막는 방법은 계정 모듈을 따라 `X-Amz-Cf-Id` 헤더 유무로 정했다. 상태 확인은 이 헤더로 막지 않고, 공용 인그레스에 경로를 열지 않는 것으로만 가린다.
 - 서비스 이름은 팀 관례(서비스 이름 = 모듈 이름)를 따라 `harness`, `account`, `chat`으로 잡았다. 채팅 서버가 다른 이름으로 배포되면 `CHAT_MCP_URL`을 바꿔야 한다.
 - 장기 기억은 mem0 테이블 대신 `harness` 스키마의 pgvector 테이블(`harness.memory`)에 저장하는데, mem0의 pgvector 저장소는 직접 `CREATE EXTENSION`을 실행하고 search_path의 첫 스키마에 테이블을 만들어 하네스 스키마 규칙과 맞지 않고, 임베딩 키가 없어 그 경로를 실제로 검증할 수도 없었기 때문이다.
