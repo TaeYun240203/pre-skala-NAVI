@@ -110,6 +110,10 @@ struct ChatView: View {
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    NaviAvatar(state: store.navi.state.rawValue)
+                        .frame(width: 72, height: 44)
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button(action: onMenu) { Label("메뉴", systemImage: "line.3.horizontal") }
                         .accessibilityIdentifier("chat.menu")
@@ -134,10 +138,7 @@ struct ChatView: View {
     @ViewBuilder private var history: some View {
         if store.timeline.messages.isEmpty {
             ContentUnavailableView {
-                VStack {
-                    CharacterBadge(placement: .hero)
-                    Text("아직 나눈 대화가 없어요")
-                }
+                Text("아직 나눈 대화가 없어요")
             } description: {
                 Text("궁금한 걸 물어보세요. 필요할 때는 mr.skala가 먼저 말을 걸어요.")
             }

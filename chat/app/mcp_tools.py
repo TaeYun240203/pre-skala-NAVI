@@ -9,10 +9,11 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app import messages, state
+from app import messages
+from app import state as app_state
 from app.auth import valid_user_id
 from app.messages import RuleError
-from app.realtime import deliver
+from app.realtime import NaviSnapshot, NaviState, deliver
 from app.timeutil import format_at
 
 logger = logging.getLogger(__name__)
@@ -63,10 +64,18 @@ MISSING_USER = ("missing_user", "요청에 u_1 꼴의 X-User-Id 헤더가 없다
 INTERNAL = ("internal", "채팅 서버에서 처리하지 못했다. 잠시 뒤 다시 부른다")
 
 
+@mcp.tool(description="채팅 상단 나비의 현재 동작을 바꾼다. 의미 있는 상태 전환에만 사용한다.")
+async def set_navi_state(ctx: Context, state: NaviState) -> Annotated[CallToolResult, NaviSnapshot]:
+    user_id = _user_id(ctx)
+    if user_id is None:
+        return _failure(*MISSING_USER)
+    return _success(await app_state.hub.set_navi(user_id, state))
+
+
 @mcp.tool(
     description=(
-        "유저의 채팅 화면에 mr.skala의 메시지 하나를 보낸다. 유저에게 보이는 것은 이 도구로 보낸 "
-        "글과 버튼뿐이므로, 유저에게 할 말은 모두 이 도구로 보낸다. 버튼은 가장 최근에 보낸 "
+        "유저의 채팅 화면에 mr.skala의 메시지 하나를 보낸다. 유저에게 보낼 본문과 버튼은 "
+        "이 도구로 전달한다. 버튼은 가장 최근에 보낸 "
         "mr.skala 메시지의 것만 눌린다. 새 메시지를 보내면 앞 메시지의 버튼은 더 이상 눌리지 않으니, "
         "유저에게 고르게 할 물음은 한 메시지에 모은다."
     )
@@ -111,7 +120,7 @@ async def send_chat(
         return _failure(*MISSING_USER)
     try:
         row, created = await messages.store_agent_message(
-            state.pool, user_id, text, buttons, kind, notify, dedupe_key, trigger_id
+            app_state.pool, user_id, text, buttons, kind, notify, dedupe_key, trigger_id
         )
         if created:
             await deliver(user_id, row)
@@ -164,7 +173,7 @@ async def read_chat(
         return _failure(*MISSING_USER)
     try:
         rows = await messages.search_messages(
-            state.pool, user_id, limit, before, query, kind, from_at, to_at
+            app_state.pool, user_id, limit, before, query, kind, from_at, to_at
         )
     except RuleError as err:
         return _failure(err.code, err.message)
@@ -178,7 +187,7 @@ async def read_chat(
 
 def _internal_token_ok(values: list[str]) -> bool:
     """설정된 내부 토큰과 똑같은 X-Internal-Token이 꼭 하나 있어야 통과한다. 설정이 없으면 모두 막는다."""
-    expected = state.settings.internal_token if state.settings is not None else None
+    expected = app_state.settings.internal_token if app_state.settings is not None else None
     if not expected or len(values) != 1:
         return False
     return hmac.compare_digest(expected.encode(), values[0].encode())

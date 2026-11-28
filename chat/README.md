@@ -1,6 +1,6 @@
 # chat — 채팅 서버
 
-iPhone 앱과 하네스(mr.skala) 사이의 채팅 메시지를 저장하고 실시간으로 전달하는 서버입니다. 앱은 HTTP와 웹소켓으로, 하네스는 MCP 도구 `send_chat`·`read_chat`으로 붙습니다. 유저가 글을 보내면 서버가 하네스에 트리거를 보냅니다.
+iPhone 앱과 하네스(mr.skala) 사이의 채팅 메시지를 저장하고 실시간으로 전달하는 서버입니다. 앱은 HTTP와 웹소켓으로 연결합니다. 하네스는 MCP의 `send_chat`·`read_chat`으로 메시지를 주고받고 `set_navi_state`로 채팅 상단 나비의 상태를 바꿉니다. 유저가 글을 보내면 서버가 하네스에 트리거를 보냅니다.
 
 ## 로컬에서 띄우기
 
@@ -106,6 +106,7 @@ INTERNAL_TOKEN=local uv run python tools/say.py u_1 "내일 아침 알람을 끌
 | 쓰는 스키마 | `chat` (없으면 서버가 만들고, 미리 만들어 두면 그대로 씁니다) |
 | 읽는 다른 스키마 | 없음 |
 | 웹소켓 | `/chat/v1/stream`. 서버가 20초마다 ping을 보냅니다 |
+| 나비 상태 | `GET /chat/v1/navi-state`는 현재 유저의 `state`와 `revision`을 반환합니다. 웹소켓 연결 시 `ready.navi_state`, 변경 시 `type=navi_state` 프레임으로 같은 값을 보냅니다. |
 | Pod 수 | 1 고정. 연결 목록이 메모리에 있어 늘리면 메시지가 일부 연결에만 갑니다 |
 | 원본까지 넘겨야 하는 헤더 | `Authorization`, `X-App-Token`, `Sec-WebSocket-Key`, `Sec-WebSocket-Version`. `BACKEND_URL`을 끈 로컬에서만 `X-User-Id`도 |
 | 밖에서 부르는 쪽 | iPhone 앱, macOS 앱 |

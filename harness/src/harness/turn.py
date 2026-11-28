@@ -53,6 +53,8 @@ logger = logging.getLogger(__name__)
 
 CHAT_SERVER = "chat"
 SEND_CHAT = "send_chat"
+SET_NAVI_STATE = "set_navi_state"
+BUSY_STATES = {"thinking", "weighing", "working", "waiting", "listening"}
 SEND_BUTTON = "보내기"
 SEND_CHAT_VISIBLE = frozenset({"text", "buttons", "kind", "notify"})
 SUMMARY_CHARS = 200
@@ -62,7 +64,7 @@ AOM_TRANSCRIPT_LEAD = timedelta(seconds=60)
 SYSTEM = """You are mr.skala, a personal assistant who talks with one user through a chat app.
 
 Rules:
-- The user sees only messages you send with the send_chat tool. Plain text in your reply is never shown.
+- Send all visible chat text with the send_chat tool. Plain text in your reply is never shown.
 - Ending the turn without calling send_chat is a valid choice when there is nothing worth saying.
 - When the user's chat message is a question (ends with "?" or a Korean interrogative ending such as -까, -나요, -니, -어?), you must answer it with send_chat in this turn, putting the answer first. Never end such a turn silently.
 - When an AOM trigger (its context, memo or overheard transcript) shows a question asked to or by the user in the conversation, such as someone asking the user's schedule tomorrow, or the user asking themselves aloud in a monologue (e.g. "내일 몇 시였더라", "그거 어디 뒀지?"), find the answer with your tools and send it to the user right away with send_chat: answer first, short enough to glance at mid-conversation. Do not end such a turn silently unless the recent proactive messages already gave the same answer.
@@ -75,6 +77,8 @@ Rules:
 - Vault placeholders ({{vault:...}}) are resolved only by the vault tools; never put them into arguments of any other tool.
 - Times use +09:00. Resolve relative dates against the current time you are given.
 - Before a proactive message, check the recent proactive messages and do not say the same thing twice.
+- The butterfly above chat expresses your current state. When set_navi_state is offered, use it only at meaningful transitions: weighing while comparing real choices, waiting while awaiting an external response, needs_input when you ask the user for a decision, success once after an actual accomplishment, error when a failure remains unresolved. Use listening only when actually listening. Idle is rest.
+- For a user chat the harness starts thinking, shows working on external tools, and clears transient states at turn end. Avoid repeating an unchanged state or spending a model step just on decoration. Place a state call and the relevant tool or send_chat in the same batch, in that order. A state never replaces a reply. For background triggers, express a state only when actually surfacing something to the user.
 - When you are done, reply without tool calls.
 - For Google Calendar and Gmail use the calendar_* and gmail_* tools. Never open calendar.google.com or mail.google.com with computer or browse tools.
 - If a calendar or gmail tool answers reconnect_required, tell the user to turn that service off and on again in the app's integrations screen. Do not fall back to computer or browse tools.
@@ -186,6 +190,8 @@ class TurnBudget:
 
 @dataclasses.dataclass
 class TurnState:
+    navi_state: str | None = None
+    awaiting_input: bool = False
     sends: int = 0
     writes: int = 0
     draft_ids: list[str] = dataclasses.field(default_factory=list)
@@ -214,6 +220,7 @@ def wrap_send_chat(spec: ToolSpec, pool: asyncpg.Pool, state: TurnState, default
                 state.delivery_error = result.text
             return result
         state.delivered = True
+        state.awaiting_input = bool(call.get("buttons"))
         if isinstance(result.data, dict) and "id" in result.data and SEND_BUTTON in (call.get("buttons") or []):
             async with pool.acquire() as connection:
                 await store.add_draft_offers(connection, ctx.user_id, result.data["id"], state.draft_ids)
@@ -311,6 +318,19 @@ def make_run_turn(
             task.cancel()
             budget.deadline += time.monotonic() - started
 
+    async def present(ctx: TurnContext, tools: ToolRegistry, state: TurnState, value: str) -> None:
+        spec = tools.get(SET_NAVI_STATE)
+        if spec is None or state.navi_state == value:
+            return
+        # A slow or unavailable cosmetic channel must not hold up the user's reply.
+        try:
+            with anyio.move_on_after(1):
+                result = await spec.handler(ctx, {"state": value})
+                if not result.is_error:
+                    state.navi_state = value
+        except Exception:
+            logger.warning("Navi state update failed for %s", ctx.run_id, exc_info=True)
+
     async def loop(ctx: TurnContext, turn_tools: ToolRegistry, state: TurnState, budget: TurnBudget) -> Outcome:
         messages = [await before_deadline(budget, lambda: first_message(pool, ctx, clock()))]
         tools = turn_tools.model_tools()
@@ -324,10 +344,14 @@ def make_run_turn(
             for call in reply.tool_calls:
                 started = time.monotonic()
                 spec = turn_tools.get(call.name)
+                if state.navi_state == "thinking" and spec is not None and spec.server not in (None, CHAT_SERVER):
+                    await present(ctx, turn_tools, state, "working")
                 if spec is not None and spec.server is not None:
                     result = await remote_call(ctx, turn_tools, call, budget)
                 else:
                     result = await before_deadline(budget, lambda: turn_tools.dispatch(ctx, call.name, call.args))
+                if call.name == SET_NAVI_STATE and not result.is_error:
+                    state.navi_state = call.args["state"]
                 state.tool_calls.append({
                     "name": call.name, "args": call.args, "ok": not result.is_error,
                     "summary": result_text(result)[:SUMMARY_CHARS], "ms": round((time.monotonic() - started) * 1000),
@@ -351,7 +375,25 @@ def make_run_turn(
         for spec in turn_tools.specs.values():
             if spec.server == "backend" and spec.name in WRITE_TOOLS:
                 turn_tools.replace(wrap_backend_write(spec, pool, state))
-        return await loop(ctx, turn_tools, state, budget)
+        foreground = isinstance(anchor_body(ctx), ChatTrigger)
+        if foreground:
+            await present(ctx, turn_tools, state, "thinking")
+        try:
+            outcome = await loop(ctx, turn_tools, state, budget)
+        except asyncio.CancelledError:
+            if state.navi_state in BUSY_STATES:
+                with anyio.CancelScope(shield=True):
+                    await present(ctx, turn_tools, state, "idle")
+            raise
+        except Exception:
+            if foreground or state.navi_state is not None:
+                await present(ctx, turn_tools, state, "error")
+            raise
+        if state.delivery_error and not state.delivered:
+            await present(ctx, turn_tools, state, "error")
+        elif state.navi_state in BUSY_STATES:
+            await present(ctx, turn_tools, state, "needs_input" if state.awaiting_input else "idle")
+        return outcome
 
     async def run_turn(ctx: TurnContext) -> Outcome:
         state = TurnState()

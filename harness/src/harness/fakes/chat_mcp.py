@@ -19,7 +19,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from harness.fakes.chat_models import Message, ReadChat, SendChat, UserMessage
+from harness.fakes.chat_models import Message, ReadChat, SendChat, SetNaviState, UserMessage
 from harness.fakes.mcp_results import failure, success
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,9 @@ def create_app(clock: Callable[[], datetime] = now) -> Starlette:
     messages: dict[str, list[Message]] = {}
     dedupe: dict[tuple[str, str], Message] = {}
     pressed: set[tuple[str, int]] = set()
+    navi_states: dict[str, dict] = {}
     tools = [
+        Tool(name="set_navi_state", description="Express the current Navi state.", input_schema=SetNaviState.model_json_schema()),
         Tool(name="send_chat", description="Send one chat message.", input_schema=SendChat.model_json_schema()),
         Tool(name="read_chat", description="Read chat history.", input_schema=ReadChat.model_json_schema()),
     ]
@@ -73,13 +75,19 @@ def create_app(clock: Callable[[], datetime] = now) -> Starlette:
         ]})
 
     async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
-        if params.name not in {"send_chat", "read_chat"}:
+        if params.name not in {"send_chat", "read_chat", "set_navi_state"}:
             raise MCPError(INVALID_PARAMS, f"Unknown tool: {params.name}")
         user_id = ctx.request.headers.get("X-User-Id", "").strip() if ctx.request else ""
         if not user_id:
             return failure("missing_user", "X-User-Id is required.")
         try:
             encoded = json.dumps(params.arguments or {})
+            if params.name == "set_navi_state":
+                value = SetNaviState.model_validate_json(encoded).state
+                last = navi_states.get(user_id, {"state": "idle", "revision": 0})
+                if last["state"] != value:
+                    last = navi_states[user_id] = {"state": value, "revision": last["revision"] + 1}
+                return success(last)
             if params.name == "send_chat":
                 return send(user_id, SendChat.model_validate_json(encoded))
             return read(user_id, ReadChat.model_validate_json(encoded))
@@ -96,6 +104,9 @@ def create_app(clock: Callable[[], datetime] = now) -> Starlette:
         except Exception:
             logger.exception("Fake chat tool execution failed")
             return failure("internal", "Chat storage failed.")
+
+    async def get_navi(request: Request) -> JSONResponse:
+        return JSONResponse(navi_states.get(request.query_params.get("user_id", ""), {"state": "idle", "revision": 0}))
 
     async def get_messages(request: Request) -> JSONResponse:
         user_id = request.query_params.get("user_id", "")
@@ -127,6 +138,7 @@ def create_app(clock: Callable[[], datetime] = now) -> Starlette:
     return server.streamable_http_app(
         streamable_http_path="/chat/mcp", stateless_http=True, json_response=True,
         custom_starlette_routes=[
+            Route("/_test/navi-state", get_navi),
             Route("/_test/messages", get_messages),
             Route("/_test/user_message", user_message, methods=["POST"]),
         ],
