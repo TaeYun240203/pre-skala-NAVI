@@ -1,6 +1,5 @@
 import re
 from datetime import datetime, timedelta
-from time import sleep
 
 import pytest
 from conftest import FakeConn, assert_rejected, mcp_call, ticket, wait_sent
@@ -79,9 +78,8 @@ def test_v5_screen_rejects_invalid_tickets(client, workspace, monkeypatch):
     terminal_ticket = issued(client, "terminal")
     assert_handshake_rejected(client, SCREEN_PATH, terminal_ticket)
     assert_handshake_rejected(client, TERMINAL_PATH, terminal_ticket)
-    monkeypatch.setattr(viewer, "TICKET_SECONDS", 0.02)
+    monkeypatch.setattr(viewer, "TICKET_SECONDS", 0)
     expired = issued(client, "screen")
-    sleep(0.03)
     assert_handshake_rejected(client, SCREEN_PATH, expired)
     assert not workspace.sent
 

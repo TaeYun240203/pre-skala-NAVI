@@ -201,19 +201,19 @@ async def test_r8_drop_all(phase):
 
 async def test_r9_workspace_runs_as_skala_in_order(monkeypatch):
     calls = []
+    finished = []
     actual_shell = runner.run_shell
 
     async def run_shell(command, timeout_s, as_user):
-        calls.append((command, as_user, results.qsize()))
-        return await actual_shell(command, timeout_s, None)
+        calls.append((command, as_user, len(finished)))
+        result = await actual_shell(command, timeout_s, None)
+        finished.append(command)
+        return result
 
     monkeypatch.setattr(runner, "run_shell", run_shell)
     async with _running("workspace") as (worker, results):
         worker.submit(_request(command="echo 첫째"))
         worker.submit(_request("c_2", command="echo 둘째"))
-        async with asyncio.timeout(2):
-            while results.qsize() != 2:
-                await asyncio.sleep(0.01)
-        assert calls == [("echo 첫째", "skala", 0), ("echo 둘째", "skala", 1)]
         assert (await _next(results))["id"] == "c_1"
         assert (await _next(results))["id"] == "c_2"
+        assert calls == [("echo 첫째", "skala", 0), ("echo 둘째", "skala", 1)]

@@ -1,7 +1,9 @@
 import asyncio
 import os
+import select
 import shlex
 import signal
+import sys
 from contextlib import suppress
 from time import monotonic
 
@@ -25,21 +27,55 @@ async def test_s2_stderr_and_nonzero_exit():
     assert result["stderr"] == "오류\n"
 
 
-async def _group_gone(pid):
-    async with asyncio.timeout(2):
-        with pytest.raises(ProcessLookupError):
-            while True:
-                os.killpg(pid, 0)
-                await asyncio.sleep(0.02)
+def _exit_source(pid):
+    if sys.platform == "linux":
+        fd = os.pidfd_open(pid)
+        return fd, lambda: os.close(fd)
+    queue = select.kqueue()
+    try:
+        queue.control([select.kevent(
+            pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD | select.KQ_EV_ONESHOT, select.KQ_NOTE_EXIT,
+        )], 0)
+    except BaseException:
+        queue.close()
+        raise
+    return queue.fileno(), queue.close
+
+
+async def _exited(pid, timeout_s=4):
+    try:
+        source, close = _exit_source(pid)
+    except ProcessLookupError:
+        return
+    loop = asyncio.get_running_loop()
+    ready = loop.create_future()
+    loop.add_reader(source, lambda: ready.done() or ready.set_result(None))
+    try:
+        await asyncio.wait_for(ready, timeout_s)
+    finally:
+        loop.remove_reader(source)
+        close()
+
+
+async def _read_fifo(path, timeout_s=2):
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(path.read_text), timeout_s)
+    except TimeoutError:
+        os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+        raise
 
 
 async def test_s3_timeout_kills_group(tmp_path):
-    path = tmp_path / "pid"
-    command = f'echo $$ > {shlex.quote(str(path))}; trap "wait; exit" TERM; sleep 30 & wait'
+    path, child = tmp_path / "pid", tmp_path / "child"
+    command = (
+        f'echo $$ > {shlex.quote(str(path))}; trap "wait; exit" TERM; '
+        f"sleep 30 & echo $! > {shlex.quote(str(child))}; wait"
+    )
     result = await asyncio.wait_for(run_shell(command, 1, None), 4)
     assert result["timed_out"]
     assert result["exit_code"] is None
-    await _group_gone(int(path.read_text()))
+    for pid_file in (path, child):
+        await _exited(int(pid_file.read_text()))
 
 
 async def test_s4_truncation():
@@ -89,13 +125,12 @@ async def test_s9_signal_exit():
 
 async def test_s10_cancellation_kills_group(tmp_path):
     path = tmp_path / "pid"
+    os.mkfifo(path)
     task = asyncio.create_task(run_shell(f"echo $$ > {shlex.quote(str(path))}; exec sleep 30", 30, None))
     try:
-        async with asyncio.timeout(2):
-            while not path.exists() or not path.stat().st_size:
-                await asyncio.sleep(0.01)
+        pid = int(await _read_fifo(path))
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-    await _group_gone(int(path.read_text()))
+    await _exited(pid)

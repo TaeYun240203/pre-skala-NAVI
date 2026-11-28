@@ -23,9 +23,7 @@ async def call(hub, deadline=2):
 
 
 async def started(conn):
-    async with asyncio.timeout(1):
-        while not conn.sent:
-            await asyncio.sleep(0)
+    await asyncio.wait_for(conn.sent_once.wait(), 1)
 
 
 async def test_h1_result_and_command_ids(relay):
@@ -67,9 +65,10 @@ async def test_h4_disconnect_finishes_pending_call(relay):
 async def test_h5_runs_are_serial(relay):
     hub, conn = relay
     first = asyncio.create_task(call(hub))
-    second = asyncio.create_task(call(hub))
     await started(conn)
-    await asyncio.sleep(0.1)
+    second = asyncio.create_task(call(hub))
+    await asyncio.sleep(0)
+    assert conn.lock.locked() and not second.done()
     assert [message["id"] for message in conn.sent] == ["c_1"]
     conn.answers["shell"] = OK
     hub.deliver(conn, conn.result("c_1", OK))

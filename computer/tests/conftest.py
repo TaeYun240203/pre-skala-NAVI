@@ -1,5 +1,6 @@
+import asyncio
+import threading
 from contextlib import contextmanager
-from time import monotonic, sleep
 
 import httpx
 import pytest
@@ -69,11 +70,16 @@ class FakeConn(Conn):
         self.sent = []
         self.answers = {}
         self.send_error = None
+        self.changed = threading.Condition()
+        self.sent_once = asyncio.Event()
 
     async def record(self, message):
         if self.send_error is not None:
             raise self.send_error
-        self.sent.append(message)
+        with self.changed:
+            self.sent.append(message)
+            self.changed.notify_all()
+        self.sent_once.set()
         if message["type"] == "run" and message["tool"] in self.answers:
             self.hub.deliver(self, self.result(message["id"], self.answers[message["tool"]]))
 
@@ -125,10 +131,11 @@ def ticket(client, purpose, headers=None):
 
 
 def wait_sent(conn, message_type):
-    deadline = monotonic() + 2
-    while monotonic() < deadline:
-        for message in conn.sent:
-            if message["type"] == message_type:
-                return message
-        sleep(0.01)
-    pytest.fail(f"기다리던 {message_type} 프레임을 받지 못했습니다.")
+    def found():
+        return next((message for message in conn.sent if message["type"] == message_type), None)
+
+    with conn.changed:
+        message = conn.changed.wait_for(found, timeout=2)
+    if message is None:
+        pytest.fail(f"기다리던 {message_type} 프레임을 받지 못했습니다.")
+    return message
