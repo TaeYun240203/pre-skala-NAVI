@@ -16,8 +16,9 @@ def token(monkeypatch):
 
 
 def change(**over):
+    call = over.pop("call", False)  # 부를지는 verdict에서 나온다
     out = {k: "" for k in detect.SCHEMA["properties"]}
-    out.update(call=False, kind="none", category="other", evidence=[])
+    out.update(verdict="user_schedule" if call else "nothing_new", kind="none", category="other", evidence=[])
     out.update(over)
     return out
 
@@ -70,7 +71,7 @@ def test_inject_returns_changes(monkeypatch, query, harness):
     assert out["failures"] == 0
     assert c["called"] is True and c["event_id"].startswith("e_")
     assert set(c["stage_ms"]) == {"stt", "detect", "gate", "save", "trigger", "fill"}
-    assert (c["who"], c["reason"], c["prompt"]) == ("채운 사람", "채운 까닭", "") and "input" not in c
+    assert (c["who"], c["reason"], c["prompt"]) == ("채운 사람", detect.VERDICTS["user_schedule"], "") and "input" not in c
     [req] = harness.requests  # 저장 뒤 한 번 보낸다 (A-2 3.1)
     sent = json.loads(req.content)
     assert req.headers["X-User-Id"] == "u_1" and sent["event_id"] == c["event_id"]
@@ -79,7 +80,7 @@ def test_inject_returns_changes(monkeypatch, query, harness):
     assert (c["trigger_status"], c["trigger_id"]) == ("sent", "t_1")
     assert query("select trigger_status, trigger_id, stage_ms ? 'trigger', context->>'who', current_state, reason"
                  " from aom.events where event_id = %s",
-                 c["event_id"]) == [("sent", "t_1", True, "채운 사람", "채운 상태", "채운 까닭")]
+                 c["event_id"]) == [("sent", "t_1", True, "채운 사람", "채운 상태", detect.VERDICTS["user_schedule"])]
     [(sid, device, reason, dur)] = query(
         "select session_id, device_id, end_reason, ended_at - started_at from aom.sessions where user_id = 'u_1'")
     assert (device, reason, dur.total_seconds()) == ("inject", "stop", 7)
@@ -106,7 +107,7 @@ def test_inject_not_called_no_trigger(monkeypatch, query, harness, filled):
     c = post(monkeypatch, change(**CALL | {"call": False}))
     assert harness.requests == [] and len(filled) == 1  # 보내지는 않지만 참은 까닭과 나머지 칸은 채운다
     assert query("select trigger_status, trigger_id, stage_ms ? 'save', stage_ms ? 'trigger', reason from aom.events"
-                 " where event_id = %s", c["event_id"]) == [(None, None, True, False, "채운 까닭")]
+                 " where event_id = %s", c["event_id"]) == [(None, None, True, False, detect.VERDICTS["nothing_new"])]
 
 
 def test_inject_save_fails_no_trigger(monkeypatch, db_url, harness):

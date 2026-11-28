@@ -34,7 +34,7 @@ def query(db_url):
     return run
 
 
-FILLED = {"reason": "채운 까닭", "who": "채운 사람", "where": "", "how": "", "why": "", "detail": "",
+FILLED = {"who": "채운 사람", "where": "", "how": "", "why": "", "detail": "",
           "current_state": "채운 상태"}
 
 
