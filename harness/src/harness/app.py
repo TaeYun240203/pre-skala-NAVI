@@ -55,7 +55,9 @@ def mcp_servers(settings: Settings) -> list[McpServer]:
         servers.append(backend_server(settings.backend_mcp_url, settings.internal_token))
     try:
         from harness.optional_servers import optional_servers
-    except ImportError:
+    except ModuleNotFoundError as error:
+        if error.name != "harness.optional_servers":
+            raise
         return servers
     return servers + optional_servers(settings)
 

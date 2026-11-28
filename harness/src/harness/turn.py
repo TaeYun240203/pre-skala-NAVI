@@ -1,7 +1,9 @@
 """One mr.skala turn: prompt, stored model steps, tool loop and `send_chat` rules.
 
 `make_run_turn(...)` returns `async run_turn(ctx: TurnContext) -> "replied" | "silent"`.
-Step or time limits raise `TurnLimitError`; a transport-level `send_chat` failure
+Step or time limits raise `TurnLimitError`. The time limit (`HARNESS_TURN_TIMEOUT_S`) budgets
+model steps and in-process work; waiting inside remote tool calls (MCP server tools) is not
+counted, each such call being bounded by its own limit. A transport-level `send_chat` failure
 (`internal:`) with no message delivered in the turn raises `ChatDeliveryError` once the
 sessions are closed; any other exception (e.g. `McpUnavailable`
 when the chat server cannot be listed) also propagates. The caller (the queue) records
@@ -135,6 +137,13 @@ async def first_message(pool: asyncpg.Pool, ctx: TurnContext, now: datetime) -> 
 
 
 @dataclasses.dataclass
+class TurnBudget:
+    """HARNESS_TURN_TIMEOUT_S as a monotonic deadline, moved later by the time spent in remote calls."""
+
+    deadline: float
+
+
+@dataclasses.dataclass
 class TurnState:
     sends: int = 0
     delivered: bool = False
@@ -189,36 +198,38 @@ def make_run_turn(
             await store.put_step(connection, ctx.user_id, ctx.run_id, step, dataclasses.asdict(reply))
         return reply
 
-    def time_left(deadline: float) -> float:
-        left = deadline - time.monotonic()
+    def time_left(budget: TurnBudget) -> float:
+        left = budget.deadline - time.monotonic()
         if left <= 0:
             raise TurnLimitError(f"turn reached HARNESS_TURN_TIMEOUT_S={settings.turn_timeout_s:g}")
         return left
 
-    async def before_deadline(deadline: float, run: Callable[[], Awaitable[Any]]) -> Any:
-        with anyio.move_on_after(time_left(deadline)):
+    async def before_deadline(budget: TurnBudget, run: Callable[[], Awaitable[Any]]) -> Any:
+        with anyio.move_on_after(time_left(budget)):
             return await run()
         raise TurnLimitError(f"turn reached HARNESS_TURN_TIMEOUT_S={settings.turn_timeout_s:g}")
 
-    async def remote_call(ctx: TurnContext, turn_tools: ToolRegistry, call: ToolCall, deadline: float) -> ToolResult:
-        """A started remote call runs to its own limit (McpSession), even past the turn deadline."""
+    async def remote_call(ctx: TurnContext, turn_tools: ToolRegistry, call: ToolCall, budget: TurnBudget) -> ToolResult:
+        """A started remote call runs to its own limit (McpSession); its time is not charged to the turn."""
+        started = time.monotonic()
         task = asyncio.ensure_future(turn_tools.dispatch(ctx, call.name, call.args))
         try:
-            done, _ = await asyncio.wait({task}, timeout=time_left(deadline))
+            done, _ = await asyncio.wait({task}, timeout=time_left(budget))
             if not done:
                 logger.warning(
-                    "Run %s passed its turn deadline while %s runs; the call keeps its own limit",
+                    "Run %s: %s outlasts the turn budget; the call keeps its own limit and its time is not counted",
                     ctx.run_id, call.name, extra={"turn_deadline_passed": call.name},
                 )
             return await task
         finally:
             task.cancel()
+            budget.deadline += time.monotonic() - started
 
-    async def loop(ctx: TurnContext, turn_tools: ToolRegistry, state: TurnState, deadline: float) -> Outcome:
-        messages = [await before_deadline(deadline, lambda: first_message(pool, ctx, clock()))]
+    async def loop(ctx: TurnContext, turn_tools: ToolRegistry, state: TurnState, budget: TurnBudget) -> Outcome:
+        messages = [await before_deadline(budget, lambda: first_message(pool, ctx, clock()))]
         tools = turn_tools.model_tools()
         for step in range(1, settings.max_steps + 1):
-            reply = await before_deadline(deadline, lambda: step_reply(ctx, step, messages, tools))
+            reply = await before_deadline(budget, lambda: step_reply(ctx, step, messages, tools))
             state.tokens_in += reply.tokens_in
             state.tokens_out += reply.tokens_out
             messages.append(assistant_message(reply))
@@ -228,9 +239,9 @@ def make_run_turn(
                 started = time.monotonic()
                 spec = turn_tools.get(call.name)
                 if spec is not None and spec.server is not None:
-                    result = await remote_call(ctx, turn_tools, call, deadline)
+                    result = await remote_call(ctx, turn_tools, call, budget)
                 else:
-                    result = await before_deadline(deadline, lambda: turn_tools.dispatch(ctx, call.name, call.args))
+                    result = await before_deadline(budget, lambda: turn_tools.dispatch(ctx, call.name, call.args))
                 state.tool_calls.append({
                     "name": call.name, "args": call.args, "ok": not result.is_error,
                     "summary": result_text(result)[:SUMMARY_CHARS], "ms": round((time.monotonic() - started) * 1000),
@@ -238,7 +249,7 @@ def make_run_turn(
                 messages.append(tool_message(call, result))
         raise TurnLimitError(f"turn reached HARNESS_MAX_STEPS={settings.max_steps}")
 
-    async def open_and_loop(ctx: TurnContext, sessions: AsyncExitStack, state: TurnState, deadline: float) -> Outcome:
+    async def open_and_loop(ctx: TurnContext, sessions: AsyncExitStack, state: TurnState, budget: TurnBudget) -> Outcome:
         turn_tools = registry.copy()
         for server in servers:
             session = await sessions.enter_async_context(server.session(ctx.user_id))
@@ -251,18 +262,18 @@ def make_run_turn(
         if (spec := turn_tools.get(SEND_CHAT)) is not None:
             default_kind = "reply" if isinstance(anchor_body(ctx), ChatTrigger) else "proactive"
             turn_tools.replace(wrap_send_chat(spec, pool, state, default_kind))
-        return await loop(ctx, turn_tools, state, deadline)
+        return await loop(ctx, turn_tools, state, budget)
 
     async def run_turn(ctx: TurnContext) -> Outcome:
         state = TurnState()
-        deadline = time.monotonic() + settings.turn_timeout_s
+        budget = TurnBudget(time.monotonic() + settings.turn_timeout_s)
         failure: Exception | None = None
         try:
             async with AsyncExitStack() as sessions:
                 # The MCP client's task group would wrap anything raised inside its session in an
                 # ExceptionGroup; keep the original and raise it once the sessions are closed.
                 try:
-                    outcome = await open_and_loop(ctx, sessions, state, deadline)
+                    outcome = await open_and_loop(ctx, sessions, state, budget)
                 except Exception as error:
                     failure = error
             if failure is not None:

@@ -1,10 +1,14 @@
 import asyncio
 import base64
 import dataclasses
+import importlib.abc
+import importlib.util
 import json
 import logging
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+import os
+import sys
+from collections.abc import AsyncIterator, Iterator
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from datetime import datetime
 
 import asyncpg
@@ -14,7 +18,7 @@ import pytest
 from harness import store
 from harness.adapters.llm import LLMReply, ToolCall
 from harness.adapters.mcp import McpServer, ToolResult
-from harness.app import mcp_servers
+from harness.app import create_app, mcp_servers
 from harness.config import Settings
 from harness.domain import KST, TRIGGER_BODY, TurnContext, source_key
 from harness.fakes import chat_mcp, computer_mcp, vault_mcp
@@ -25,6 +29,7 @@ from harness.tools import ToolRegistry, ToolSpec
 from harness.turn import TurnLimitError, make_run_turn
 
 BOUND = 10
+DATABASE_URL = os.environ.get("HARNESS_TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5434/harness_test")
 NOW = datetime(2026, 11, 28, 12, 41, 30, tzinfo=KST)
 SETTINGS = Settings(database_url="unused", llm_provider="scripted", chat_mcp_url=None, backend_mcp_url=None)
 COMPUTER_TOOLS = {"computer_status", "computer_shell", "computer_screenshot", "computer_input"}
@@ -232,41 +237,186 @@ async def test_browse_uses_long_timeout(pool: asyncpg.Pool) -> None:
     assert not sites.is_error and json.loads(sites.text)["items"][0]["label"] == "Portal of u_1"
 
 
-async def test_remote_call_outlasts_turn_deadline(pool: asyncpg.Pool) -> None:
-    # Given a 0.2 s turn, a 2 s computer call limit and a shell command that waits for release.
-    entered, release = asyncio.Event(), asyncio.Event()
+class HeldShell:
+    """Shell runner that answers only after `release`; `entered` gets one item per call."""
 
-    async def held(user_id: str, args: dict) -> str:
-        entered.set()
-        await release.wait()
+    def __init__(self) -> None:
+        self.entered: asyncio.Queue[str] = asyncio.Queue()
+        self.release = asyncio.Event()
+
+    async def __call__(self, user_id: str, args: dict) -> str:
+        self.entered.put_nowait(args["command"])
+        await self.release.wait()
         return "finished-after-deadline\n"
 
-    deadline_passed = asyncio.Event()
+
+@contextmanager
+def deadline_signal(tool: str = "computer_shell") -> Iterator[asyncio.Event]:
+    """Set once the turn logs that a running `tool` call has outlasted the turn budget."""
+    passed = asyncio.Event()
 
     class Signal(logging.Handler):
         def emit(self, record: logging.LogRecord) -> None:
-            if getattr(record, "turn_deadline_passed", None) == "computer_shell":
-                deadline_passed.set()
-    signal = Signal()
-    logging.getLogger("harness.turn").addHandler(signal)
-    ctx = await start_turn(pool)
-    llm = ScriptedLLM([reply(call("computer_shell", "a", target="workspace", command="long-job")), reply()])
+            if getattr(record, "turn_deadline_passed", None) == tool:
+                passed.set()
+    handler, turn_logger = Signal(), logging.getLogger("harness.turn")
+    turn_logger.addHandler(handler)
     try:
-        async with stack(computer_options={"shell": held}) as running:
-            servers = [dataclasses.replace(s, call_timeout_s=2.0) if isinstance(s, OptionalServer) and s.name == "computer" else s for s in running.servers()]
-            task = asyncio.create_task(turn(pool, llm, servers, turn_timeout_s=0.2)(ctx))
-            await asyncio.wait_for(entered.wait(), BOUND)
-            # When the turn deadline passes while the call runs, and only then the command finishes.
-            await asyncio.wait_for(deadline_passed.wait(), BOUND)
-            release.set()
-            with pytest.raises(TurnLimitError, match="HARNESS_TURN_TIMEOUT_S"):
-                await asyncio.wait_for(task, BOUND)
+        yield passed
     finally:
-        logging.getLogger("harness.turn").removeHandler(signal)
-    # Then the call completed with its result logged, and the deadline stopped the turn after it.
+        turn_logger.removeHandler(handler)
+
+
+def long_call_servers(running: Stack, call_timeout_s: float) -> list[McpServer]:
+    """Chat and computer only (less listing inside the tiny turn budget), computer limit replaced."""
+    return [
+        dataclasses.replace(s, call_timeout_s=call_timeout_s) if isinstance(s, OptionalServer) else s
+        for s in running.servers() if s.name != "vault"
+    ]
+
+
+SHELL = call("computer_shell", "a", target="workspace", command="long-job")
+
+
+async def test_turn_continues_after_long_remote_call(pool: asyncpg.Pool) -> None:
+    # Given a 0.2 s turn, a 5 s computer call limit and a shell command that waits for release.
+    shell = HeldShell()
+    ctx = await start_turn(pool)
+    llm = ScriptedLLM([reply(SHELL), reply(call("send_chat", "m", text="작업 끝났어요")), reply()])
+    with deadline_signal() as deadline_passed:
+        async with stack(computer_options={"shell": shell}) as running:
+            task = asyncio.create_task(turn(pool, llm, long_call_servers(running, 5.0), turn_timeout_s=0.2)(ctx))
+            await asyncio.wait_for(shell.entered.get(), BOUND)
+            # When the call outlasts the whole turn budget, and only then the command finishes.
+            await asyncio.wait_for(deadline_passed.wait(), BOUND)
+            shell.release.set()
+            outcome = await asyncio.wait_for(task, BOUND)
+            messages = await chat_messages(running.chat_base)
+    # Then the model got the result, its following send_chat was delivered and the turn replied.
+    [shell_result] = [m for m in llm.requests[1]["messages"] if m["role"] == "tool"]
+    assert not shell_result["is_error"] and json.loads(text_of(shell_result))["stdout"] == "finished-after-deadline\n"
+    assert outcome == "replied" and [m["text"] for m in messages] == ["작업 끝났어요"]
+    assert [(c["name"], c["ok"]) for c in await logged_calls(pool, ctx)] == [("computer_shell", True), ("send_chat", True)]
+    assert len(llm.requests) == 3
+
+
+async def test_model_time_still_counts_against_deadline(pool: asyncpg.Pool) -> None:
+    # Given a long remote call that outlasts the budget, then a model step that never answers.
+    shell, asked, cancelled = HeldShell(), asyncio.Event(), asyncio.Event()
+
+    class SlowSecondStepLLM:
+        def __init__(self) -> None:
+            self.requests = 0
+
+        async def complete(self, system: str, messages: list, tools: list) -> LLMReply:
+            self.requests += 1
+            if self.requests == 1:
+                return reply(SHELL)
+            asked.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            raise AssertionError("unreachable")
+    llm = SlowSecondStepLLM()
+    ctx = await start_turn(pool)
+    with deadline_signal() as deadline_passed:
+        async with stack(computer_options={"shell": shell}) as running:
+            task = asyncio.create_task(turn(pool, llm, long_call_servers(running, 5.0), turn_timeout_s=0.2)(ctx))
+            await asyncio.wait_for(deadline_passed.wait(), BOUND)
+            shell.release.set()
+            # When the model step runs past the remaining budget.
+            with pytest.raises(TurnLimitError, match="HARNESS_TURN_TIMEOUT_S") as raised:
+                await asyncio.wait_for(task, BOUND)
+    # Then the model step was asked and cancelled by the turn budget, after the call was logged.
+    assert type(raised.value) is TurnLimitError and asked.is_set() and cancelled.is_set()
     [logged] = await logged_calls(pool, ctx)
     assert (logged["name"], logged["ok"]) == ("computer_shell", True) and "finished-after-deadline" in logged["summary"]
-    assert len(llm.requests) == 1
+    assert llm.requests == 2
+
+
+async def test_hung_remote_call_ends_at_its_own_limit(pool: asyncpg.Pool) -> None:
+    # Given a shell command that never returns, a 0.3 s call limit and a 0.2 s turn.
+    shell = HeldShell()
+    ctx = await start_turn(pool)
+    llm = ScriptedLLM([reply(SHELL), reply()])
+    async with stack(computer_options={"shell": shell}) as running:
+        try:
+            outcome = await asyncio.wait_for(turn(pool, llm, long_call_servers(running, 0.3), turn_timeout_s=0.2)(ctx), BOUND)
+        finally:
+            shell.release.set()
+    # Then the call ended at its own limit, the model saw that error and the turn ended.
+    [timed_out] = tool_messages(llm)
+    assert timed_out["is_error"] and text_of(timed_out) == "internal: computer timed out after 0.3s"
+    assert outcome == "silent" and len(llm.requests) == 2
+    assert [(c["name"], c["ok"]) for c in await logged_calls(pool, ctx)] == [("computer_shell", False)]
+
+
+async def test_cancel_during_long_remote_call_then_replay(pool: asyncpg.Pool) -> None:
+    # Given a turn whose stored first step is a long shell call, cancelled while that call runs.
+    shell = HeldShell()
+    ctx = await start_turn(pool)
+    first = ScriptedLLM([reply(SHELL), reply()])
+    async with stack(computer_options={"shell": shell}) as running:
+        servers = long_call_servers(running, 5.0)
+        task = asyncio.create_task(turn(pool, first, servers, turn_timeout_s=0.2)(ctx))
+        await asyncio.wait_for(shell.entered.get(), BOUND)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, BOUND)
+        assert len(first.requests) == 1 and await logged_calls(pool, ctx) == []
+        # When the same run is replayed and the call again outlasts the turn budget.
+        again = ScriptedLLM([reply(call("send_chat", "m", text="다시 해서 끝냈어요")), reply()])
+        with deadline_signal() as deadline_passed:
+            replay = asyncio.create_task(turn(pool, again, servers, turn_timeout_s=0.2)(ctx))
+            await asyncio.wait_for(shell.entered.get(), BOUND)
+            await asyncio.wait_for(deadline_passed.wait(), BOUND)
+            shell.release.set()
+            outcome = await asyncio.wait_for(replay, BOUND)
+        messages = await chat_messages(running.chat_base)
+        commands = [c["args"]["command"] for c in running.computer.state.calls]
+    # Then the stored step was reused (no model call for it), the call ran again and the reply went out once.
+    assert outcome == "replied" and [m["text"] for m in messages] == ["다시 해서 끝냈어요"]
+    assert len(again.requests) == 2 and commands == ["long-job", "long-job"]
+    [shell_result] = [m for m in again.requests[0]["messages"] if m["role"] == "tool"]
+    assert json.loads(text_of(shell_result))["stdout"] == "finished-after-deadline\n"
+
+
+class BrokenOptionalServers(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Serves `harness.optional_servers` as a module whose body is `source`."""
+
+    def __init__(self, source: str) -> None:
+        self.source = source
+
+    def find_spec(self, name: str, path=None, target=None):
+        return importlib.util.spec_from_loader(name, self) if name == "harness.optional_servers" else None
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module) -> None:
+        exec(self.source, module.__dict__)
+
+
+@pytest.mark.parametrize("source", ["import harness_missing_dependency_22", "from harness.tools import NO_SUCH_NAME_22"])
+async def test_broken_optional_servers_module_fails_startup(
+    pool: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch, source: str,
+) -> None:
+    # Given a present harness.optional_servers whose own import fails.
+    monkeypatch.delitem(sys.modules, "harness.optional_servers", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [BrokenOptionalServers(source), *sys.meta_path])
+    settings = SETTINGS.model_copy(update={"database_url": DATABASE_URL, "chat_mcp_url": "http://127.0.0.1:1/chat/mcp"})
+    app = create_app(settings)
+    # When the application starts, then startup fails with that import error.
+    try:
+        with pytest.raises(ImportError, match="_22") as raised:
+            async with app.router.lifespan_context(app):
+                pass
+    finally:
+        if app.state.pool is not None:
+            await app.state.pool.close()
+    assert raised.value.name != "harness.optional_servers"
 
 
 async def test_tool_output_with_instructions_is_data(pool: asyncpg.Pool) -> None:
