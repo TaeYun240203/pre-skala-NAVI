@@ -2,6 +2,7 @@
 
 import copy
 import dataclasses
+import json
 import logging
 from collections.abc import Awaitable, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -14,6 +15,12 @@ logger = logging.getLogger(__name__)
 
 # The user comes from the turn (header or ctx), never from model arguments.
 HIDDEN_ALWAYS = frozenset({"user_id"})
+VAULT_SERVER = "vault"
+VAULT_MARK = "{{vault:"  # placeholders resolve only inside vault tools; nothing else may carry them
+
+
+def mentions_vault(args: dict) -> bool:
+    return VAULT_MARK in json.dumps(args, ensure_ascii=False, default=str).casefold()
 
 
 class TurnContextLike(Protocol):
@@ -131,6 +138,11 @@ class ToolRegistry:
         if not isinstance(args, dict):
             return ToolResult(is_error=True, text="bad_argument: Tool arguments must be a JSON object.")
         try:
+            if spec.server != VAULT_SERVER and mentions_vault(args):
+                return ToolResult(
+                    is_error=True,
+                    text=f"bad_argument: Vault placeholders work only in vault tools; {name} does not resolve them.",
+                )
             return await self.invoke(spec, ctx, spec.call_args(args))
         except Exception as error:
             logger.exception("Tool %s failed", name)
