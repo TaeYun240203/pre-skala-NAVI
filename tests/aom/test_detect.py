@@ -80,14 +80,18 @@ def test_input_has_context(asked):
     assert "12월 3일 휴강" not in asked.inputs[0]
 
 
-def test_called_listed(asked):
+def test_recent_events_listed(asked):
+    """부르지 않은 사건도 넣어야 다음 회차에 같은 사건을 다시 내지 않는다."""
     d = Detector(None)
     d.add(T0, T0 + timedelta(seconds=2), "1", "다음 주 목요일은 휴강입니다")
     asked.replies = [change(call=True, kind="event", category="schedule", what="12월 3일 휴강", evidence=[1]),
+                     change(kind="event", category="person", what="민지는 SK AX 다님", evidence=[1]),
                      change()]
     run(d.round())
     run(d.round())
-    assert "schedule" in asked.inputs[1] and "12월 3일 휴강" in asked.inputs[1]
+    run(d.round())
+    assert "schedule: 12월 3일 휴강 (부름)" in asked.inputs[2]
+    assert "person: 민지는 SK AX 다님 (안 부름)" in asked.inputs[2]
 
 
 def test_window_drops_old(asked):
