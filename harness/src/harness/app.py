@@ -183,6 +183,9 @@ def create_app(
     application.state.wake_scheduler = wake_nothing
     application.include_router(trigger_router)
     application.include_router(schedule_router)
+    if os.environ.get("HARNESS_DEV_ROUTES") == "1":
+        from harness.dev_routes import router as dev_router
+        application.include_router(dev_router)
 
     @application.get("/harness/health")
     async def health() -> Health:
