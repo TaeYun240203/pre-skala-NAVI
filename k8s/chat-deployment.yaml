@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: chat
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:b0a78a2d67011e91916e5ab86552ff4fc008480a1ec24f8edf55ed210ccd9157
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:16463619e58e9a6364f697dff03b23676a28ed6966e0e1654b987366759aa39e
           ports:
             - name: http
               containerPort: 8000
