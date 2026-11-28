@@ -29,7 +29,11 @@ def _text(result, error=False):
 
 def test_t25_tool_schemas(client):
     tools = {tool["name"]: tool for tool in mcp_tools(client)}
-    assert set(tools) == {"vault_sites", "browse"}
+    assert set(tools) == {"vault_sites", "browse", "vault_save_profile", "vault_update_profile"}
+    for name in ("vault_save_profile", "vault_update_profile"):
+        schema = tools[name]["inputSchema"]
+        assert set(schema["properties"]) == {"field", "value"}
+        assert set(schema["required"]) == {"field", "value"}
     assert all("outputSchema" not in tool for tool in tools.values())
     assert not tools["vault_sites"]["inputSchema"].get("properties")
     schema = tools["browse"]["inputSchema"]

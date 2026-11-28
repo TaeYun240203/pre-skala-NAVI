@@ -87,7 +87,8 @@ struct VaultView: View {
 
     private func row(_ item: VaultItem) -> some View {
         let isCard = item.kind == "card"
-        let host = URL(string: item.site)?.host ?? item.site
+        let isProfile = item.kind == "profile"
+        let host = isProfile ? "프로필" : (URL(string: item.site)?.host ?? item.site)
         let kind = isCard ? "카드" : "로그인"
         let hint = isCard ? item.hint.map { ", 끝자리 \($0)" } ?? "" : ""
         return HStack(spacing: Space.s) {
@@ -97,13 +98,13 @@ struct VaultView: View {
                     Text(host).font(.footnote).foregroundStyle(.secondary)
                 }
             } icon: {
-                Image(systemName: isCard ? Symbols.vaultCard : Symbols.vault).foregroundStyle(.secondary)
+                Image(systemName: isProfile ? "person" : (isCard ? Symbols.vaultCard : Symbols.vault)).foregroundStyle(.secondary)
             }
             Spacer(minLength: Space.s)
             Text(VaultRules.masked(item)).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(item.label), \(host), \(kind)\(hint)")
+        .accessibilityLabel(isProfile ? "\(item.label), 프로필" : "\(item.label), \(host), \(kind)\(hint)")
         .accessibilityIdentifier("vault.row")
     }
 

@@ -152,7 +152,7 @@ struct VaultView: View {
 struct VaultRow: View {
     let item: VaultItem
 
-    private var host: String { VaultRules.host(of: item.site) }
+    private var host: String { item.kind == "profile" ? "프로필" : VaultRules.host(of: item.site) }
     private var isCard: Bool { item.kind == "card" }
 
     var body: some View {
@@ -163,7 +163,7 @@ struct VaultRow: View {
                     Text(host).font(.footnote).foregroundStyle(.secondary)
                 }
             } icon: {
-                Image(systemName: isCard ? "creditcard" : "key").foregroundStyle(.secondary)
+                Image(systemName: item.kind == "profile" ? "person" : (isCard ? "creditcard" : "key")).foregroundStyle(.secondary)
             }
             Spacer(minLength: Space.s)
             Text(VaultRules.masked(item)).foregroundStyle(.secondary)
@@ -174,6 +174,7 @@ struct VaultRow: View {
     }
 
     private var accessibleName: String {
+        if item.kind == "profile" { return "\(item.label), 프로필" }
         let name = "\(item.label), \(host), \(isCard ? "카드" : "로그인")"
         if isCard, let hint = item.hint { return name + ", 끝자리 \(hint)" }
         return name

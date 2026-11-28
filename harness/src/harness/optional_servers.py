@@ -2,7 +2,7 @@
 
 `COMPUTER_MCP_URL` adds the relay (`computer_status`, `computer_shell`, `computer_screenshot`,
 `computer_input`); its calls wait up to 745 s, above the relay's own 735 s + 1 s cancel.
-`VAULT_MCP_URL` adds the vault (`vault_sites`, `browse`); `browse` waits up to 625 s, above
+`VAULT_MCP_URL` adds the vault (`vault_sites`, `browse`, profile writes); `browse` waits up to 625 s, above
 the vault's 610 s, other vault tools keep the default limit. Unset URLs add nothing. Both
 servers get the turn's `X-User-Id` on every request, and also `X-Internal-Token` when
 `INTERNAL_TOKEN` is set; their tools are never journaled.
