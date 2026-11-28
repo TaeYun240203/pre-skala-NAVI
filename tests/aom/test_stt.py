@@ -48,6 +48,7 @@ def test_config():
     assert c["model"] == "stt-rt-v6"
     assert (c["audio_format"], c["sample_rate"], c["num_channels"]) == ("pcm_s16le", 16000, 1)
     assert c["enable_speaker_diarization"] is True
+    assert c["enable_endpoint_detection"] is False  # VAD 뒤 finalize (A-8 2.3)
     assert "api_key" not in c
 
 

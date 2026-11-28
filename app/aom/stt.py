@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from websockets.asyncio.client import connect
 
 from aom import db
+from aom.vad import Vad
 
 STT_NAME = "soniox/stt-rt-v6"
 SONIOX_URL = "wss://stt-rt.soniox.com/transcribe-websocket"
@@ -58,8 +59,8 @@ def soniox_config() -> dict:
         "num_channels": 1,
         "language_hints": ["ko", "en"],
         "enable_speaker_diarization": True,
-        # 3단계에서 VAD + finalize로 바꾼다 (A-8 2.3)
-        "enable_endpoint_detection": True,
+        # 서버 끝 감지 대신 우리 VAD 뒤 finalize (A-8 2.3)
+        "enable_endpoint_detection": False,
     }
 
 
@@ -72,12 +73,17 @@ async def api_key() -> str:
 
 
 class SonioxStream:
+    def __init__(self):
+        self.vad = Vad()
+
     async def open(self, key: str) -> None:
         self.ws = await connect(SONIOX_URL, additional_headers={"Authorization": f"Bearer {key}"})
         await self.ws.send(json.dumps(soniox_config()))
 
     async def send(self, data: bytes) -> None:
         await self.ws.send(data)
+        if self.vad.feed(data):
+            await self.ws.send(json.dumps({"type": "finalize"}))
 
     async def finish(self) -> None:
         await self.ws.send("")  # 빈 텍스트 프레임 = 스트림 끝
