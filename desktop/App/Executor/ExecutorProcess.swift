@@ -80,6 +80,11 @@ final class ExecutorProcess {
 
     private func environment() -> [String: String] {
         var values = ProcessInfo.processInfo.environment
+        // Finder에서 띄우면 PATH에 uv가 없다. 실행기는 `uv run --script`로 돈다.
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        values["PATH"] = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", values["PATH"] ?? "/usr/bin:/bin"]
+            .joined(separator: ":")
+        values["PYTHONDONTWRITEBYTECODE"] = "1"  // 앱 묶음 안에 __pycache__를 쓰지 않는다
         values["SERVER_URL"] = serverURL
         values["ACCESS_TOKEN"] = token
         return values

@@ -55,7 +55,8 @@ struct AppConfig {
         displayName = value("CFBundleDisplayName")
         serverURL = (skala ?? fallback).absoluteString
         let path = value("EXECUTOR_PATH")
-        executorPath = path.hasPrefix("/") ? path : nil
+        // 설정이 없으면 앱에 들어 있는 실행기(computer/executor)를 쓴다. 설치 패키지는 이 길로 돈다.
+        executorPath = path.hasPrefix("/") ? path : bundle.resourceURL?.appending(path: "executor/executor.py").path
 
         func authority(_ url: URL?) -> String {
             guard let url, let host = url.host else { return "unset" }
