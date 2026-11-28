@@ -265,6 +265,54 @@ async def last_id(pool, user_id: str) -> int:
         return (await cur.fetchone())["last_id"]
 
 
+# 유저 한 명의 기록을 지우는 순서(참조하는 쪽부터). 하네스와 AOM의 표는 같은 DB에 있을 때만 지운다
+RESET_ELSEWHERE = (
+    ("harness.run_steps", "run_id IN (SELECT run_id FROM harness.runs WHERE user_id = %(user_id)s)"),
+    ("harness.tool_effects", "run_id IN (SELECT run_id FROM harness.runs WHERE user_id = %(user_id)s)"),
+    ("harness.runs", "user_id = %(user_id)s"),
+    ("harness.triggers", "user_id = %(user_id)s"),
+    ("harness.outbox", "user_id = %(user_id)s"),
+    ("harness.schedules", "user_id = %(user_id)s"),
+    ("harness.memory", "user_id = %(user_id)s"),
+    ("aom.events", "user_id = %(user_id)s"),
+    ("aom.transcripts", "user_id = %(user_id)s"),
+    ("aom.locations", "user_id = %(user_id)s"),
+    ("aom.sessions", "user_id = %(user_id)s"),
+)
+RESET_MARK = "여기서부터 새 대화입니다. 이전 대화와 기억, 알람을 지웠습니다."
+
+
+async def reset_user(pool, user_id: str) -> tuple[dict, dict | None]:
+    """리허설을 되풀이할 수 있게 그 유저의 대화, 기억, 알람, AOM 기록을 지운다.
+
+    앱은 마지막으로 받은 id 뒤만 읽는다. 지운 뒤 id가 1부터 다시 나오면 앱이 새 글을 놓치므로,
+    지운 자리 다음 id에 표시 글 하나를 남겨 id가 이어지게 한다.
+    """
+    deleted = {}
+    async with pool.connection() as conn:
+        await _lock(conn, user_id)
+        for table, where in RESET_ELSEWHERE:
+            cur = await conn.execute("SELECT to_regclass(%s) IS NOT NULL AS found", (table,))
+            if (await cur.fetchone())["found"]:
+                cur = await conn.execute(f"DELETE FROM {table} WHERE {where}", {"user_id": user_id})
+                deleted[table] = cur.rowcount
+        cur = await conn.execute(
+            "SELECT COALESCE(MAX(id), 0) AS last_id FROM chat.messages WHERE user_id = %s",
+            (user_id,),
+        )
+        last = (await cur.fetchone())["last_id"]
+        cur = await conn.execute("DELETE FROM chat.messages WHERE user_id = %s", (user_id,))
+        deleted["chat.messages"] = cur.rowcount
+        if not last:
+            return deleted, None
+        cur = await conn.execute(
+            "INSERT INTO chat.messages (user_id, id, role, kind, text, notify, at) "
+            "VALUES (%s, %s, 'agent', 'reply', %s, 'silent', %s) RETURNING *",
+            (user_id, last + 1, RESET_MARK, now()),
+        )
+        return deleted, await cur.fetchone()
+
+
 def _pick(row: dict, fields: tuple[str, ...]) -> dict:
     picked = {field: row[field] for field in fields}
     picked["at"] = format_at(row["at"])
