@@ -486,7 +486,8 @@ def test_wake_calls_without_llm(text, said):
     assert d.recent[-1][1:] == ("other", c["what"], True)
 
 
-@pytest.mark.parametrize("text", ["나비가 날아가네요", "다음 주 수요일은 휴강입니다", "내비게이션 켜 줘"])
+@pytest.mark.parametrize("text", ["나비가 날아가네요", "다음 주 수요일은 휴강입니다", "내비게이션 켜 줘",
+                                  "내비 아직 안 켰어?", "그거 나비 아니고 나방이야", "내비 아까부터 이상해", "나비야말로 예쁘지"])
 def test_wake_ignores_other_speech(text):
     assert wake(text)[1] == [None]
 
