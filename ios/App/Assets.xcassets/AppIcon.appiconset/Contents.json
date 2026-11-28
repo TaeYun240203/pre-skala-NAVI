@@ -1,5 +1,24 @@
 {
-  "images": [],
+  "images": [
+    {
+      "filename": "navi.png",
+      "idiom": "universal",
+      "platform": "ios",
+      "size": "1024x1024"
+    },
+    {
+      "filename": "navi-notification-2x.png",
+      "idiom": "iphone",
+      "scale": "2x",
+      "size": "20x20"
+    },
+    {
+      "filename": "navi-notification-3x.png",
+      "idiom": "iphone",
+      "scale": "3x",
+      "size": "20x20"
+    }
+  ],
   "info": {
     "author": "com.agentica.mrskala",
     "version": 1

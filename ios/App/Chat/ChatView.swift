@@ -93,25 +93,29 @@ struct ChatView: View {
     private var store: ChatStore { model.chatStore }
 
     var body: some View {
+        let listenControls = ListenControls(listening: model.listening)
         history
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaBar(edge: .top) {
-                if let openPanel {
-                    PanelCard {
-                        switch openPanel {
-                        case .location:
-                            LocationPanel(api: model.harnessAPI, permission: model.listening.locationPermission,
-                                          collapsed: keyboardUp)
-                        case .terminal, .monitor:
-                            WorkspacePanel(panel: openPanel, api: model.workspaceAPI, collapsed: keyboardUp).id(openPanel)
+                VStack(spacing: 0) {
+                    listenControls.statusNote.padding(.horizontal, Space.l)
+                    if let openPanel {
+                        PanelCard {
+                            switch openPanel {
+                            case .location:
+                                LocationPanel(api: model.harnessAPI, permission: model.listening.locationPermission,
+                                              collapsed: keyboardUp)
+                            case .terminal, .monitor:
+                                WorkspacePanel(panel: openPanel, api: model.workspaceAPI, collapsed: keyboardUp).id(openPanel)
+                            }
                         }
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
             .safeAreaBar(edge: .bottom) {
                 VStack(spacing: 0) {
-                    ComposerBar(store: store, listening: model.listening)
+                    ComposerBar(store: store)
                     if let dismissGuide { FirstRunGuide(onDismiss: dismissGuide) }
                 }
             }
@@ -130,6 +134,9 @@ struct ChatView: View {
                 ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 ToolbarItem(placement: .topBarTrailing) {
                     panelToggle(.location, id: "chat.location")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    listenControls
                 }
             }
             .navigationBarTitleDisplayMode(.inline)

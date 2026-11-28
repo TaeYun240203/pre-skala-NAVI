@@ -3,7 +3,6 @@ import SwiftUI
 @MainActor
 struct ComposerBar: View {
     let store: ChatStore
-    let listening: ListeningController
     @State private var draft = ""
 
     var body: some View {
@@ -15,7 +14,6 @@ struct ComposerBar: View {
                     if store.send(draft) { draft = "" }
                 }
             }
-            ListenControls(listening: listening)
         }
         .padding(.leading, Space.l)
         .padding(.trailing, Space.xs)
