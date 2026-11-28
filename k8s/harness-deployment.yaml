@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: harness
-          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:5e8b1113d8debec353bb58c579888df97e0d6c0c1e5462b76f454aea35751ce2
+          image: 881490135253.dkr.ecr.ap-northeast-2.amazonaws.com/psh-14@sha256:5c155a850b537fdfea00742eefa13e0cea0f054fd2d5003da8894c513470fde2
           ports:
             - name: http
               containerPort: 8000
